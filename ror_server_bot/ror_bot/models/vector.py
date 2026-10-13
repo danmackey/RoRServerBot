@@ -112,7 +112,7 @@ class Vector3(BaseModel):
         self,
         fmt: Callable[[Any], Any],
         **kwargs: Any
-    ) -> Generator[Any, None, None]:
+    ) -> Generator[Any]:
         yield self.__repr_name__() + '('  # type: ignore[misc]
         for i, (name, value) in enumerate(self.model_dump().items()):
             if name is not None:
