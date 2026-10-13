@@ -12,7 +12,7 @@ from itertools import chain
 from types import TracebackType
 from typing import Any
 
-from pyee import AsyncIOEventEmitter
+from pyee.asyncio import AsyncIOEventEmitter
 
 from ror_server_bot import RORNET_VERSION
 from ror_server_bot.logging import pformat
