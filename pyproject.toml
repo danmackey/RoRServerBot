@@ -28,25 +28,16 @@ dynamic = ["version"]
 
 [dependency-groups]
 dev = [
+    "go-task-bin",
     "isort",
     "mypy",
     "ruff",
-    "tox",
     "types-defusedxml",
     "types-pyyaml",
 ]
 
 [tool.uv]
 python-preference = "only-managed"
-
-[tool.hatch.publish.index]
-disable = true
-
-[tool.hatch.build]
-skip-excluded-dirs = true
-
-[tool.hatch.metadata]
-allow-direct-references = true
 
 [tool.hatch.version]
 path = "ror_server_bot/__init__.py"
@@ -61,12 +52,16 @@ python_version = "3.12"
 warn_return_any = true
 warn_unused_configs = true
 explicit_package_bases = true
+check_untyped_defs = true
 disallow_untyped_defs = true
 plugins = ["pydantic.mypy"]
 
 [tool.ruff]
 line-length = 79
 target-version = "py312"
+
+[tool.ruff.format]
+quote-style = "single"
 
 [tool.ruff.lint]
 select = [
@@ -100,8 +95,12 @@ select = [
     "YTT",  # flake8-2020
 ]
 ignore = [
-    "PLR2004", # magic-value-comparison
+    "PLC0206", # Extracting value from dictionary without calling `.items()`
+    "PLC0415", # Import outside top level
+    "PLR0911", # Too many return statements
     "PLR0913", # Too many arguments
+    "PLR2004", # magic-value-comparison
+    "RUF022",  # `__all__` is not sorted
     "S101",    # Use of assert detected
     "SIM108",  # Use ternary operator {contents} instead of if-else-block
     "SIM110",  # Use {repl} instead of for loop
@@ -109,6 +108,8 @@ ignore = [
     "UP015",   # Unnecessary open mode parameters
 ]
 
+[tool.ruff.lint.flake8-quotes]
+inline-quotes = "single"
 
 [tool.ruff.lint.pep8-naming]
 classmethod-decorators = [

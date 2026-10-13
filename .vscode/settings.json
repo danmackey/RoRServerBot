@@ -1,0 +1,7 @@
+{
+    // The schema store matches the root Taskfile.yml by name; the split-out
+    // group files under .taskfiles/ need the mapping spelled out.
+    "yaml.schemas": {
+        "https://taskfile.dev/schema.json": ".taskfiles/*.yml"
+    }
+}
