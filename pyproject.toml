@@ -26,8 +26,8 @@ dynamic = ["version"]
 [project.urls]
 "Source code" = "https://github.com/danmackey/RoRServerBot"
 
-[tool.hatch.envs.default]
-dependencies = [
+[dependency-groups]
+dev = [
     "isort",
     "mypy",
     "ruff",
@@ -35,7 +35,9 @@ dependencies = [
     "types-defusedxml",
     "types-pyyaml",
 ]
-path = ".venv"
+
+[tool.uv]
+python-preference = "only-managed"
 
 [tool.hatch.publish.index]
 disable = true

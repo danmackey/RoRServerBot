@@ -37,13 +37,9 @@
                 "kind": "none",
                 "isDefault": false
             },
-            "command": "hatch",
+            "command": "uv",
             "args": [
-                "shell",
-                "default",
-                "--",
-                "pip",
-                "list"
+                "sync"
             ],
             "presentation": {
                 "echo": true,
