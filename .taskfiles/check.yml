@@ -24,10 +24,9 @@ tasks:
       - task: ruff
       - task: isort
       - task: types
-    ignore_error: true
 
   all:
-    desc: Run all tasks.
+    desc: Run all checks, then the tests.
     cmds:
       - task: lint
-    ignore_error: true
+      - task: :test
