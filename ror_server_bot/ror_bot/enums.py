@@ -54,9 +54,13 @@ class MessageType(IntEnum):
     STREAM_DATA_DISCARDABLE = auto()
     """Stream data that is allowed to be discarded."""
 
+    # Hello Responses, added in RoRnet 2.45
+    NO_RANK = auto()
+    """Server only accepts ranked users."""
+
     # Legacy
-    USER_INFO_LEGACY = 1003
-    """Wrong version."""
+    WRONG_VERSION_LEGACY = 1003
+    """Wrong version, from servers on RoRnet 2.38 and earlier."""
 
 
 class AuthStatus(IntFlag):
