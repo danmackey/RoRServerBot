@@ -1,0 +1,64 @@
+# RoRnet protocol notes
+
+The bot targets RoRnet 2.45. These notes cover what the headers don't make obvious. They were checked against `ror-server` commit `c47a0c3` and `rigs-of-rods` commit `27442a6c5`.
+
+## Sources of truth
+
+No single header is correct for everything:
+
+| For | Use |
+|---|---|
+| Message types and handshake structs | `source/protocol/rornet.h` in [ror-server](https://github.com/RigsOfRods/ror-server) |
+| Stream payloads and bitmasks | `source/main/network/RoRnet.h` in [rigs-of-rods](https://github.com/RigsOfRods/rigs-of-rods) |
+
+The server passes vehicle state through without reading it, and its header is out of date there. It still has the `Netmask` layout from before 2.44, and its `VehicleState` has no `lightmask`. The bot's `NetMask` and `LightMask` follow the client header.
+
+If a header and the bot disagree, trust the header. `RORNET_VERSION` in `ror_server_bot/__init__.py` is still 2.44, which a 2.45 server rejects.
+
+## Struct layout
+
+- The C structs use `#pragma pack(1)`, so they have no padding. Python formats need a `<` prefix to match. Without it, `struct` uses native alignment. The current formats have the same size either way, but a new field could add padding.
+- Strings are fixed-size and end at the first NUL. The bytes after that NUL aren't guaranteed to be zero, so read them with `split('\x00', 1)[0]`, not `strip('\x00')`.
+- `MessageType` starts at `HELLO = 1025`, and each later member is one higher. The member order is the wire format.
+- `RORNET_MAX_MESSAGE_LENGTH` is 8192 bytes.
+
+## Packet source
+
+`Header.source` is a signed `int32`. The comment in the header says that `0` is the server, but the server uses two values for itself:
+
+| Source | Sent with |
+|---|---|
+| `0` | Handshake rejections, such as `BANNED`, `SERVER_FULL`, and `NO_RANK` |
+| `-1` | Server chat, script commands (`GAME_CMD`), and `NET_QUALITY` |
+
+In a `WELCOME` packet, the source is the user id that the server assigned to the bot. If you unpack the field as unsigned, `-1` arrives as user 4294967295.
+
+## Handshake
+
+1. The client sends `HELLO` with its protocol version.
+2. The server replies with `HELLO` and a `ServerInfo`, or with a rejection.
+3. The client sends `USER_INFO`.
+4. The server replies with `WELCOME` and the final `UserInfo`, or with a rejection.
+
+These replies are rejections:
+
+- **`SERVER_FULL`**: no free slot. Trying again later can work.
+- **`WRONG_PASSWORD`**, **`BANNED`**, and **`WRONG_VERSION`**: trying again gives the same answer.
+- **`NO_RANK`** (1046, not in the bot's `MessageType` yet): the server accepts only ranked users, and the user has no authentication status. The bot needs a user token.
+- **1003**: `MSG2_WRONG_VER_LEGACY`, the wrong-version reply from servers on RoRnet 2.38 and earlier. The bot calls it `USER_INFO_LEGACY`.
+
+## Payload sizes
+
+A payload of zero bytes is valid. Handshake rejections have none, and `USER_LEAVE` carries a reason that can be empty.
+
+TCP can split a payload across segments, which is common for vehicle data. Read it with `readexactly()`, not `read()`.
+
+## Authentication status
+
+`AuthStatus` is a set of flags. A ranked admin has `ADMIN | RANKED`. Test for a permission with `&`, never with `==`, `is`, or `in`.
+
+## Stream names
+
+An actor stream's name is the truck filename. It can have a bundle prefix, in the form `BUNDLE:FILE.truck`, where the bundle is a ZIP file or folder in the game's mod cache. An example is `foo.zip:bar.truck`. The game added this form in [rigs-of-rods pull request 3171](https://github.com/RigsOfRods/rigs-of-rods/pull/3171), and upstream commits `28f277c` and `6a52f3f` handle it in the legacy bot.
+
+A player's current stream can belong to someone else. A passenger's stream points at the driver's vehicle, so look it up by both user id and stream id.

@@ -1,0 +1,18 @@
+# https://taskfile.dev
+
+version: "3"
+
+tasks:
+  run:
+    desc: Run the bot.
+    # Ctrl+C out of the bot would otherwise be reported as a task failure.
+    cmd: uv run python -m ror_server_bot
+    ignore_error: true
+
+  shell:
+    desc: Open a Python REPL with the project's venv.
+    cmd: uv run python
+
+  sync:
+    desc: Install / update Python dependencies via uv.
+    cmd: uv sync

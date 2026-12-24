@@ -7,44 +7,37 @@ name = "ror-server-bot"
 description = "Rigs of Rods Multiplayer Bot for RoRNet 2.44 and Discord"
 readme = "README.md"
 authors = [{ name = "Danny Mackey", email = "danmack768@gmail.com" }]
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 dependencies = [
-    "click~=8.1.7",
-    "defusedxml~=0.7.1",
-    "devtools~=0.12.1",
-    "discord.py~=2.3.2",
-    "pathvalidate~=3.2.1",
-    "pydantic-extra-types~=2.1.0",
-    "pydantic~=2.3.0",
-    "pyee~=11.0.0",
-    "pyyaml~=6.0.2",
-    "requests~=2.28.1",
-    "rich~=13.5.2",
+    "click>=8.5.0",
+    "defusedxml>=0.7.1",
+    "devtools>=0.13.0",
+    "discord-py>=2.7.1",
+    "pathvalidate>=3.3.1",
+    "pydantic>=2.14.1",
+    "pydantic-extra-types>=2.11.1",
+    "pyee>=14.0.0",
+    "pyyaml>=6.0.3",
+    "requests>=2.34.2",
+    "rich>=15.0.0",
 ]
 dynamic = ["version"]
 
 [project.urls]
 "Source code" = "https://github.com/danmackey/RoRServerBot"
 
-[tool.hatch.envs.default]
-dependencies = [
-    "isort",
-    "mypy",
-    "ruff",
-    "tox",
-    "types-defusedxml",
-    "types-pyyaml",
+[dependency-groups]
+dev = [
+    "go-task-bin>=3.54.0",
+    "isort>=9.0.2",
+    "mypy>=2.4.0",
+    "ruff>=0.17.0",
+    "types-defusedxml>=0.7.0.20260504",
+    "types-pyyaml>=6.0.12.20260906",
 ]
-path = ".venv"
 
-[tool.hatch.publish.index]
-disable = true
-
-[tool.hatch.build]
-skip-excluded-dirs = true
-
-[tool.hatch.metadata]
-allow-direct-references = true
+[tool.uv]
+python-preference = "only-managed"
 
 [tool.hatch.version]
 path = "ror_server_bot/__init__.py"
@@ -55,16 +48,20 @@ multi_line_output = 3
 include_trailing_comma = true
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.13"
 warn_return_any = true
 warn_unused_configs = true
 explicit_package_bases = true
+check_untyped_defs = true
 disallow_untyped_defs = true
 plugins = ["pydantic.mypy"]
 
 [tool.ruff]
 line-length = 79
-target-version = "py312"
+target-version = "py313"
+
+[tool.ruff.format]
+quote-style = "single"
 
 [tool.ruff.lint]
 select = [
@@ -98,8 +95,12 @@ select = [
     "YTT",  # flake8-2020
 ]
 ignore = [
-    "PLR2004", # magic-value-comparison
+    "PLC0206", # Extracting value from dictionary without calling `.items()`
+    "PLC0415", # Import outside top level
+    "PLR0911", # Too many return statements
     "PLR0913", # Too many arguments
+    "PLR2004", # magic-value-comparison
+    "RUF022",  # `__all__` is not sorted
     "S101",    # Use of assert detected
     "SIM108",  # Use ternary operator {contents} instead of if-else-block
     "SIM110",  # Use {repl} instead of for loop
@@ -107,6 +108,8 @@ ignore = [
     "UP015",   # Unnecessary open mode parameters
 ]
 
+[tool.ruff.lint.flake8-quotes]
+inline-quotes = "single"
 
 [tool.ruff.lint.pep8-naming]
 classmethod-decorators = [

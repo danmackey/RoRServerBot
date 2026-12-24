@@ -1,0 +1,58 @@
+name: Task
+description: A unit of work sized for one pull request.
+labels: ["type: task"]
+assignees: ["danmackey"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Title as a short imperative, for example "Retry after a dropped connection". After creating the issue, add it as a sub-issue of its epic, set its milestone, and add `area:`, `priority:` and `size:` labels. Record blockers under Relationships, as well as in the Dependencies section.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What this delivers and why, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: The parent epic and links to the relevant sections of docs/architecture.md, docs/protocol.md or docs/legacy-parity.md.
+      value: |
+        - Epic: #
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      value: |
+        **In**
+        -
+
+        **Out**
+        -
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Testable outcomes, as a checklist.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Issues this is blocked by, or "None".
+      value: |
+        - Blocked by #
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Open questions, references, edge cases.

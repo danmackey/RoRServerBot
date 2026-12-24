@@ -1,0 +1,62 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Planning and docs
+
+- **GitHub Issues** on `danmackey/RoRServerBot` hold all planning and task tracking. Read the issue before starting work on it.
+- **Milestones** are ordered phases: M0 Foundations, M1 Critical defects and RoRnet 2.45, M2 Command framework, M3 Connection architecture, M4 Resilience and operations, M5 Stream recorder, M6 Discord bridge and moderation, M7 Legacy retirement and 0.1.0, then Backlog. M0 and M1 come first; M2 and M3 don't depend on each other.
+- **Epics** (`type: epic`, titled `Epic: P<n> <name>`) are parents, one per phase. Tasks are native sub-issues, each sized for one PR. Tasks from the original plan keep their ID at the front of the title (`P1-4 A reader loop ...`); new issues don't need one.
+- **Ordering** uses native "blocked by" relationships, which each issue also lists in its Dependencies section.
+- **Labels:** `type:` (task, epic, bug, decision, chore, research), `area:`, `priority:` (p1 needed for its milestone, p2 should have, p3 nice to have), `size:` (s, m, l), and `status:` (blocked, needs-decision). Every issue is assigned to danmackey.
+- **Format:** new issues use the forms in `.github/ISSUE_TEMPLATE/`. When you create an issue with `gh`, copy the `###` sections from the matching form, attach it to its epic as a sub-issue, and set the milestone, labels and relationships.
+- **Decisions** are `type: decision` issues. When one is decided, fill in its Decision section, remove `status: needs-decision`, and close it. Record the outcome in `docs/architecture.md`.
+- A PR body starts with `Closes #N`, and the PR copies the issue's labels and milestone.
+- The repository is public. Keep tokens, server passwords and local paths out of issues and docs.
+- `docs/architecture.md`: current and target structure, principles, and design decisions. `docs/protocol.md`: RoRnet facts that the headers don't make obvious. `docs/legacy-parity.md`: what the rewrite still lacks. `docs/testing.md`: test tiers and live checks.
+
+## Commands
+
+Tooling is uv + go-task. All tasks are namespaced (`.taskfiles/check.yml`, `.taskfiles/dev.yml`); there is no default task.
+
+- `task check:ruff`, `task check:isort`, `task check:types` — run these individually. `task check:lint` and `task check:all` use `ignore_error: true` and always exit 0, so their exit code proves nothing.
+- `task dev:run` — runs `uv run python -m ror_server_bot`. Run it from the repo root (see "Running the bot").
+- Never run `ruff format`; its output is not the house style. Match the surrounding code by hand (for example, wrapped signatures put one parameter per line) and let `task check:ruff` enforce style. Fix import order with `uv run isort ror_server_bot`.
+- There are no tests and pytest is not installed.
+
+## Scope
+
+- All work happens in the `ror_server_bot/` package. Checks only cover that package.
+- The root-level scripts (`RoR_client.py`, `RoRnet.py`, `services_start.py`, `TruckToName.py`, `cr_dict.py`) are the legacy bot from the upstream fork. Read them as a reference when porting behaviour; never edit them.
+- The Discord bridge is not implemented in the new package yet (`__main__.py` has only a stub); the legacy scripts are the reference for it.
+
+## Code style
+
+- Imports are sorted by isort, not ruff (`I` is not selected). `order_by_type = false` gives case-insensitive ordering: `from enum import auto, Enum, IntEnum`.
+- Docstrings are Sphinx style (`:param x:`, `:return:`) with the summary on the opening line. Pydantic fields are documented with a string literal under the field.
+- `__all__` in each `__init__.py` is grouped by source module under `# .module` comments, not alphabetised.
+- Log with `%`-style lazy arguments and a bracketed tag (`[CHAT]`, `[CMD]`, `[EMIT]`, `[PCKT]`). A new tag must also be added to the highlight keywords in `ror_server_bot/logging/logger.py`.
+
+## Running the bot
+
+- `__main__.py` loads `config.yaml` from the current directory. That file is not tracked and has no sample; the schema is `ror_server_bot/config/models.py`. The root `config.json` and `configuration-example.xml` are stale and do not match it.
+- `Config` validation is strict and has side effects: `host` must be an IPv4 literal or `localhost`, `port` must be 12000–12999, `truck_blacklist` must exist (it defaults to `./truck_blacklist.json`, but the tracked copy is `ror_server_bot/truck_blacklist.json`), and `recordings_folder` / `log_folder` are created during validation.
+- `truck_to_name.json` is resolved relative to the current directory, so the bot must be started from the repo root.
+- Running needs a reachable RoR server; the bot opens a raw TCP connection and does not reconnect after a drop.
+
+## RoRnet protocol
+
+- The target protocol is RoRnet 2.45. For message types and handshake structs, the source of truth is `source/protocol/rornet.h` in https://github.com/RigsOfRods/ror-server. For stream payloads and bitmasks, it's `source/main/network/RoRnet.h` in https://github.com/RigsOfRods/rigs-of-rods, because the server's header is out of date there. Check them rather than trusting `RORNET_VERSION` in `ror_server_bot/__init__.py` or the README, which lag behind. See `docs/protocol.md`.
+- `MessageType` starts at `HELLO = 1025` and continues with `auto()`. Member order is the wire format; never reorder or insert without checking `rornet.h`.
+- Message models declare a `STRUCT_FORMAT` ClassVar and are selected by the factories in `ror_bot/models/`.
+- Adding a packet type: add a `Packet` subclass and a `_parse_packet.register` overload in `ror_connection.py` (stdlib `functools.singledispatchmethod`, dispatching on class).
+- Adding a chat command: add a `Command` member and a registered `_execute_command` overload in `ror_client.py` annotated `Literal[Command.X]`, handling `help=True`. This uses the custom enum-value `singledispatchmethod` from `ror_server_bot/utils.py`, not the stdlib one.
+- `RoRConnection` talks upward only through `RoRClientEvents` on a pyee `AsyncIOEventEmitter`; `RoRClient` and `StreamRecorder` subscribe with `.on(...)`.
+
+## Git
+
+- Never commit directly to `master`. Work on a feature branch and open a PR against `master` of `origin` (`danmackey/RoRServerBot`).
+- `upstream` (`tritonas00/RoRServerBot`) is the fork parent; never push or open PRs there. `gh pr create` may default to it, so pass `--repo danmackey/RoRServerBot`. The same goes for `gh issue create`.
+- Branch names are `<type>/<short-kebab-description>`, for example `feat/discord-bridge` or `fix/reconnect-after-drop`.
+- Commits follow Conventional Commits: `<type>(<optional scope>): <imperative subject>`, lowercase, no trailing period, at most 72 characters, for example `fix(connection): retry after server drop`. Mark breaking changes with `!`.
+- Types for both: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`. History before this convention uses plain imperative subjects; do not rewrite it.

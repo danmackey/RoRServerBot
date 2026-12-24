@@ -1,0 +1,33 @@
+# https://taskfile.dev
+
+version: "3"
+
+# Checks cover the `ror_server_bot` package only. The legacy scripts at the
+# repo root predate these tools and are not held to them.
+tasks:
+  ruff:
+    desc: Run ruff for linting.
+    cmd: uv run ruff check ror_server_bot
+
+  isort:
+    desc: Check import sorting.
+    cmd: uv run isort --check-only --diff ror_server_bot
+
+  types:
+    aliases: [mypy]
+    desc: Type check the application.
+    cmd: uv run mypy --package ror_server_bot
+
+  lint:
+    desc: Run various typing, linting, and styling tests.
+    cmds:
+      - task: ruff
+      - task: isort
+      - task: types
+    ignore_error: true
+
+  all:
+    desc: Run all tasks.
+    cmds:
+      - task: lint
+    ignore_error: true

@@ -141,8 +141,8 @@ def get_console_handler(
             keywords=[
                 '[CHAT]',
                 '[CMD]',
-                '[EMIT]'
-                '[EVENT]'
+                '[EMIT]',
+                '[EVENT]',
                 '[GCMD]',
                 '[HEAD]',
                 '[NETQ]',
