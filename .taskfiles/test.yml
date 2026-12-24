@@ -1,0 +1,9 @@
+# https://taskfile.dev
+
+version: "3"
+
+tasks:
+  test:
+    aliases: [pytest]
+    desc: Run the tests. Arguments after `--` go to pytest.
+    cmd: uv run pytest {{.CLI_ARGS}}
