@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ror-server-bot"
-description = "Rigs of Rods Multiplayer Bot for RoRNet 2.44 and Discord"
+description = "Rigs of Rods Multiplayer Bot for RoRnet 2.45 and Discord"
 readme = "README.md"
 authors = [{ name = "Danny Mackey", email = "danmack768@gmail.com" }]
 requires-python = ">=3.13"

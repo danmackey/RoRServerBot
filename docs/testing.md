@@ -24,6 +24,10 @@ Enter a `RoRConnection` or `RoRClient` through the `connected()` helper, because
 
 If a test exposes a known defect, mark it `xfail(strict=True)` and name the task that fixes it. The fix then has to remove the marker.
 
+## Continuous integration
+
+GitHub Actions runs `task check:lint` and `task test` on Linux for every push and pull request to `master`. The workflow is `.github/workflows/ci.yml`. To run the same checks before you push, use `task check:all`.
+
 ## Live checks
 
 A fake server can't prove that the bot works with the real one. The issues call out these checks where they apply. They need a RoRnet 2.45 server:

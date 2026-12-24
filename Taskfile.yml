@@ -1,6 +1,6 @@
 # https://taskfile.dev
 #
-# Master Taskfile: shared config and includes only. Task definitions live in
+# Master Taskfile: shared config, includes and the default task. Others live in
 # per-category files under .taskfiles/ and are addressed by namespace, e.g.
 # `task check:lint`, `task dev:run`.
 
@@ -17,3 +17,9 @@ includes:
   test:
     taskfile: .taskfiles/test.yml
     flatten: true
+
+tasks:
+  default:
+    desc: Run all checks and tests.
+    cmd:
+      task: check:all

@@ -45,7 +45,7 @@ from ror_server_bot.ror_bot.models.messages import (
 )
 
 SERVER_INFO = ServerInfo(
-    protocol_version='RoRnet_2.44',
+    protocol_version='RoRnet_2.45',
     terrain_name='simple2.terrn2',
     server_name='Test server',
     has_password=True,
@@ -53,7 +53,7 @@ SERVER_INFO = ServerInfo(
 )
 SERVER_INFO_BYTES = struct.pack(
     '<20s128s128sB4096s',
-    b'RoRnet_2.44',
+    b'RoRnet_2.45',
     b'simple2.terrn2',
     b'Test server',
     1,

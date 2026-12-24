@@ -13,7 +13,7 @@ No single header is correct for everything:
 
 The server passes vehicle state through without reading it, and its header is out of date there. It still has the `Netmask` layout from before 2.44, and its `VehicleState` has no `lightmask`. The bot's `NetMask` and `LightMask` follow the client header.
 
-If a header and the bot disagree, trust the header. `RORNET_VERSION` in `ror_server_bot/__init__.py` is still 2.44, which a 2.45 server rejects.
+If a header and the bot disagree, trust the header.
 
 ## Struct layout
 
@@ -44,8 +44,8 @@ These replies are rejections:
 
 - **`SERVER_FULL`**: no free slot. Trying again later can work.
 - **`WRONG_PASSWORD`**, **`BANNED`**, and **`WRONG_VERSION`**: trying again gives the same answer.
-- **`NO_RANK`** (1046, not in the bot's `MessageType` yet): the server accepts only ranked users, and the user has no authentication status. The bot needs a user token.
-- **1003**: `MSG2_WRONG_VER_LEGACY`, the wrong-version reply from servers on RoRnet 2.38 and earlier. The bot calls it `USER_INFO_LEGACY`.
+- **`NO_RANK`** (1046): the server accepts only ranked users, and the user has no authentication status. The bot needs a user token.
+- **`WRONG_VERSION_LEGACY`** (1003): the wrong-version reply from servers on RoRnet 2.38 and earlier. The headers call it `MSG2_WRONG_VER_LEGACY`.
 
 ## Payload sizes
 
@@ -59,6 +59,8 @@ TCP can split a payload across segments, which is common for vehicle data. Read 
 
 ## Stream names
 
-An actor stream's name is the truck filename. It can have a bundle prefix, in the form `BUNDLE:FILE.truck`, where the bundle is a ZIP file or folder in the game's mod cache. An example is `foo.zip:bar.truck`. The game added this form in [rigs-of-rods pull request 3171](https://github.com/RigsOfRods/rigs-of-rods/pull/3171), and upstream commits `28f277c` and `6a52f3f` handle it in the legacy bot.
+An actor stream's name is the truck filename. It can have a bundle prefix, in the form `BUNDLE:FILE.truck`, where the bundle is a ZIP file or folder in the game's mod cache. An example is `foo.zip:bar.truck`. The game added this form in [rigs-of-rods pull request 3171](https://github.com/RigsOfRods/rigs-of-rods/pull/3171), and upstream commits `28f277c` and `6a52f3f` handle it in the legacy bot. Split the name on the first `:`, as the game does.
+
+A filename can start with a prefix from the mod repository: 40 hex digits and then `-` or `_`, or a short id such as `b6b0UID-`. Any other hyphen is part of the name, as in `semi-truck.truck`. The game ignores the case of the extension, and it also loads `.machine` files, which have no `ActorType`.
 
 A player's current stream can belong to someone else. A passenger's stream points at the driver's vehicle, so look it up by both user id and stream id.
