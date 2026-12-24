@@ -24,6 +24,7 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 - `task server:start` and `task server:stop` — run a local RoRnet 2.45 server for live checks. See `docs/testing.md`.
 - Never run `ruff format`; its output is not the house style. Match the surrounding code by hand (for example, wrapped signatures put one parameter per line) and let `task check:ruff` enforce style. Fix import order with `uv run isort ror_server_bot tests`.
 - `task test` — runs pytest with coverage. Arguments after `--` go to pytest: `task test -- -m unit`. Tests live in `tests/unit/` and `tests/integration/`, mirroring the package tree; `tests/conftest.py` marks each test by its folder.
+- CI (`.github/workflows/ci.yml`) runs `task check:lint` and `task test` on Linux for every push and pull request to `master`.
 
 ## Scope
 
