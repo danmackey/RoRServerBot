@@ -81,3 +81,4 @@ Open decisions are issues with the `type: decision` label.
 | Discord servers | One, set in the config. The id lives in one place, and commands find the game server by channel id | Supporting several later stays a small change |
 | Retiring `!` commands | When the logs show that nobody uses them | The bridge logs which form each command was called with |
 | Upstream | The fork stands alone | It replaces the whole bot |
+| License | GPL-3.0-only for the whole repository | The bot was built on GPLv3 code from `ror-server`, which states version 3 without "or later" |
