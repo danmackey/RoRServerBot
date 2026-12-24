@@ -17,9 +17,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
-Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfiles/dev.yml`), except `task test` (`.taskfiles/test.yml`); there is no default task.
+Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfiles/dev.yml`), except `task test` (`.taskfiles/test.yml`). Bare `task` runs `task check:all`.
 
-- `task check:ruff`, `task check:isort`, `task check:types` — run these individually. `task check:lint` and `task check:all` use `ignore_error: true` and always exit 0, so their exit code proves nothing.
+- `task check:ruff`, `task check:isort`, `task check:types` — the individual checks. `task check:lint` runs all three, and `task check:all` runs `check:lint` and then `task test`. Both stop at the first failure and exit non-zero.
 - `task dev:run` — runs `uv run python -m ror_server_bot`. Run it from the repo root (see "Running the bot").
 - `task server:start` and `task server:stop` — run a local RoRnet 2.45 server for live checks. See `docs/testing.md`.
 - Never run `ruff format`; its output is not the house style. Match the surrounding code by hand (for example, wrapped signatures put one parameter per line) and let `task check:ruff` enforce style. Fix import order with `uv run isort ror_server_bot tests`.
