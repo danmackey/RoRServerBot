@@ -12,9 +12,9 @@ from ror_server_bot.ror_bot.enums import ActorType
 logger = logging.getLogger(__name__)
 
 filename_prefix_re = re.compile(
-    r'(?:(?P<guid>[0-9a-f]{40})[-_]|[0-9a-z]{4,5}UID-)(?=.)'
+    r'(?:(?P<guid>[0-9a-f]{40})[-_])?(?:[^-]+UID-)?(?=.)'
 )
-"""The prefix that the mod repository adds to a filename: a 40 digit
+"""The prefixes that the mod repository adds to a filename: a 40 digit
 guid, or a short id such as `b6b0UID-`. Other hyphens are part of the
 name."""
 

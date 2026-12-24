@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from ror_server_bot.ror_bot.enums import (
@@ -68,10 +70,18 @@ def test_set_rotation_ignores_chat_stream(user: User) -> None:
     ('thing.machine', None),
 ])
 def test_add_stream_sets_actor_type(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     user: User,
     name: str,
     actor_type: ActorType | None
 ) -> None:
+    truck_list = tmp_path / 'truck_to_name.json'
+    truck_list.write_text('{}')
+    monkeypatch.setattr(
+        'ror_server_bot.ror_bot.user.TRUCK_TO_NAME_FILE',
+        truck_list
+    )
     stream = ActorStreamRegister(
         type=StreamType.ACTOR,
         status=ActorStreamStatus.UNKNOWN,

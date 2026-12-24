@@ -33,6 +33,15 @@ def truck_list(tmp_path: Path) -> Path:
     ('foo:bar:baz.load', 'bar:baz', ActorType.LOAD, 'foo'),
     (':bar.truck', 'bar', ActorType.TRUCK, None),
     ('b6b0UID-semi.truck', 'semi', ActorType.TRUCK, None),
+    ('6810cUID-chevs10low.truck', 'chevs10low', ActorType.TRUCK, None),
+    (f'{GUID}-b6b0UID-semi.truck', 'semi', ActorType.TRUCK, None),
+    ('b6b0UID-.truck', 'b6b0UID-', ActorType.TRUCK, None),
+    (
+        'JeepWranglerUnlimited-(Stock).truck',
+        'JeepWranglerUnlimited-(Stock)',
+        ActorType.TRUCK,
+        None,
+    ),
     ('truck', 'truck', None, None),
 ])
 def test_from_filename(
@@ -57,7 +66,12 @@ def test_from_filename_excludes_bundle_from_filename(truck_list: Path) -> None:
     (f'{GUID}-peterbilt.truck', GUID),
     (f'{GUID}_peterbilt.truck', GUID),
     (f'foo.zip:{GUID}-peterbilt.truck', GUID),
+    ('agorao.truck', None),
+    ('foo.zip:bar.truck', None),
     ('semi-truck.truck', None),
+    ('Agora.TRUCK', None),
+    ('thing.machine', None),
+    ('JeepWranglerUnlimited-(Stock).truck', None),
     ('b6b0UID-semi.truck', None),
 ])
 def test_from_filename_guid(
