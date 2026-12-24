@@ -19,6 +19,7 @@ BOT_UID = 7
 _HEADER = struct.Struct('<IiII')
 
 _TIMEOUT = 5.0
+_CONNECTED_TIMEOUT = 15.0
 
 
 class Frame(NamedTuple):
@@ -79,17 +80,17 @@ class FakeRoRServer:
         )
 
     async def stop(self) -> None:
-        """Close the connection and stop accepting new ones"""
+        """Close all connections and stop accepting new ones"""
         if self._server is None:
             self._socket.close()
             return
         self._server.close()
-        if self._writer is not None:
-            self._writer.close()
+        # The bot can leave an earlier connection open when it reconnects.
+        self._server.close_clients()
         await self._server.wait_closed()
 
     async def send(self, frame: Frame) -> None:
-        """Send a message to the bot"""
+        """Send a message to the bot, on its latest connection"""
         await self.send_bytes(frame.pack())
 
     async def send_bytes(self, data: bytes) -> None:
@@ -121,31 +122,28 @@ class FakeRoRServer:
                 frame = Frame(message_type, payload, source, stream_id)
                 self._received[message_type].put_nowait(frame)
 
-                await self._reply(frame)
+                reply = self._get_reply(frame)
+                if reply is not None:
+                    writer.write(reply.pack())
+                    await writer.drain()
                 if message_type == MessageType.USER_LEAVE:
                     break
         writer.close()
 
-    async def _reply(self, frame: Frame) -> None:
-        reply: Frame | None
+    def _get_reply(self, frame: Frame) -> Frame | None:
         if frame.type == MessageType.HELLO:
-            reply = self.hello_reply
-        elif frame.type == MessageType.USER_INFO:
-            reply = (
-                self._welcome(frame)
-                if self.user_info_reply == 'welcome'
-                else self.user_info_reply
-            )
-        elif frame.type == MessageType.USER_LEAVE:
-            reply = Frame(
+            return self.hello_reply
+        if frame.type == MessageType.USER_INFO:
+            if self.user_info_reply == 'welcome':
+                return self._welcome(frame)
+            return self.user_info_reply
+        if frame.type == MessageType.USER_LEAVE:
+            return Frame(
                 MessageType.USER_LEAVE,
                 b'disconnected on request',
                 source=BOT_UID
             )
-        else:
-            reply = None
-        if reply is not None:
-            await self.send(reply)
+        return None
 
     @staticmethod
     def _welcome(frame: Frame) -> Frame:
@@ -168,11 +166,14 @@ async def connected[T](
 
     The server's answer to `USER_LEAVE` makes the bot raise a
     `ConnectionError`. Errors before the bot leaves are raised as usual.
-    Replace this with a plain `async with` when #24 makes leaving clean.
+    Remove that part when #24 makes leaving clean.
+
+    The time limit covers the whole block. Without it, a handshake or an
+    exit that breaks would hang the run instead of failing the test.
     """
     is_leaving = False
     try:
-        async with bot as entered:
+        async with asyncio.timeout(_CONNECTED_TIMEOUT), bot as entered:
             yield entered
             is_leaving = True
     except ExceptionGroup as group:
