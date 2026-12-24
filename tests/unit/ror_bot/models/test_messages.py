@@ -1,0 +1,492 @@
+"""Wire format of the message models
+
+The golden bytes follow the C structs in the RoRnet headers, which have no
+padding. See `docs/protocol.md` for which header applies to what. The
+character structs are in `source/main/network/Network.h` of `rigs-of-rods`.
+Don't build golden bytes from a model's `STRUCT_FORMAT`, or they can't catch a
+mistake in it.
+"""
+
+import struct
+from enum import IntFlag
+
+import pytest
+
+from ror_server_bot.ror_bot.enums import (
+    ActorStreamStatus,
+    AuthStatus,
+    CharacterAnimation,
+    CharacterCommand,
+    Color,
+    LightMask,
+    NetMask,
+    PlayerColor,
+    StreamType,
+)
+from ror_server_bot.ror_bot.models import (
+    ActorStreamData,
+    ActorStreamRegister,
+    CharacterAttachStreamData,
+    CharacterPositionStreamData,
+    CharacterStreamRegister,
+    ChatStreamRegister,
+    Message,
+    ServerInfo,
+    stream_data_factory,
+    stream_register_factory,
+    StreamData,
+    StreamRegister,
+    UserInfo,
+    Vector3,
+)
+from ror_server_bot.ror_bot.models.messages import (
+    CharacterDetachStreamData,
+    GenericStreamRegister,
+)
+
+SERVER_INFO = ServerInfo(
+    protocol_version='RoRnet_2.44',
+    terrain_name='simple2.terrn2',
+    server_name='Test server',
+    has_password=True,
+    motd='Welcome!',
+)
+SERVER_INFO_BYTES = struct.pack(
+    '<20s128s128sB4096s',
+    b'RoRnet_2.44',
+    b'simple2.terrn2',
+    b'Test server',
+    1,
+    b'Welcome!',
+)
+
+# Every string fills its field, so there is no NUL padding to strip.
+FULL_SERVER_INFO = ServerInfo(
+    protocol_version='p' * 20,
+    terrain_name='t' * 128,
+    server_name='s' * 128,
+    has_password=False,
+    motd='m' * 4096,
+)
+FULL_SERVER_INFO_BYTES = struct.pack(
+    '<20s128s128sB4096s',
+    b'p' * 20,
+    b't' * 128,
+    b's' * 128,
+    0,
+    b'm' * 4096,
+)
+
+USER_INFO = UserInfo(
+    unique_id=4_000_000_000,
+    auth_status=AuthStatus.ADMIN | AuthStatus.RANKED,
+    slot_num=-1,
+    color_num=5,
+    username='Jürgen',
+    user_token='token',  # noqa: S106
+    server_password='password',  # noqa: S106
+    language='de-DE',
+    client_name='ror',
+    client_version='2022.12',
+    client_guid='guid',
+    session_type='normal',
+    session_options='options',
+)
+USER_INFO_BYTES = struct.pack(
+    '<Iiii40s40s40s10s10s25s40s10s128s',
+    4_000_000_000,
+    0b11,
+    -1,
+    5,
+    b'J\xc3\xbcrgen',
+    b'token',
+    b'password',
+    b'de-DE',
+    b'ror',
+    b'2022.12',
+    b'guid',
+    b'normal',
+    b'options',
+)
+
+GENERIC_REGISTER = GenericStreamRegister(
+    type=StreamType.CHAT,
+    status=1,
+    origin_source_id=7,
+    origin_stream_id=10,
+    name='chat',
+    reg_data='data',
+)
+CHAT_REGISTER = ChatStreamRegister(
+    type=StreamType.CHAT,
+    status=1,
+    origin_source_id=7,
+    origin_stream_id=10,
+    name='chat',
+    reg_data='data',
+)
+CHAT_REGISTER_BYTES = struct.pack(
+    '<4i128s128s', 3, 1, 7, 10, b'chat', b'data'
+)
+
+CHARACTER_REGISTER = CharacterStreamRegister(
+    type=StreamType.CHARACTER,
+    status=0,
+    origin_source_id=-1,
+    origin_stream_id=11,
+    name='default',
+    reg_data='\x02',
+)
+CHARACTER_REGISTER_BYTES = struct.pack(
+    '<4i128s128s', 1, 0, -1, 11, b'default', b'\x02'
+)
+
+ACTOR_REGISTER = ActorStreamRegister(
+    type=StreamType.ACTOR,
+    status=ActorStreamStatus.MISMATCH,
+    origin_source_id=7,
+    origin_stream_id=12,
+    name='semi.truck',
+    buffer_size=1234,
+    timestamp=-5678,
+    skin='red',
+    section_config='long',
+)
+ACTOR_REGISTER_BYTES = struct.pack(
+    '<4i128s2i60s60s',
+    0,
+    -2,
+    7,
+    12,
+    b'semi.truck',
+    1234,
+    -5678,
+    b'red',
+    b'long',
+)
+
+# The floats are exact in 32 bits, so they survive a round trip.
+CHARACTER_POSITION = CharacterPositionStreamData(
+    command=CharacterCommand.POSITION,
+    position=Vector3(x=1.5, y=-2.25, z=512.125),
+    rotation=0.75,
+    animation_time=-0.5,
+    animation_mode=CharacterAnimation.SIDE_STEP,
+)
+CHARACTER_POSITION_BYTES = struct.pack(
+    '<i5f10s', 1, 1.5, -2.25, 512.125, 0.75, -0.5, b'Side_step'
+)
+
+CHARACTER_ATTACH = CharacterAttachStreamData(
+    command=CharacterCommand.ATTACH,
+    source_id=7,
+    stream_id=12,
+    position=-1,
+)
+CHARACTER_ATTACH_BYTES = struct.pack('<4i', 2, 7, 12, -1)
+
+CHARACTER_DETACH = CharacterDetachStreamData(command=CharacterCommand.DETACH)
+CHARACTER_DETACH_BYTES = struct.pack('<i', 3)
+
+ACTOR_DATA = ActorStreamData(
+    time=-1000,
+    engine_rpm=850.5,
+    engine_accerlation=0.25,
+    engine_clutch=0.5,
+    engine_gear=-1,
+    steering=-0.75,
+    brake=1.0,
+    wheel_speed=12.5,
+    flag_mask=NetMask.HORN | NetMask.ENGINE_MODE_MANUAL_RANGES,
+    light_mask=LightMask.CUSTOM_1 | LightMask.BLINK_WARN,
+    position=Vector3(x=1.5, y=-2.25, z=512.125),
+    node_data=b'\x00\x01nodes\x00',
+)
+ACTOR_DATA_BYTES = struct.pack(
+    '<i3fi3f2I3f8s',
+    -1000,
+    850.5,
+    0.25,
+    0.5,
+    -1,
+    -0.75,
+    1.0,
+    12.5,
+    1 << 0 | 1 << 12,
+    1 << 0 | 1 << 19,
+    1.5,
+    -2.25,
+    512.125,
+    b'\x00\x01nodes\x00',
+)
+
+
+@pytest.mark.parametrize(
+    ('message', 'data'),
+    [
+        pytest.param(
+            SERVER_INFO,
+            SERVER_INFO_BYTES,
+            id='server-info',
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=AssertionError,
+                reason='P1-10 (#27): `motd` keeps its NUL padding',
+            ),
+        ),
+        pytest.param(
+            FULL_SERVER_INFO,
+            FULL_SERVER_INFO_BYTES,
+            id='server-info-full',
+        ),
+        pytest.param(USER_INFO, USER_INFO_BYTES, id='user-info'),
+        pytest.param(
+            GENERIC_REGISTER,
+            CHAT_REGISTER_BYTES,
+            id='generic-register',
+        ),
+        pytest.param(CHAT_REGISTER, CHAT_REGISTER_BYTES, id='chat-register'),
+        pytest.param(
+            CHARACTER_REGISTER,
+            CHARACTER_REGISTER_BYTES,
+            id='character-register',
+        ),
+        pytest.param(
+            ACTOR_REGISTER,
+            ACTOR_REGISTER_BYTES,
+            id='actor-register',
+        ),
+        pytest.param(
+            CHARACTER_POSITION,
+            CHARACTER_POSITION_BYTES,
+            id='character-position',
+        ),
+        pytest.param(
+            CHARACTER_ATTACH,
+            CHARACTER_ATTACH_BYTES,
+            id='character-attach',
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=struct.error,
+                reason='P1-10 (#27): `pack()` leaves out `command`',
+            ),
+        ),
+        pytest.param(
+            CHARACTER_DETACH,
+            CHARACTER_DETACH_BYTES,
+            id='character-detach',
+        ),
+        pytest.param(ACTOR_DATA, ACTOR_DATA_BYTES, id='actor-data'),
+    ],
+)
+def test_round_trip(message: Message, data: bytes) -> None:
+    packed = message.pack()
+    assert packed == data
+    assert type(message).from_bytes(packed) == message
+
+
+@pytest.mark.parametrize(
+    ('flags', 'names'),
+    [
+        pytest.param(
+            AuthStatus,
+            ['ADMIN', 'RANKED', 'MOD', 'BOT', 'BANNED'],
+            id='auth-status',
+        ),
+        pytest.param(
+            NetMask,
+            [
+                'HORN',
+                'POLICE_AUDIO',
+                'PARTICLE',
+                'PARKING_BRAKE',
+                'TRACTION_CONTROL_ACTIVE',
+                'ANTI_LOCK_BRAKES_ACTIVE',
+                'ENGINE_CONTACT',
+                'ENGINE_RUN',
+                'ENGINE_MODE_AUTOMATIC',
+                'ENGINE_MODE_SEMIAUTO',
+                'ENGINE_MODE_MANUAL',
+                'ENGINE_MODE_MANUAL_STICK',
+                'ENGINE_MODE_MANUAL_RANGES',
+            ],
+            id='net-mask',
+        ),
+        pytest.param(
+            LightMask,
+            [
+                *(f'CUSTOM_{i}' for i in range(1, 11)),
+                'HEADLIGHT',
+                'HIGH_BEAMS',
+                'FOG_LIGHTS',
+                'SIDE_LIGHTS',
+                'BRAKES',
+                'REVERSE',
+                'BEACONS',
+                'BLINK_LEFT',
+                'BLINK_RIGHT',
+                'BLINK_WARN',
+            ],
+            id='light-mask',
+        ),
+    ],
+)
+def test_flag_bits(flags: type[IntFlag], names: list[str]) -> None:
+    """The names are in the order of the header's bits, from bit 0"""
+    assert {flag.name: flag.value for flag in flags} == {
+        name: 1 << bit for bit, name in enumerate(names)
+    }
+
+
+def test_character_animation_names() -> None:
+    """The names are the ones that the game's `Character.cpp` sends"""
+    assert {animation.value for animation in CharacterAnimation} == {
+        'Idle_sway',
+        'Spot_swim',
+        'Walk',
+        'Run',
+        'Swim_loop',
+        'Turn',
+        'Driving',
+        'Side_step',
+    }
+
+
+def test_actor_stream_status_values() -> None:
+    assert {status.name: status.value for status in ActorStreamStatus} == {
+        'MISMATCH': -2,
+        'INVALID': -1,
+        'UNKNOWN': 0,
+        'SUCCESS': 1,
+    }
+
+
+def test_server_info_without_motd() -> None:
+    """Covers what the `server-info` xfail hides"""
+    assert SERVER_INFO.pack() == SERVER_INFO_BYTES
+
+    parsed = ServerInfo.from_bytes(SERVER_INFO_BYTES)
+    assert (
+        parsed.model_dump(exclude={'motd'})
+        == SERVER_INFO.model_dump(exclude={'motd'})
+    )
+
+
+@pytest.mark.parametrize(
+    ('data', 'expected'),
+    [
+        pytest.param(ACTOR_REGISTER_BYTES, ACTOR_REGISTER, id='actor'),
+        pytest.param(
+            CHARACTER_REGISTER_BYTES,
+            CHARACTER_REGISTER,
+            id='character',
+        ),
+        pytest.param(CHAT_REGISTER_BYTES, CHAT_REGISTER, id='chat'),
+    ],
+)
+def test_stream_register_factory(
+    data: bytes,
+    expected: StreamRegister,
+) -> None:
+    # Pydantic models are only equal if they have the same type.
+    assert stream_register_factory(data) == expected
+
+
+@pytest.mark.parametrize(
+    ('stream_type', 'error'),
+    [
+        pytest.param(2, 'Invalid stream type', id='ai'),
+        pytest.param(4, 'not a valid StreamType', id='unknown'),
+    ],
+)
+def test_stream_register_factory_rejects_type(
+    stream_type: int,
+    error: str,
+) -> None:
+    data = struct.pack('<4i128s128s', stream_type, 0, 7, 10, b'default', b'')
+    with pytest.raises(ValueError, match=error):
+        stream_register_factory(data)
+
+
+@pytest.mark.parametrize(
+    ('stream_type', 'data', 'expected'),
+    [
+        pytest.param(
+            StreamType.CHARACTER,
+            CHARACTER_POSITION_BYTES,
+            CHARACTER_POSITION,
+            id='character-position',
+        ),
+        pytest.param(
+            StreamType.CHARACTER,
+            CHARACTER_ATTACH_BYTES,
+            CHARACTER_ATTACH,
+            id='character-attach',
+        ),
+        pytest.param(
+            StreamType.CHARACTER,
+            CHARACTER_DETACH_BYTES,
+            CHARACTER_DETACH,
+            id='character-detach',
+        ),
+        pytest.param(
+            StreamType.ACTOR,
+            ACTOR_DATA_BYTES,
+            ACTOR_DATA,
+            id='actor',
+        ),
+    ],
+)
+def test_stream_data_factory(
+    stream_type: StreamType,
+    data: bytes,
+    expected: StreamData,
+) -> None:
+    assert stream_data_factory(stream_type, data) == expected
+
+
+@pytest.mark.parametrize(
+    ('stream_type', 'command', 'error'),
+    [
+        pytest.param(
+            StreamType.CHARACTER,
+            0,
+            'Invalid character command',
+            id='invalid-command',
+        ),
+        pytest.param(
+            StreamType.CHARACTER,
+            4,
+            'not a valid CharacterCommand',
+            id='unknown-command',
+        ),
+        pytest.param(StreamType.AI, 1, 'Invalid stream type', id='ai'),
+        pytest.param(StreamType.CHAT, 1, 'Invalid stream type', id='chat'),
+    ],
+)
+def test_stream_data_factory_rejects(
+    stream_type: StreamType,
+    command: int,
+    error: str,
+) -> None:
+    with pytest.raises(ValueError, match=error):
+        stream_data_factory(stream_type, struct.pack('<i', command))
+
+
+@pytest.mark.parametrize(
+    ('color_num', 'expected'),
+    [
+        pytest.param(-1, Color.WHITE, id='unset'),
+        pytest.param(0, PlayerColor.GREEN, id='first'),
+        pytest.param(24, PlayerColor.DARK_YELLOW, id='last'),
+        pytest.param(25, Color.WHITE, id='out-of-range'),
+    ],
+)
+def test_user_color(color_num: int, expected: Color | PlayerColor) -> None:
+    user_info = USER_INFO.model_copy(update={'color_num': color_num})
+    assert user_info.user_color == expected.value
+
+
+def test_bytes_and_str() -> None:
+    assert bytes(USER_INFO) == USER_INFO_BYTES
+    assert "username='Jürgen'" in str(USER_INFO)
