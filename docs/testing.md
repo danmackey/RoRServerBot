@@ -4,7 +4,7 @@ This page describes the test tiers, and the live checks that tests can't replace
 
 To run the tests, use `task test`. Arguments after `--` go to pytest, so `task test -- -m unit` runs one tier.
 
-Each tier has only a placeholder test so far. [P0-2](https://github.com/danmackey/RoRServerBot/issues/10) adds the protocol tests, and [P0-3](https://github.com/danmackey/RoRServerBot/issues/11) adds the fake server.
+The integration tier has only a placeholder test so far. [P0-3](https://github.com/danmackey/RoRServerBot/issues/11) adds the fake server.
 
 ## Test tiers
 
