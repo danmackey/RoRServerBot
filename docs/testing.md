@@ -26,10 +26,33 @@ Use the smallest server that proves the point:
 
 | Server | Use it for |
 |---|---|
-| Local, in Docker or from a Windows executable ([issue 104](https://github.com/danmackey/RoRServerBot/issues/104)) | The handshake, reconnecting, commands, and moderation |
+| [Local](#local-server), in Docker or from a Windows executable | The handshake, reconnecting, commands, and moderation |
 | The owner's password-protected test server | Checks over a real network, and checks that need players |
 
 Ask the owner for the test server's address and password. Never put them in the repository or an issue.
+
+### Local server
+
+To start a server and wait until it answers, run `task server:start`. It needs Docker, and builds the server from a pinned commit the first time. The output shows the address to put in the bot's `config.yaml`, and where the server's log is. To stop the server, run `task server:stop`.
+
+Each worktree has its own server on a free port, so several can run at once. If you start the server again, it replaces the one that the worktree already has and clears its bans and log.
+
+Pass options after `--`, for example `task server:start -- --max-clients 2`:
+
+| Option | Effect |
+|---|---|
+| None | Anyone can join, up to 16 players |
+| `--password <password>` | Rejects other passwords with `WRONG_PASSWORD` |
+| `--ranked-only` | Rejects users without an authentication status with `NO_RANK` |
+| `--max-clients <number>` | Rejects further players with `SERVER_FULL`. The server's minimum is 2 |
+| `--admin-token <token>` | Makes the user with this token an admin, which moderation commands need. Admins can also join a ranked-only server |
+| `--port <port>` | Uses a fixed port from 12000 to 12999, for example to restart the server under a running bot |
+
+The admin token is any 40 letters and digits that you make up. Set the same value as the bot's `token`. Don't use a real user token.
+
+To run a Windows build of the server instead of Docker, set the `ROR_SERVER_EXE` environment variable to the path of a RoRnet 2.45 `rorserver.exe`. That server listens on every network interface and announces itself on the local network, while the Docker one is reachable only from your machine.
+
+The local server never appears in the public server list, and doesn't send user names or tokens to it. No user is ranked on it, because it can't look them up.
 
 ## Discord
 
