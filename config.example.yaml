@@ -40,6 +40,7 @@ ror_clients:
     # every server in the list.
     enabled: true
 
+    # The game server to connect to.
     server:
       # IPv4 address of the server, or localhost. Hostnames don't work yet.
       host: 127.0.0.1
@@ -47,15 +48,16 @@ ror_clients:
       # Port of the server, from 12000 to 12999.
       port: 12000
 
-      # Password of the server. Leave it empty if there is none.
+      # Password of the server, in quotes. Leave it as '' if there is none.
       password: ''
 
+    # The user that the bot joins as.
     user:
       # Name that the bot has in the game.
       name: RoR Server Bot
 
-      # User token that the server uses to recognize the bot. Leave it empty
-      # to join without one.
+      # User token that the server uses to recognize the bot, in quotes.
+      # Leave it as '' to join without one.
       token: ''
 
       # Language of the bot. Not used yet: the bot always sends en-US.
@@ -67,6 +69,7 @@ ror_clients:
 
     # Messages that the bot sends to the game chat in turn.
     announcements:
+      # Whether to send them. Without any messages, this is always off.
       enabled: false
 
       # Seconds between two messages.
@@ -76,11 +79,13 @@ ror_clients:
       # as '#FFFF00'.
       color: yellow
 
+      # The messages, in the order to send them.
       messages:
         - Welcome to the server!
         - Please be nice to the other players.
 
-    # Seconds to wait before the bot tries to connect again.
+    # Seconds to wait before the bot tries to connect again. Trying again
+    # doesn't work yet: the bot stops with an error on the second try.
     reconnection_interval: 5
 
     # How many times the bot tries to connect before it gives up.
