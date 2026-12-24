@@ -10,7 +10,7 @@ from datetime import datetime
 from functools import singledispatchmethod
 from itertools import chain
 from types import TracebackType
-from typing import Any
+from typing import Any, overload
 
 from pyee.asyncio import AsyncIOEventEmitter
 
@@ -102,6 +102,7 @@ class RoRConnection:
 
     def __init__(
         self,
+        *,
         username: str,
         user_token: str,
         password: str,
@@ -854,17 +855,34 @@ class RoRConnection:
             )
         self._event_emitter.emit(event.value, *args, **kwargs)
 
-    def on(
+    @overload
+    def on[ListenerT: Callable](
         self,
         event: RoRClientEvents,
-        listener: Callable | None = None
-    ) -> Callable | Callable[[Callable], Callable]:
+        listener: None = None
+    ) -> Callable[[ListenerT], ListenerT]: ...
+
+    @overload
+    def on[ListenerT: Callable](
+        self,
+        event: RoRClientEvents,
+        listener: ListenerT
+    ) -> ListenerT: ...
+
+    def on[ListenerT: Callable](
+        self,
+        event: RoRClientEvents,
+        listener: ListenerT | None = None
+    ) -> ListenerT | Callable[[ListenerT], ListenerT]:
         """Decorator to register an event handler on the event emitter.
 
         :param event: The event to register the handler on.
         :param listener: The listener to register.
+        :return: The listener, or a decorator if no listener was given.
         """
-        return self._event_emitter.on(event.value, listener)
+        if listener is None:
+            return self._event_emitter.listens_to(event.value)
+        return self._event_emitter.add_listener(event.value, listener)
 
     def once(
         self,
