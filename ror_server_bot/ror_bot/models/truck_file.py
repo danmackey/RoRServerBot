@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+from os.path import splitext
 from pathlib import Path
 from typing import Self
 
@@ -48,9 +49,9 @@ class TruckFile(BaseModel):
         if not separator:
             bundle, filename = '', stream_name
 
-        stem, _, extension = filename.rpartition('.')
+        stem, extension = splitext(filename)
         try:
-            actor_type = ActorType(extension.lower())
+            actor_type = ActorType(extension.lower().removeprefix('.'))
         except ValueError:
             actor_type = None
 
@@ -61,7 +62,7 @@ class TruckFile(BaseModel):
             truck_filenames = validator.validate_python(json.load(file))
         name = truck_filenames.get(filename)
         if name is None:
-            name = stem[prefix.end():] if prefix else stem or filename
+            name = stem[prefix.end():] if prefix else stem
 
         return cls(
             filename=filename,

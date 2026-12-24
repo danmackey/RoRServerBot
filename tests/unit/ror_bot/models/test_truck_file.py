@@ -33,7 +33,7 @@ def truck_list(tmp_path: Path) -> Path:
     ('foo:bar:baz.load', 'bar:baz', ActorType.LOAD, 'foo'),
     (':bar.truck', 'bar', ActorType.TRUCK, None),
     ('b6b0UID-semi.truck', 'semi', ActorType.TRUCK, None),
-    ('no_extension', 'no_extension', None, None),
+    ('truck', 'truck', None, None),
 ])
 def test_from_filename(
     truck_list: Path,
