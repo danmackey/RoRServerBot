@@ -21,7 +21,8 @@ This table lists what the legacy bot does and where the rewrite stands, as of Oc
 | Reconnecting after a drop | Missing. The retry of the first connection is also broken | [P1-5](https://github.com/danmackey/RoRServerBot/issues/22), [P4-1](https://github.com/danmackey/RoRServerBot/issues/51) |
 | Other servers stay up when one fails | Missing | [P1-4](https://github.com/danmackey/RoRServerBot/issues/21), [P4-2](https://github.com/danmackey/RoRServerBot/issues/52) |
 | XML config | Dropped on October 12, 2026 | [P4-5](https://github.com/danmackey/RoRServerBot/issues/55) |
-| RoRnet 2.45 and bundle stream names (upstream) | Missing | [P1-8](https://github.com/danmackey/RoRServerBot/issues/25), [P1-9](https://github.com/danmackey/RoRServerBot/issues/26) |
+| RoRnet 2.45 (upstream) | Missing | [P1-8](https://github.com/danmackey/RoRServerBot/issues/25) |
+| Bundle stream names (upstream) | Ported | [P1-9](https://github.com/danmackey/RoRServerBot/issues/26) |
 | Discord relay: chat, joins, leaves, vehicle spawns, errors, and network quality | Missing | [P6-1](https://github.com/danmackey/RoRServerBot/issues/70), [P6-2](https://github.com/danmackey/RoRServerBot/issues/71), [P6-3](https://github.com/danmackey/RoRServerBot/issues/72) |
 | `!msg`, `!rawmsg`, `!say`, `!warn`, `!kick`, `!ban`, `!bans`, `!unban` | Missing | [P6-4](https://github.com/danmackey/RoRServerBot/issues/73) |
 | `!list`, `!playerlist`, `!info`, `!stats`, `!fps` | Missing | [P6-5](https://github.com/danmackey/RoRServerBot/issues/74) |

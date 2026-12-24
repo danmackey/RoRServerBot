@@ -1,7 +1,15 @@
+from pathlib import Path
+
 import pytest
 
-from ror_server_bot.ror_bot.enums import AuthStatus, StreamType
+from ror_server_bot.ror_bot.enums import (
+    ActorStreamStatus,
+    ActorType,
+    AuthStatus,
+    StreamType,
+)
 from ror_server_bot.ror_bot.models import (
+    ActorStreamRegister,
     CharacterStreamRegister,
     ChatStreamRegister,
     UserInfo,
@@ -10,6 +18,7 @@ from ror_server_bot.ror_bot.user import User
 
 CHAT_SID = 10
 CHARACTER_SID = 11
+ACTOR_SID = 12
 
 
 @pytest.fixture
@@ -54,3 +63,36 @@ def test_set_rotation(user: User) -> None:
 def test_set_rotation_ignores_chat_stream(user: User) -> None:
     user.set_rotation(CHAT_SID, 1.5)
     assert user.get_rotation(CHAT_SID) is None
+
+
+@pytest.mark.parametrize(('name', 'actor_type'), [
+    ('foo.zip:bar.airplane', ActorType.AIRPLANE),
+    ('thing.machine', None),
+])
+def test_add_stream_sets_actor_type(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    user: User,
+    name: str,
+    actor_type: ActorType | None
+) -> None:
+    truck_list = tmp_path / 'truck_to_name.json'
+    truck_list.write_text('{}')
+    monkeypatch.setattr(
+        'ror_server_bot.ror_bot.user.TRUCK_TO_NAME_FILE',
+        truck_list
+    )
+    stream = ActorStreamRegister(
+        type=StreamType.ACTOR,
+        status=ActorStreamStatus.UNKNOWN,
+        origin_source_id=1,
+        origin_stream_id=ACTOR_SID,
+        name=name,
+        buffer_size=0,
+        timestamp=0,
+        skin='',
+        section_config='',
+    )
+    user.add_stream(stream)
+    assert user.get_stream(ACTOR_SID) is stream
+    assert stream.actor_type is actor_type

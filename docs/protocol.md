@@ -59,6 +59,8 @@ TCP can split a payload across segments, which is common for vehicle data. Read 
 
 ## Stream names
 
-An actor stream's name is the truck filename. It can have a bundle prefix, in the form `BUNDLE:FILE.truck`, where the bundle is a ZIP file or folder in the game's mod cache. An example is `foo.zip:bar.truck`. The game added this form in [rigs-of-rods pull request 3171](https://github.com/RigsOfRods/rigs-of-rods/pull/3171), and upstream commits `28f277c` and `6a52f3f` handle it in the legacy bot.
+An actor stream's name is the truck filename. It can have a bundle prefix, in the form `BUNDLE:FILE.truck`, where the bundle is a ZIP file or folder in the game's mod cache. An example is `foo.zip:bar.truck`. The game added this form in [rigs-of-rods pull request 3171](https://github.com/RigsOfRods/rigs-of-rods/pull/3171), and upstream commits `28f277c` and `6a52f3f` handle it in the legacy bot. Split the name on the first `:`, as the game does.
+
+A filename can start with a prefix from the mod repository: 40 hex digits and then `-` or `_`, or a short id such as `b6b0UID-`. Any other hyphen is part of the name, as in `semi-truck.truck`. The game ignores the case of the extension, and it also loads `.machine` files, which have no `ActorType`.
 
 A player's current stream can belong to someone else. A passenger's stream points at the driver's vehicle, so look it up by both user id and stream id.
