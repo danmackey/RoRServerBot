@@ -1,0 +1,43 @@
+name: Decision
+description: A choice to make. Records the options, the recommendation and the outcome.
+labels: ["type: decision", "status: needs-decision"]
+assignees: ["danmackey"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Title as "Decide ...". Attach it as a sub-issue of the epic it affects. When it's decided, fill in the Decision section, remove `status: needs-decision`, and close the issue.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: The decision to make, as one question.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why it matters, constraints, and links to docs.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options
+      value: |
+        - **A.**
+        - **B.**
+    validations:
+      required: true
+  - type: textarea
+    id: recommendation
+    attributes:
+      label: Recommendation
+    validations:
+      required: true
+  - type: textarea
+    id: decision
+    attributes:
+      label: Decision
+      value: _Pending._

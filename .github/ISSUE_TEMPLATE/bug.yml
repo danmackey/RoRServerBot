@@ -1,0 +1,49 @@
+name: Bug
+description: Something is broken.
+labels: ["type: bug"]
+assignees: ["danmackey"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Add `area:`, `priority:` and `size:` labels, and the milestone the fix belongs to.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What's wrong, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      value: |
+        1.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include error messages and log lines. Remove tokens and passwords; issues are public.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      value: |
+        - [ ] A regression test covers this case
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes

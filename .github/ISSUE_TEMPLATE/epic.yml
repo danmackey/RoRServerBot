@@ -1,0 +1,43 @@
+name: Epic
+description: A parent issue for a major area. Its work is tracked as sub-issues.
+title: "Epic: "
+labels: ["type: epic"]
+assignees: ["danmackey"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Set the epic's milestone, and add `area:` and `priority:` labels. Attach tasks as sub-issues.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What this area delivers and why.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Links to the relevant sections of docs/architecture.md, docs/protocol.md or docs/legacy-parity.md.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: The pieces of work this epic covers. Each becomes a sub-issue.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Definition of done
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
