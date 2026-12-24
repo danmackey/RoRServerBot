@@ -28,6 +28,10 @@ dev = [
     "go-task-bin>=3.54.0",
     "isort>=9.0.2",
     "mypy>=2.4.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "pytest-mock>=3.17.0",
     "ruff>=0.17.0",
     "types-defusedxml>=0.7.0.20260504",
     "types-pyyaml>=6.0.12.20260906",
@@ -52,6 +56,20 @@ explicit_package_bases = true
 check_untyped_defs = true
 disallow_untyped_defs = true
 plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = [
+    "--strict-markers",
+    "--strict-config",
+    "-ra",
+    # The tiers mirror the same tree, so test files can share a name.
+    "--import-mode=importlib",
+    "--cov=ror_server_bot",
+    "--cov-report=term-missing",
+]
 
 [tool.ruff]
 line-length = 79

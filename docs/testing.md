@@ -1,6 +1,10 @@
 # Testing
 
-The project has no tests yet. This page describes the layout that [P0-1](https://github.com/danmackey/RoRServerBot/issues/9), [P0-2](https://github.com/danmackey/RoRServerBot/issues/10), and [P0-3](https://github.com/danmackey/RoRServerBot/issues/11) add, and the live checks that tests can't replace.
+This page describes the test tiers, and the live checks that tests can't replace.
+
+To run the tests, use `task test`. Arguments after `--` go to pytest, so `task test -- -m unit` runs one tier.
+
+Each tier has only a placeholder test so far. [P0-2](https://github.com/danmackey/RoRServerBot/issues/10) adds the protocol tests, and [P0-3](https://github.com/danmackey/RoRServerBot/issues/11) adds the fake server.
 
 ## Test tiers
 
@@ -8,6 +12,8 @@ The project has no tests yet. This page describes the layout that [P0-1](https:/
 |---|---|---|
 | Unit | `tests/unit/` | Message models, the command dispatcher, the user registry, and the recorder's states |
 | Integration | `tests/integration/` | The handshake, reader loop, and reconnecting, against a scripted fake server |
+
+A test gets its tier's marker from its folder, through `tests/conftest.py`, so don't set the marker by hand.
 
 The fake server is an `asyncio.start_server` fixture that speaks the handshake. A test can send any packet from it and read what the bot sent.
 

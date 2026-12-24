@@ -12,3 +12,8 @@ includes:
   dev: .taskfiles/dev.yml
 
   server: .taskfiles/server.yml
+
+  # Flattened, so the task is `task test` rather than `task test:test`.
+  test:
+    taskfile: .taskfiles/test.yml
+    flatten: true
