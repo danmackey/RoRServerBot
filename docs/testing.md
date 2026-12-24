@@ -22,7 +22,14 @@ A fake server can't prove that the bot works with the real one. The issues call 
 - **Discord bridge and vehicle bans:** each command, compared with the state of the game.
 - **Before the legacy bot is deleted:** about one week in normal use, with Discord connected.
 
-[Issue 89](https://github.com/danmackey/RoRServerBot/issues/89) decides which server to use.
+Use the smallest server that proves the point:
+
+| Server | Use it for |
+|---|---|
+| Local, in Docker or from a Windows executable ([issue 104](https://github.com/danmackey/RoRServerBot/issues/104)) | The handshake, reconnecting, commands, and moderation |
+| The owner's password-protected test server | Checks over a real network, and checks that need players |
+
+Ask the owner for the test server's address and password. Never put them in the repository or an issue.
 
 ## Discord
 

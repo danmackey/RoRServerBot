@@ -11,7 +11,7 @@ The goal is for the rewrite to replace the legacy bot on RoRnet 2.45, and then t
 
 These are outside the goal:
 
-- Features that the legacy bot doesn't have.
+- Features that the legacy bot doesn't have, except recording other players' vehicles and characters.
 - RoRnet versions older than 2.45.
 
 ## Current structure
@@ -56,7 +56,7 @@ Two more changes go with the split:
 
 ## Design decisions
 
-These were settled on October 12, 2026. Open decisions are issues with the `type: decision` label.
+Open decisions are issues with the `type: decision` label.
 
 | Topic | Decision | Reason |
 |---|---|---|
@@ -68,3 +68,17 @@ These were settled on October 12, 2026. Open decisions are issues with the `type
 | Vehicle ban file | A flat JSON list of truck filenames, matched without regard to case, under the `truck_blacklist` config name | It's the shape of the tracked file. A list of objects is only needed to store a reason per entry |
 | Discord threading | One more asyncio task beside the clients | discord.py uses asyncio, so the legacy queues and `run_coroutine_threadsafe` calls aren't needed |
 | `MSG2_NO_RANK` | Fatal, and not retried | The server requires a user token, so another attempt gets the same answer |
+| Messages from the server (source `-1`) | Relayed, but never looked up as a user or run as commands | A pseudo-user would need an exception in every list and count |
+| Command errors | Private replies, if a live check shows that the game displays them. Otherwise public chat | Private replies are quieter on a busy server |
+| Events | pyee, behind a thin typed facade | It's a small step, and the facade makes a later switch cheap |
+| Reconnecting | The bot gives up after `reconnection_tries` failures in a row. `0` means it retries forever | It keeps the legacy behavior and covers both cases |
+| Secrets | Environment variables, then a `.env` file beside the config | The config file can be shared without them |
+| Compressed logs | Dropped | Rotation already limits the size |
+| Recording | Staff can record any player's vehicle or character | It goes beyond the legacy bot, by choice |
+| Playbacks after a reconnect | They stay stopped until staff restart them | Nothing appears on the server without someone asking for it |
+| Discord relay | Set per game server with `discord_relay`: `all` (default) relays every message, and `command` relays only `/msg` and `!msg` | Channels differ in how they're used |
+| Moderating from Discord | A role id in the config, set per game server | Game moderators aren't always Discord moderators |
+| Discord servers | One, set in the config. The id lives in one place, and commands find the game server by channel id | Supporting several later stays a small change |
+| Retiring `!` commands | When the logs show that nobody uses them | The bridge logs which form each command was called with |
+| Upstream | The fork stands alone | It replaces the whole bot |
+| License | GPL-3.0-only for the whole repository | The bot was built on GPLv3 code from `ror-server`, which states version 3 without "or later" |
