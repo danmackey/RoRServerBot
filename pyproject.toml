@@ -9,16 +9,13 @@ readme = "README.md"
 authors = [{ name = "Danny Mackey", email = "danmack768@gmail.com" }]
 requires-python = ">=3.13"
 dependencies = [
-    "click>=8.5.0",
     "defusedxml>=0.7.1",
     "devtools>=0.13.0",
-    "discord-py>=2.7.1",
     "pathvalidate>=3.3.1",
     "pydantic>=2.14.1",
     "pydantic-extra-types>=2.11.1",
     "pyee>=14.0.0",
     "pyyaml>=6.0.3",
-    "requests>=2.34.2",
     "rich>=15.0.0",
 ]
 dynamic = ["version"]
@@ -74,7 +71,6 @@ select = [
     "ICN",  # flake8-import-conventions
     "ISC",  # flake8-implicit-str-concat
     "N",    # pep8-naming
-    "PD",   # pandas-vet
     "PGH",  # pygrep-hooks
     "PIE",  # flake8-pie
     "PLC",  # Pylint
