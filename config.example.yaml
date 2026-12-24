@@ -1,0 +1,92 @@
+# Sample config for the bot.
+#
+# Copy this file to config.yaml, set the host of your server, and start the
+# bot from the root of the repository. Git ignores config.yaml, so your
+# token and passwords stay out of the repository.
+#
+# Relative paths start at the folder you run the bot from.
+
+# JSON file with a list of the truck filenames to ban. The file must exist.
+# The bot doesn't enforce the list yet.
+truck_blacklist: ror_server_bot/truck_blacklist.json
+
+# Folder for recordings. The bot creates it, but doesn't save recordings
+# there yet.
+recordings_folder: recordings
+
+# Folder for log files. The bot creates it.
+log_folder: logs
+
+# Lowest level to show in the console: DEBUG, INFO, WARNING, ERROR or
+# CRITICAL. The log file always gets every level.
+console_log_level: INFO
+
+# Console output: rich (colored) or basic (plain text).
+console_style: rich
+
+# Log file format: log (plain text) or gzip (compressed).
+log_file_type: log
+
+# Token of the Discord bot. Not used yet.
+discord_client_token: ''
+
+# The game servers to connect to, with one entry for each. At least one is
+# required.
+ror_clients:
+  # A name of your choice that identifies this entry.
+  - id: my-server
+
+    # Whether to connect to this server. Not used yet: the bot connects to
+    # every server in the list.
+    enabled: true
+
+    # The game server to connect to.
+    server:
+      # IPv4 address of the server, or localhost. Hostnames don't work yet.
+      host: 127.0.0.1
+
+      # Port of the server, from 12000 to 12999.
+      port: 12000
+
+      # Password of the server, in quotes. Leave it as '' if there is none.
+      password: ''
+
+    # The user that the bot joins as.
+    user:
+      # Name that the bot has in the game.
+      name: RoR Server Bot
+
+      # User token that the server uses to recognize the bot, in quotes.
+      # Leave it as '' to join without one.
+      token: ''
+
+      # Language of the bot. Not used yet: the bot always sends en-US.
+      language: en_US
+
+    # Id of the Discord channel to link to this server. Not used yet, but
+    # required.
+    discord_channel_id: 0
+
+    # Messages that the bot sends to the game chat in turn.
+    announcements:
+      # Whether to send them. Without any messages, this is always off.
+      enabled: false
+
+      # Seconds between two messages.
+      delay: 300
+
+      # Color of the messages: a color name, or a hex value in quotes such
+      # as '#FFFF00'.
+      color: yellow
+
+      # The messages, in the order to send them.
+      messages:
+        - Welcome to the server!
+        - Please be nice to the other players.
+
+    # Seconds to wait before the bot tries to connect again. Trying again
+    # doesn't work yet: the bot stops with an error on the second try.
+    reconnection_interval: 5
+
+    # How many times the bot tries to connect before it gives up.
+    reconnection_tries: 3
