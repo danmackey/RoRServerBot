@@ -1,0 +1,15 @@
+# https://taskfile.dev
+
+version: "3"
+
+# A local Rigs of Rods server for live checks. See docs/testing.md.
+tasks:
+  start:
+    desc: Start this worktree's RoR server. Pass options after `--`.
+    cmd: uv run python tools/ror_server/server.py start {{.CLI_ARGS}}
+    # The options can hold a password or a token, so don't echo them.
+    silent: true
+
+  stop:
+    desc: Stop this worktree's RoR server.
+    cmd: uv run python tools/ror_server/server.py stop

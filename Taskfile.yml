@@ -10,3 +10,5 @@ includes:
   check: .taskfiles/check.yml
 
   dev: .taskfiles/dev.yml
+
+  server: .taskfiles/server.yml
