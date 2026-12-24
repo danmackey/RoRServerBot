@@ -1,8 +1,10 @@
 """Wire format of the message models
 
 The golden bytes follow the C structs in the RoRnet headers, which have no
-padding. See `docs/protocol.md` for which header applies to what. Don't build
-them from a model's `STRUCT_FORMAT`, or they can't catch a mistake in it.
+padding. See `docs/protocol.md` for which header applies to what. The
+character structs are in `source/main/network/Network.h` of `rigs-of-rods`.
+Don't build golden bytes from a model's `STRUCT_FORMAT`, or they can't catch a
+mistake in it.
 """
 
 import struct
@@ -333,6 +335,29 @@ def test_flag_bits(flags: type[IntFlag], names: list[str]) -> None:
     """The names are in the order of the header's bits, from bit 0"""
     assert {flag.name: flag.value for flag in flags} == {
         name: 1 << bit for bit, name in enumerate(names)
+    }
+
+
+def test_character_animation_names() -> None:
+    """The names are the ones that the game's `Character.cpp` sends"""
+    assert {animation.value for animation in CharacterAnimation} == {
+        'Idle_sway',
+        'Spot_swim',
+        'Walk',
+        'Run',
+        'Swim_loop',
+        'Turn',
+        'Driving',
+        'Side_step',
+    }
+
+
+def test_actor_stream_status_values() -> None:
+    assert {status.name: status.value for status in ActorStreamStatus} == {
+        'MISMATCH': -2,
+        'INVALID': -1,
+        'UNKNOWN': 0,
+        'SUCCESS': 1,
     }
 
 
