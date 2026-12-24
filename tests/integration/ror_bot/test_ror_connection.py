@@ -44,3 +44,6 @@ async def test_event_reaches_decorated_listener(
     connection._emit(RoRClientEvents.CHAT, 'hello')
 
     assert await asyncio.wait_for(received, timeout=1) == 'hello'
+
+    # A listener can remove itself by its decorated name.
+    connection.remove_listener(RoRClientEvents.CHAT, on_chat)
