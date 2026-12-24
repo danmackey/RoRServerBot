@@ -114,8 +114,12 @@ class StreamDataDiscardablePacket(BasePacket):
     type: Literal[MessageType.STREAM_DATA_DISCARDABLE]
 
 
-class UserInfoLegacyPacket(BasePacket):
-    type: Literal[MessageType.USER_INFO_LEGACY]
+class NoRankPacket(BasePacket):
+    type: Literal[MessageType.NO_RANK]
+
+
+class WrongVersionLegacyPacket(BasePacket):
+    type: Literal[MessageType.WRONG_VERSION_LEGACY]
 
 
 Packet = Annotated[
@@ -140,7 +144,8 @@ Packet = Annotated[
     | StreamUnregisterPacket
     | StreamDataPacket
     | StreamDataDiscardablePacket
-    | UserInfoLegacyPacket,
+    | NoRankPacket
+    | WrongVersionLegacyPacket,
     Field(discriminator='type')
 ]
 

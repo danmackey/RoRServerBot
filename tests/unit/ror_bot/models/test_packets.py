@@ -13,6 +13,7 @@ from ror_server_bot.ror_bot.models import (
     HelloPacket,
     MasterServerInfoPacket,
     NetQualityPacket,
+    NoRankPacket,
     packet_factory,
     PrivateChatPacket,
     ServerFullPacket,
@@ -23,19 +24,19 @@ from ror_server_bot.ror_bot.models import (
     StreamRegisterPacket,
     StreamRegisterResultPacket,
     StreamUnregisterPacket,
-    UserInfoLegacyPacket,
     UserInfoPacket,
     UserJoinPacket,
     UserLeavePacket,
     WelcomePacket,
     WrongPasswordPacket,
+    WrongVersionLegacyPacket,
     WrongVersionPacket,
 )
 from ror_server_bot.ror_bot.models.packets import BasePacket
 
 # The numbers are the values of `MessageType` in the server's header.
 PACKETS: dict[int, tuple[MessageType, type[BasePacket]]] = {
-    1003: (MessageType.USER_INFO_LEGACY, UserInfoLegacyPacket),
+    1003: (MessageType.WRONG_VERSION_LEGACY, WrongVersionLegacyPacket),
     1025: (MessageType.HELLO, HelloPacket),
     1026: (MessageType.SERVER_FULL, ServerFullPacket),
     1027: (MessageType.WRONG_PASSWORD, WrongPasswordPacket),
@@ -57,6 +58,7 @@ PACKETS: dict[int, tuple[MessageType, type[BasePacket]]] = {
     1043: (MessageType.STREAM_UNREGISTER, StreamUnregisterPacket),
     1044: (MessageType.STREAM_DATA, StreamDataPacket),
     1045: (MessageType.STREAM_DATA_DISCARDABLE, StreamDataDiscardablePacket),
+    1046: (MessageType.NO_RANK, NoRankPacket),
 }
 
 

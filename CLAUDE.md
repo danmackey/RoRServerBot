@@ -48,7 +48,7 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 
 ## RoRnet protocol
 
-- The target protocol is RoRnet 2.45. For message types and handshake structs, the source of truth is `source/protocol/rornet.h` in https://github.com/RigsOfRods/ror-server. For stream payloads and bitmasks, it's `source/main/network/RoRnet.h` in https://github.com/RigsOfRods/rigs-of-rods, because the server's header is out of date there. Check them rather than trusting `RORNET_VERSION` in `ror_server_bot/__init__.py` or the README, which lag behind. See `docs/protocol.md`.
+- The target protocol is RoRnet 2.45. For message types and handshake structs, the source of truth is `source/protocol/rornet.h` in https://github.com/RigsOfRods/ror-server. For stream payloads and bitmasks, it's `source/main/network/RoRnet.h` in https://github.com/RigsOfRods/rigs-of-rods, because the server's header is out of date there. Check them rather than trusting the README, which lags behind. See `docs/protocol.md`.
 - `MessageType` starts at `HELLO = 1025` and continues with `auto()`. Member order is the wire format; never reorder or insert without checking `rornet.h`.
 - Message models declare a `STRUCT_FORMAT` ClassVar and are selected by the factories in `ror_bot/models/`.
 - Adding a packet type: add a `BasePacket` subclass in `ror_bot/models/packets.py`, add it to the `Packet` union there, and export it from `ror_bot/models/__init__.py`. Then add a `_parse_packet.register` overload in `ror_connection.py` (stdlib `functools.singledispatchmethod`, dispatching on class).

@@ -39,6 +39,7 @@ from .models import (
     GlobalStats,
     HelloPacket,
     NetQualityPacket,
+    NoRankPacket,
     Packet,
     packet_factory,
     PrivateChatPacket,
@@ -59,6 +60,7 @@ from .models import (
     Vector3,
     WelcomePacket,
     WrongPasswordPacket,
+    WrongVersionLegacyPacket,
     WrongVersionPacket,
 )
 from .user import StreamNotFoundError, User
@@ -431,12 +433,6 @@ class RoRConnection:
 
             packet = packet_factory(*struct.unpack(header_format, header))
 
-            if (
-                packet.type is not MessageType.STREAM_UNREGISTER
-                and packet.size == 0
-            ):
-                raise ValueError(f'No data to read: {packet}')
-
             payload = await self._reader.read(packet.size)
 
             logger.debug('[RECV] %s', payload)
@@ -568,7 +564,9 @@ class RoRConnection:
             | ServerFullPacket
             | WrongPasswordPacket
             | WrongVersionPacket
+            | WrongVersionLegacyPacket
             | BannedPacket
+            | NoRankPacket
         ),
     ) -> None:
         match packet.type:
@@ -580,10 +578,12 @@ class RoRConnection:
                 raise ConnectionError('Server is full')
             case MessageType.WRONG_PASSWORD:
                 raise ConnectionError('Wrong password')
-            case MessageType.WRONG_VERSION:
+            case MessageType.WRONG_VERSION | MessageType.WRONG_VERSION_LEGACY:
                 raise ConnectionError('Wrong version')
             case MessageType.BANNED:
                 raise ConnectionError('RoR Client is banned')
+            case MessageType.NO_RANK:
+                raise ConnectionError('Server requires a ranked user token')
             case _:
                 raise UnexpectedMessageError(
                     f'Unexpected message: {packet.type}'
