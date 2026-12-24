@@ -27,6 +27,7 @@ PROTOCOL = b'RoRnet_2.45'
 MSG_HELLO = 1025
 HEADER = struct.Struct('<IiII')
 START_TIMEOUT_SEC = 20
+STOP_TIMEOUT_SEC = 10
 
 ROOT = Path(__file__).resolve().parents[2]
 RUN_DIR = ROOT / 'var' / 'ror-server'
@@ -119,6 +120,9 @@ def port_is_free(port: int) -> bool:
         if sys.platform == 'win32':
             # Without this, Windows allows a bind next to another listener.
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            # Without this, closed connections block the port for a minute.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind(('', port))
         except OSError:
@@ -148,8 +152,9 @@ def write_config(args: argparse.Namespace, port: int) -> None:
         'slots': args.max_clients,
         'ranked-only': 'y' if args.ranked_only else 'n',
         # Even in LAN mode, the server sends each user's name and token to
-        # the public server list. Send that request nowhere.
-        'serverlist-host': '127.0.0.1',
+        # the public server list. Send that request to an address that can't
+        # answer. Not 127.0.0.1, where this machine may run a web server.
+        'serverlist-host': '0.0.0.0',  # noqa: S104
     }
     if args.password:
         config['password'] = args.password
@@ -174,7 +179,7 @@ def start_container(port: int) -> None:
         stdout=subprocess.DEVNULL,
     )
     command = [
-        'docker', 'run', '--detach', '--rm',
+        'docker', 'run', '--detach',
         '--name', CONTAINER,
         '--publish', f'{HOST}:{port}:{port}',
         '--volume', f'{RUN_DIR}:/data',
@@ -269,33 +274,75 @@ def stop() -> bool:
 
     :return: Whether there was one.
     """
-    stopped = False
+    return stop_executable() or stop_container()
 
-    if PID_FILE.exists():
-        pid, name = PID_FILE.read_text().split(' ', 1)
-        # Windows reuses process ids, so match the name as well.
+
+def stop_executable() -> bool:
+    """Stop the server if it runs from an executable, and wait for that.
+
+    :return: Whether there was one.
+    """
+    if not PID_FILE.exists():
+        return False
+
+    pid, name = PID_FILE.read_text().split(' ', 1)
+    # Windows reuses process ids, so match the name as well.
+    filters = ['/FI', f'PID eq {pid}', '/FI', f'IMAGENAME eq {name}']
+
+    def is_running() -> bool:
         result = subprocess.run(
-            [
-                'taskkill', '/F',
-                '/FI', f'PID eq {pid}',
-                '/FI', f'IMAGENAME eq {name}',
-            ],
+            ['tasklist', '/NH', '/FO', 'CSV', *filters],
             check=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
         )
-        # Without a match, taskkill still succeeds.
-        stopped = b'SUCCESS' in result.stdout
-        PID_FILE.unlink()
+        return f'"{pid}"'.encode() in result.stdout
 
-    if shutil.which('docker'):
-        result = subprocess.run(
-            ['docker', 'stop', '--time', '5', CONTAINER],
-            check=False,
-            capture_output=True,
+    was_running = is_running()
+    if was_running:
+        subprocess.run(
+            ['taskkill', '/F', *filters],
+            check=True,
+            stdout=subprocess.DEVNULL,
         )
-        stopped = stopped or result.returncode == 0
+        # Until the process is gone, it holds its port and its log.
+        deadline = time.monotonic() + STOP_TIMEOUT_SEC
+        while is_running():
+            if time.monotonic() > deadline:
+                sys.exit(f'Process {pid} did not stop.')
+            time.sleep(0.1)
+    PID_FILE.unlink()
+    return was_running
 
-    return stopped
+
+def stop_container() -> bool:
+    """Stop and remove the server's container.
+
+    :return: Whether there was one.
+    """
+    # Docker is optional for someone who uses an executable.
+    optional = bool(os.environ.get('ROR_SERVER_EXE'))
+    if optional and not shutil.which('docker'):
+        return False
+
+    result = subprocess.run(
+        [
+            'docker', 'ps', '--all', '--quiet',
+            '--filter', f'name=^{CONTAINER}$',
+        ],
+        check=not optional,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL if optional else None,
+    )
+    if not result.stdout.strip():
+        return False
+
+    for command in ('stop', 'rm'):
+        subprocess.run(
+            ['docker', command, CONTAINER],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+    return True
 
 
 def main() -> None:
