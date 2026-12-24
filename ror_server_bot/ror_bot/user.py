@@ -89,11 +89,11 @@ class User(BaseModel):
         :param stream: The stream to add.
         """
         if stream.type is StreamType.ACTOR:
-            filename = TruckFile.from_filename(
+            truck_file = TruckFile.from_filename(
                 TRUCK_TO_NAME_FILE,
                 stream.name
             )
-            stream.actor_type = filename.type
+            stream.actor_type = truck_file.type
         elif stream.type is StreamType.CHARACTER:
             self.character_stream_id = stream.origin_stream_id
         elif stream.type is StreamType.CHAT:

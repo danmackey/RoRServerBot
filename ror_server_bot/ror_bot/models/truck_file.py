@@ -10,48 +10,63 @@ from ror_server_bot.ror_bot.enums import ActorType
 
 logger = logging.getLogger(__name__)
 
-truckfile_re = re.compile(
-    r'((?P<guid>[a-z0-9]*)\-)?((.*)UID\-)?(?P<name>.*)'
-    r'\.(?P<type>truck|car|load|airplane|boat|trailer|train|fixed)'
+filename_prefix_re = re.compile(
+    r'(?:(?P<guid>[0-9a-f]{40})[-_]|[0-9a-z]{4,5}UID-)(?=.)'
 )
+"""The prefix that the mod repository adds to a filename: a 40 digit
+guid, or a short id such as `b6b0UID-`. Other hyphens are part of the
+name."""
 
 
 class TruckFile(BaseModel):
     filename: Path
-    """The full filename of the .truck file including the extension."""
+    """The full filename of the .truck file including the extension, but
+    not the bundle."""
+    bundle: str | None = None
+    """The ZIP file or folder that contains the file (optional)."""
     guid: str | None = None
     """The guid included in the filename (optional)."""
     name: str
     """The display name of the actor."""
-    type: ActorType
-    """The type of the actor."""
+    type: ActorType | None
+    """The type of the actor, or None if the extension is unknown."""
 
     @classmethod
     def from_filename(
         cls,
         json_file: Path,
-        truck_filename: str
+        stream_name: str
     ) -> Self:
-        """Creates a truck file from the filename.
+        """Creates a truck file from the name of an actor stream.
 
-        :param json_file: The json file to get the truck file name from.
-        :param filename: The filename to create the truck file from.
-        :return: The truck file created from the filename.
+        :param json_file: The json file to get the display name from.
+        :param stream_name: The stream name, in the form `file.truck` or
+            `bundle:file.truck`.
+        :return: The truck file created from the stream name.
         """
+        bundle, separator, filename = stream_name.partition(':')
+        if not separator:
+            bundle, filename = '', stream_name
+
+        stem, _, extension = filename.rpartition('.')
+        try:
+            actor_type = ActorType(extension.lower())
+        except ValueError:
+            actor_type = None
+
+        prefix = filename_prefix_re.match(stem)
+
         validator = TypeAdapter(dict[str, str])
         with open(json_file) as file:
             truck_filenames = validator.validate_python(json.load(file))
-        name = truck_filenames.get(truck_filename)
-        match = truckfile_re.search(truck_filename)
-        if name is None and match is not None:
-            return cls(filename=truck_filename, **match.groupdict())
-        elif name is not None:
-            return cls(
-                filename=truck_filename,
-                name=name,
-                type=truck_filename.rsplit('.', maxsplit=1)[-1].lower()
-            )
-        else:
-            raise ValueError(
-                f'Could not parse truck file name: {truck_filename}'
-            )
+        name = truck_filenames.get(filename)
+        if name is None:
+            name = stem[prefix.end():] if prefix else stem or filename
+
+        return cls(
+            filename=filename,
+            bundle=bundle or None,
+            guid=prefix['guid'] if prefix else None,
+            name=name,
+            type=actor_type,
+        )
