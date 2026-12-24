@@ -21,7 +21,7 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 
 - `task check:ruff`, `task check:isort`, `task check:types` — run these individually. `task check:lint` and `task check:all` use `ignore_error: true` and always exit 0, so their exit code proves nothing.
 - `task dev:run` — runs `uv run python -m ror_server_bot`. Run it from the repo root (see "Running the bot").
-- Never run `ruff format`; its output is not the house style. Match the surrounding code by hand (for example, wrapped signatures put one parameter per line) and let `task check:ruff` enforce style. Fix import order with `uv run isort ror_server_bot`.
+- Never run `ruff format`; its output is not the house style. Match the surrounding code by hand (for example, wrapped signatures put one parameter per line) and let `task check:ruff` enforce style. Fix import order with `uv run isort ror_server_bot tests`.
 - `task test` — runs pytest with coverage. Arguments after `--` go to pytest: `task test -- -m unit`. Tests live in `tests/unit/` and `tests/integration/`, mirroring the package tree; `tests/conftest.py` marks each test by its folder.
 
 ## Scope
