@@ -6,6 +6,7 @@ them from a model's `STRUCT_FORMAT`, or they can't catch a mistake in it.
 """
 
 import struct
+from enum import IntFlag
 
 import pytest
 
@@ -280,6 +281,59 @@ def test_round_trip(message: Message, data: bytes) -> None:
     packed = message.pack()
     assert packed == data
     assert type(message).from_bytes(packed) == message
+
+
+@pytest.mark.parametrize(
+    ('flags', 'names'),
+    [
+        pytest.param(
+            AuthStatus,
+            ['ADMIN', 'RANKED', 'MOD', 'BOT', 'BANNED'],
+            id='auth-status',
+        ),
+        pytest.param(
+            NetMask,
+            [
+                'HORN',
+                'POLICE_AUDIO',
+                'PARTICLE',
+                'PARKING_BRAKE',
+                'TRACTION_CONTROL_ACTIVE',
+                'ANTI_LOCK_BRAKES_ACTIVE',
+                'ENGINE_CONTACT',
+                'ENGINE_RUN',
+                'ENGINE_MODE_AUTOMATIC',
+                'ENGINE_MODE_SEMIAUTO',
+                'ENGINE_MODE_MANUAL',
+                'ENGINE_MODE_MANUAL_STICK',
+                'ENGINE_MODE_MANUAL_RANGES',
+            ],
+            id='net-mask',
+        ),
+        pytest.param(
+            LightMask,
+            [
+                *(f'CUSTOM_{i}' for i in range(1, 11)),
+                'HEADLIGHT',
+                'HIGH_BEAMS',
+                'FOG_LIGHTS',
+                'SIDE_LIGHTS',
+                'BRAKES',
+                'REVERSE',
+                'BEACONS',
+                'BLINK_LEFT',
+                'BLINK_RIGHT',
+                'BLINK_WARN',
+            ],
+            id='light-mask',
+        ),
+    ],
+)
+def test_flag_bits(flags: type[IntFlag], names: list[str]) -> None:
+    """The names are in the order of the header's bits, from bit 0"""
+    assert {flag.name: flag.value for flag in flags} == {
+        name: 1 << bit for bit, name in enumerate(names)
+    }
 
 
 def test_server_info_without_motd() -> None:
