@@ -4,8 +4,6 @@ This page describes the test tiers, and the live checks that tests can't replace
 
 To run the tests, use `task test`. Arguments after `--` go to pytest, so `task test -- -m unit` runs one tier.
 
-The integration tier has only a placeholder test so far. [P0-3](https://github.com/danmackey/RoRServerBot/issues/11) adds the fake server.
-
 ## Test tiers
 
 | Tier | Folder | Covers |
@@ -15,7 +13,14 @@ The integration tier has only a placeholder test so far. [P0-3](https://github.c
 
 A test gets its tier's marker from its folder, through `tests/conftest.py`, so don't set the marker by hand.
 
-The fake server is an `asyncio.start_server` fixture that speaks the handshake. A test can send any packet from it and read what the bot sent.
+The fake server is the `server` fixture, a `FakeRoRServer` from `tests/integration/fake_server.py`. It listens on a free port and answers the handshake by itself. The rest is up to the test:
+
+- To send a message to the bot, use `send()` with a `Frame`. The type can be a number that the bot doesn't know. To send raw bytes, such as part of a message, use `send_bytes()`.
+- To read what the bot sent, use `receive()` with a message type. It waits for the next message of that type.
+- To reject the bot or leave it without an answer, set `hello_reply` or `user_info_reply` before it connects.
+- To refuse connections at first, use the `stopped_server` fixture and call `start()` later.
+
+Enter a `RoRConnection` or `RoRClient` through the `connected()` helper, because leaving one raises an error until [P1-7](https://github.com/danmackey/RoRServerBot/issues/24) is done.
 
 If a test exposes a known defect, mark it `xfail(strict=True)` and name the task that fixes it. The fix then has to remove the marker.
 
