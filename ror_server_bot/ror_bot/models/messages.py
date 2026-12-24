@@ -1,5 +1,6 @@
 import logging
 import struct
+from collections.abc import Callable
 from typing import Annotated, Any, ClassVar, Literal, Self
 
 from pydantic import BaseModel, Field, field_validator
@@ -24,7 +25,7 @@ from .vector import Vector3
 logger = logging.getLogger(__name__)
 
 
-def strip_nulls_after_validator(*fields: str):
+def strip_nulls_after_validator(*fields: str) -> Callable[[str], str]:
     """A validator that strips null characters from provided fields."""
     def __strip_null_character(v: str) -> str:
         return v.strip('\x00')

@@ -39,6 +39,8 @@ def parse_xml(file_path: Path) -> Config:
     """
     tree = ElementTree.parse(file_path)
     root = tree.getroot()
+    if root is None:
+        raise ValueError('Root element not found')
 
     def find(element: Element, tag: str) -> Element:
         _element = element.find(tag)

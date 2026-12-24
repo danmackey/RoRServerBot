@@ -190,7 +190,12 @@ class User(BaseModel):
         :param sid: The sid of the stream.
         :param rotation: The rotation of the user in radians.
         """
-        self.streams[sid].rotation = rotation
+        stream = self.streams[sid]
+
+        if isinstance(stream, ChatStreamRegister):
+            return
+
+        stream.rotation = rotation
 
     def get_rotation(self, sid: int | None) -> float | None:
         """Gets the rotation of the user.
