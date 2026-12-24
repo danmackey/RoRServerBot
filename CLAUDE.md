@@ -17,13 +17,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
-Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfiles/dev.yml`), except `task test` (`.taskfiles/test.yml`). Bare `task` runs `task check:all`.
+Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfiles/dev.yml`, `.taskfiles/server.yml`), except `task test` (`.taskfiles/test.yml`). Bare `task` runs `task check:all`.
 
 - `task check:ruff`, `task check:isort`, `task check:types` — the individual checks. `task check:lint` runs all three, and `task check:all` runs `check:lint` and then `task test`. Both stop at the first failure and exit non-zero.
-- `task dev:run` — runs `uv run python -m ror_server_bot`. Run it from the repo root (see "Running the bot").
+- `task dev:run` — runs `uv run python -m ror_server_bot`. Run it from the repo root (see "Running the bot"). It ignores errors and always exits 0, so read its output to see whether the bot failed.
 - `task server:start` and `task server:stop` — run a local RoRnet 2.45 server for live checks. See `docs/testing.md`.
 - Never run `ruff format`; its output is not the house style. Match the surrounding code by hand (for example, wrapped signatures put one parameter per line) and let `task check:ruff` enforce style. Fix import order with `uv run isort ror_server_bot tests`.
 - `task test` — runs pytest with coverage. Arguments after `--` go to pytest: `task test -- -m unit`. Tests live in `tests/unit/` and `tests/integration/`, mirroring the package tree; `tests/conftest.py` marks each test by its folder.
+- CI (`.github/workflows/ci.yml`) runs `task check:lint` and `task test` on Linux for every push and pull request to `master`.
 
 ## Scope
 
@@ -50,7 +51,7 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 - The target protocol is RoRnet 2.45. For message types and handshake structs, the source of truth is `source/protocol/rornet.h` in https://github.com/RigsOfRods/ror-server. For stream payloads and bitmasks, it's `source/main/network/RoRnet.h` in https://github.com/RigsOfRods/rigs-of-rods, because the server's header is out of date there. Check them rather than trusting `RORNET_VERSION` in `ror_server_bot/__init__.py` or the README, which lag behind. See `docs/protocol.md`.
 - `MessageType` starts at `HELLO = 1025` and continues with `auto()`. Member order is the wire format; never reorder or insert without checking `rornet.h`.
 - Message models declare a `STRUCT_FORMAT` ClassVar and are selected by the factories in `ror_bot/models/`.
-- Adding a packet type: add a `Packet` subclass and a `_parse_packet.register` overload in `ror_connection.py` (stdlib `functools.singledispatchmethod`, dispatching on class).
+- Adding a packet type: add a `BasePacket` subclass in `ror_bot/models/packets.py`, add it to the `Packet` union there, and export it from `ror_bot/models/__init__.py`. Then add a `_parse_packet.register` overload in `ror_connection.py` (stdlib `functools.singledispatchmethod`, dispatching on class).
 - Adding a chat command: add a `Command` member and a registered `_execute_command` overload in `ror_client.py` annotated `Literal[Command.X]`, handling `help=True`. This uses the custom enum-value `singledispatchmethod` from `ror_server_bot/utils.py`, not the stdlib one.
 - `RoRConnection` talks upward only through `RoRClientEvents` on a pyee `AsyncIOEventEmitter`; `RoRClient` and `StreamRecorder` subscribe with `.on(...)`.
 
