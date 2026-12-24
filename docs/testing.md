@@ -39,7 +39,7 @@ Ask the owner for the test server's address and password. Never put them in the 
 
 ### Local server
 
-To start a server and wait until it answers, run `task server:start`. It needs Docker, and builds the server from a pinned commit the first time. The output shows the address to put in the bot's `config.yaml`, and where the server's log is. To stop the server, run `task server:stop`.
+To start a server and wait until it answers, run `task server:start`. It needs Docker, and builds the server from a pinned commit the first time. The output shows the address to put in the bot's `config.yaml`, and where the server's log is. If you don't have a `config.yaml` yet, copy `config.example.yaml`. To stop the server, run `task server:stop`.
 
 Each worktree has its own server on a free port, so several can run at once. If you start the server again, it replaces the one that the worktree already has and clears its bans and log.
 

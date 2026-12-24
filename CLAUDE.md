@@ -40,7 +40,7 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 
 ## Running the bot
 
-- `__main__.py` loads `config.yaml` from the current directory. That file is not tracked and has no sample; the schema is `ror_server_bot/config/models.py`. The root `config.json` and `configuration-example.xml` are stale and do not match it.
+- `__main__.py` loads `config.yaml` from the current directory. That file is not tracked; copy `config.example.yaml` to create it. The schema is `ror_server_bot/config/models.py`, and a unit test keeps the sample in step with it, so update the sample when a field changes. The root `configuration-example.xml` belongs to the legacy bot.
 - `Config` validation is strict and has side effects: `host` must be an IPv4 literal or `localhost`, `port` must be 12000–12999, `truck_blacklist` must exist (it defaults to `./truck_blacklist.json`, but the tracked copy is `ror_server_bot/truck_blacklist.json`), and `recordings_folder` / `log_folder` are created during validation.
 - `truck_to_name.json` is resolved relative to the current directory, so the bot must be started from the repo root.
 - Running needs a reachable RoR server; the bot opens a raw TCP connection and does not reconnect after a drop.

@@ -193,4 +193,5 @@ poetry.toml
 RoRservices.log
 recordings/*
 configuration.xml
+config.yaml
 *.rec
