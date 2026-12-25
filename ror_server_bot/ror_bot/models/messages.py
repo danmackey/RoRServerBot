@@ -576,10 +576,7 @@ class ActorStreamData(Message):
             data[:cls.calc_size()]
         )
 
-        node_data, *_ = struct.unpack(
-            f'{len(data) - cls.calc_size()}s',
-            data[cls.calc_size():]
-        )
+        node_data = data[cls.calc_size():]
 
         return cls.model_validate(
             dict(zip(
