@@ -2,6 +2,7 @@ import asyncio
 import errno
 import logging
 import math
+import struct
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -311,6 +312,68 @@ async def test_refused_move_keeps_the_bot_in_place(
             data = CharacterPositionStreamData.from_bytes(frame.payload)
             assert data.position == position
             assert data.rotation == pytest.approx(rotation)
+
+
+async def test_position_and_rotation_on_foot_and_in_a_vehicle(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dispatcher, 'DEFAULT_COOLDOWN_SEC', 0)
+    driver = make_player('driver').model_copy(update={'unique_id': 9})
+    walk = struct.pack('<i3f2f10s', 1, 1, 2, 3, math.pi / 2, 0, b'Walk')
+    drive = struct.pack('<i3fi3f2I3f', *[0] * 10, 4, 5, 6)
+    attach = struct.pack('<4i', 2, 9, 12, 0)
+
+    async def check(uid: int, position: str, rotation: str) -> None:
+        for command, expected in (
+            (b'>getpos', position),
+            (b'>getrot', rotation),
+        ):
+            await server.send(Frame(MessageType.CHAT, command, uid))
+            reply = await server.receive(MessageType.CHAT)
+            assert reply.payload.decode() == expected
+
+    async with connected(make_client(server)):
+        for player in make_player(), driver:
+            uid = player.unique_id
+            await server.send(
+                Frame(MessageType.USER_INFO, player.pack(), uid)
+            )
+            register = struct.pack('<4i128s128s', 1, 0, uid, 11, b'', b'')
+            await server.send(
+                Frame(MessageType.STREAM_REGISTER, register, uid, 11)
+            )
+        register = struct.pack(
+            '<4i128s128s', 0, 0, 9, 12, b'agorao.truck', b''
+        )
+        await server.send(Frame(MessageType.STREAM_REGISTER, register, 9, 12))
+
+        await check(
+            8,
+            'Could not get your position',
+            'Could not get your rotation'
+        )
+
+        on_foot = (
+            'Your position is: (1.00, 2.00, 3.00)',
+            'Your rotation is: 90.00',
+        )
+        for uid in 8, 9:
+            await server.send(Frame(MessageType.STREAM_DATA, walk, uid, 11))
+            await check(uid, *on_foot)
+
+        await server.send(Frame(MessageType.STREAM_DATA, drive, 9, 12))
+        for uid in 8, 9:
+            await server.send(Frame(MessageType.STREAM_DATA, attach, uid, 11))
+            await check(
+                uid,
+                'Your position is: (4.00, 5.00, 6.00)',
+                'Your rotation is only available on foot'
+            )
+
+        detach = struct.pack('<i', 3)
+        await server.send(Frame(MessageType.STREAM_DATA, detach, 8, 11))
+        await check(8, *on_foot)
 
 
 @pytest.mark.parametrize('command', [

@@ -87,8 +87,15 @@ def test_position_and_rotation_of_unknown_stream(user: User) -> None:
 
 
 def test_set_rotation(user: User) -> None:
+    assert user.get_rotation(CHARACTER_SID) is None
     user.set_rotation(CHARACTER_SID, 1.5)
     assert user.get_rotation(CHARACTER_SID) == 1.5
+
+
+def test_vehicle_has_no_rotation(user: User) -> None:
+    user.add_stream(make_actor('a.truck'))
+    user.set_rotation(ACTOR_SID, 1.5)
+    assert user.get_rotation(ACTOR_SID) is None
 
 
 @pytest.mark.parametrize('sid', [CHAT_SID, AI_SID])
@@ -126,7 +133,6 @@ def test_distance_counts_from_the_first_position(
         sid = user.add_stream(register).register.origin_stream_id
 
     assert user.get_position(sid) is None
-    assert user.get_rotation(sid) == 0.0
 
     user.set_position(sid, first)
     assert user.get_position(sid) == first

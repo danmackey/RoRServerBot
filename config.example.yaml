@@ -94,8 +94,9 @@ ror_clients:
     # position, go there in the game and send the getpos command.
     spawn_position: [0, 0, 0]
 
-    # Direction that the bot faces after it joins, in degrees. The getrot
-    # command shows yours.
+    # Direction that the bot faces after it joins, in degrees. To find a
+    # direction, face it on foot and send the getrot command. It doesn't work
+    # in a vehicle.
     spawn_rotation: 0
 
     # Seconds to wait before the bot tries to connect again.

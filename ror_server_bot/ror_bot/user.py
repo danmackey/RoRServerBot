@@ -29,14 +29,14 @@ class Stream:
     """The position in meters, or None if the stream hasn't sent one or
     can't have one."""
     rotation: float | None = None
-    """The rotation in radians, or None if the stream can't have one."""
+    """The rotation in radians, or None if the stream hasn't sent one or
+    can't have one. The data of actors has no rotation."""
     actor_type: ActorType | None = None
     """The type of the actor (parsed from the actor filename)."""
 
     @classmethod
     def from_register(cls, register: StreamRegister) -> Self:
-        """Creates a stream that hasn't sent a position yet. Only characters
-        and actors have a rotation.
+        """Creates a stream that hasn't sent any data yet.
 
         :param register: The registration of the stream.
         :return: The stream.
@@ -46,13 +46,7 @@ class Stream:
                 load_truck_names(),
                 register.name
             )
-            return cls(
-                register,
-                rotation=0.0,
-                actor_type=truck_file.type
-            )
-        if register.type is StreamType.CHARACTER:
-            return cls(register, rotation=0.0)
+            return cls(register, actor_type=truck_file.type)
         return cls(register)
 
 
@@ -238,24 +232,22 @@ class User(BaseModel):
         return self.get_stream(sid).position
 
     def set_rotation(self, sid: int, rotation: float) -> None:
-        """Sets the rotation of the user.
+        """Sets the rotation of a stream. Only characters have a rotation.
 
         :param sid: The sid of the stream.
-        :param rotation: The rotation of the user in radians.
+        :param rotation: The rotation of the stream, in radians.
         """
         stream = self.streams[sid]
 
-        if stream.rotation is None:
-            return
-
-        stream.rotation = rotation
+        if stream.register.type is StreamType.CHARACTER:
+            stream.rotation = rotation
 
     def get_rotation(self, sid: int) -> float | None:
         """Gets the rotation of a stream.
 
         :param sid: The sid of the stream.
-        :return: The rotation in radians, or None if the stream can't have
-        one.
+        :return: The rotation in radians, or None if the stream hasn't sent
+        one or can't have one.
         :raises StreamNotFoundError: If the user has no stream `sid`.
         """
         return self.get_stream(sid).rotation
