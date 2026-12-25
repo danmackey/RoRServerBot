@@ -436,10 +436,10 @@ def test_cut_username_is_readable() -> None:
     data = struct.pack(
         UserInfo.STRUCT_FORMAT,
         *(v.encode() if isinstance(v, str) else v for v in values[:4]),
-        'ж'.encode() * 19 + b'\xef',
+        '\u0436'.encode() * 19 + b'\xef',
         *(v.encode() if isinstance(v, str) else v for v in values[5:]),
     )
-    assert UserInfo.from_bytes(data).username == 'ж' * 19 + '\ufffd'
+    assert UserInfo.from_bytes(data).username == '\u0436' * 19 + '\ufffd'
 
 
 def test_c_string_validator_rejects_unknown_field() -> None:
