@@ -438,7 +438,9 @@ class RoRConnection:
             isinstance(exc, ConnectionRejectedError) for exc in errors
         ):
             # Several tasks can notice the same drop. The first is the cause.
-            logger.error('Connection to %s ended: %r', self.address, errors[0])
+            # It can quote the server, and a log file that isn't UTF-8 would
+            # lose a line with characters that it can't encode.
+            logger.error('Connection to %s ended: %a', self.address, errors[0])
 
     async def __send_hello(self) -> None:
         logger.info('Sending Hello Message')

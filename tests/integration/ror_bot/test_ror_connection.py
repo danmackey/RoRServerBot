@@ -504,7 +504,7 @@ async def test_dropped_connection_is_cleaned_up(
     (error,) = get_errors(caplog)
     assert error == (
         f'Connection to {connection.address} ended: '
-        f'{exc_info.value.exceptions[0]!r}'
+        f'{exc_info.value.exceptions[0]!a}'
     )
 
 
@@ -902,7 +902,7 @@ async def test_own_user_leave_ends_connection(
 
     (error,) = get_errors(caplog)
     assert error.startswith(f'Connection to {connection.address} ended: ')
-    assert "Disconnected from the server: 'cut \ufffd'" in error
+    assert "Disconnected from the server: 'cut \\ufffd'" in error
 
 
 @pytest.mark.parametrize(('stream_type', 'name'), [

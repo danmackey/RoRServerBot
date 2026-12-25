@@ -89,7 +89,7 @@ async def test_gives_up_after_every_try(
     (error,) = get_errors(caplog)
     assert error == (
         f'Could not connect to {client.server.address} '
-        f'after {tries} attempts: {e.value.__cause__!r}'
+        f'after {tries} attempts: {e.value.__cause__!a}'
     )
 
 
