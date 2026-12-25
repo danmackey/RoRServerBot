@@ -1,20 +1,29 @@
-import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from ror_server_bot.ror_bot.enums import ActorType
-from ror_server_bot.ror_bot.models import TruckFile
+from ror_server_bot.ror_bot.models import load_truck_names, TruckFile
 
 GUID = 'be428a3bdabde161a973cacf0b05f8db19db7348'
+TRUCK_NAMES = {'agorao.truck': 'Bus RVI Agora orange'}
 
 
-@pytest.fixture
-def truck_list(tmp_path: Path) -> Path:
-    """A truck list that only names agorao.truck"""
-    path = tmp_path / 'truck_to_name.json'
-    path.write_text(json.dumps({'agorao.truck': 'Bus RVI Agora orange'}))
-    return path
+def test_truck_names_are_read_once() -> None:
+    load_truck_names.cache_clear()
+    with patch.object(
+        Path,
+        'read_bytes',
+        autospec=True,
+        side_effect=Path.read_bytes
+    ) as read_bytes:
+        names = [
+            TruckFile.from_filename(load_truck_names(), filename).name
+            for filename in ('agorao.truck', 'log1.load', 'unlisted.truck')
+        ]
+    assert names == ['Bus RVI Agora orange', 'Log (47T)', 'unlisted']
+    read_bytes.assert_called_once()
 
 
 @pytest.mark.parametrize(('stream_name', 'name', 'actor_type', 'bundle'), [
@@ -45,20 +54,19 @@ def truck_list(tmp_path: Path) -> Path:
     ('truck', 'truck', None, None),
 ])
 def test_from_filename(
-    truck_list: Path,
     stream_name: str,
     name: str,
     actor_type: ActorType | None,
     bundle: str | None
 ) -> None:
-    truck_file = TruckFile.from_filename(truck_list, stream_name)
+    truck_file = TruckFile.from_filename(TRUCK_NAMES, stream_name)
     assert truck_file.name == name
     assert truck_file.type is actor_type
     assert truck_file.bundle == bundle
 
 
-def test_from_filename_excludes_bundle_from_filename(truck_list: Path) -> None:
-    truck_file = TruckFile.from_filename(truck_list, 'foo.zip:bar.truck')
+def test_from_filename_excludes_bundle_from_filename() -> None:
+    truck_file = TruckFile.from_filename(TRUCK_NAMES, 'foo.zip:bar.truck')
     assert truck_file.filename == Path('bar.truck')
 
 
@@ -75,8 +83,7 @@ def test_from_filename_excludes_bundle_from_filename(truck_list: Path) -> None:
     ('b6b0UID-semi.truck', None),
 ])
 def test_from_filename_guid(
-    truck_list: Path,
     stream_name: str,
     guid: str | None
 ) -> None:
-    assert TruckFile.from_filename(truck_list, stream_name).guid == guid
+    assert TruckFile.from_filename(TRUCK_NAMES, stream_name).guid == guid

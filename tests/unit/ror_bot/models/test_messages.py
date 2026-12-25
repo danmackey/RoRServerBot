@@ -12,11 +12,12 @@ from collections.abc import Callable
 from enum import IntFlag
 
 import pytest
-from pydantic import BaseModel, PydanticUserError, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ror_server_bot.logging import pformat
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
+    ActorType,
     AuthStatus,
     CharacterAnimation,
     CharacterCommand,
@@ -29,6 +30,7 @@ from ror_server_bot.ror_bot.enums import (
 from ror_server_bot.ror_bot.models import (
     ActorStreamData,
     ActorStreamRegister,
+    AIStreamRegister,
     CharacterAttachStreamData,
     CharacterPositionStreamData,
     CharacterStreamRegister,
@@ -44,7 +46,6 @@ from ror_server_bot.ror_bot.models import (
 )
 from ror_server_bot.ror_bot.models.messages import (
     BaseStreamRegister,
-    c_string_validator,
     CharacterDetachStreamData,
     GenericStreamRegister,
 )
@@ -196,8 +197,8 @@ CHARACTER_DETACH_BYTES = struct.pack('<i', 3)
 
 ACTOR_DATA = ActorStreamData(
     time=-1000,
-    engine_rpm=850.5,
-    engine_accerlation=0.25,
+    engine_speed=850.5,
+    engine_force=0.25,
     engine_clutch=0.5,
     engine_gear=-1,
     steering=-0.75,
@@ -357,7 +358,7 @@ def test_actor_stream_status_values() -> None:
     }
 
 
-SIZES: dict[type[Message] | type[BaseStreamRegister], int] = {
+SIZES: dict[type[Message], int] = {
     ServerInfo: 4373,
     UserInfo: 359,
     BaseStreamRegister: 144,
@@ -383,11 +384,35 @@ SIZES: dict[type[Message] | type[BaseStreamRegister], int] = {
      for model, size in SIZES.items()],
 )
 def test_struct_size(
-    model: type[Message] | type[BaseStreamRegister],
+    model: type[Message],
     size: int,
 ) -> None:
     assert struct.calcsize(model.STRUCT_FORMAT) == size
     assert model.STRUCT_FORMAT.startswith('<')
+
+
+@pytest.mark.parametrize(
+    ('model', 'expected'),
+    [
+        (ServerInfo, '<20s128s128s?4096s'),
+        (UserInfo, '<Iiii40s40s40s10s10s25s40s10s128s'),
+        (BaseStreamRegister, '<iiii128s'),
+        (GenericStreamRegister, '<iiii128s128s'),
+        (ChatStreamRegister, '<iiii128s128s'),
+        (CharacterStreamRegister, '<iiii128s128s'),
+        (AIStreamRegister, '<iiii128s128s'),
+        (ActorStreamRegister, '<iiii128sii60s60s'),
+        (CharacterPositionStreamData, '<i3fff10s'),
+        (CharacterAttachStreamData, '<iiii'),
+        (CharacterDetachStreamData, '<i'),
+        (ActorStreamData, '<ifffifffII3f'),
+    ],
+)
+def test_derived_struct_format(
+    model: type[Message],
+    expected: str,
+) -> None:
+    assert expected == model.STRUCT_FORMAT
 
 
 def test_every_struct_format_has_a_size() -> None:
@@ -396,8 +421,7 @@ def test_every_struct_format_has_a_size() -> None:
         formats: set[str] = set() if own is None else {own}
         return formats.union(*map(get_formats, model.__subclasses__()))
 
-    formats = get_formats(Message) | get_formats(BaseStreamRegister)
-    assert formats == {model.STRUCT_FORMAT for model in SIZES}
+    assert get_formats(Message) == {model.STRUCT_FORMAT for model in SIZES}
 
 
 @pytest.mark.parametrize(
@@ -507,18 +531,104 @@ def test_text_that_fills_its_field_is_not_cut() -> None:
     assert user_info.pack()[16:56] == '\u00e9'.encode() * 20
 
 
-def test_c_string_validator_rejects_unknown_field() -> None:
-    with pytest.raises(PydanticUserError, match='incorrect fields'):
-        class Model(BaseModel):
-            text: str
-            _end_at_null = c_string_validator('info')
+@pytest.mark.parametrize(
+    ('register', 'state', 'data'),
+    [
+        pytest.param(
+            CHARACTER_REGISTER,
+            {'position': Vector3(x=1.5), 'rotation': 0.5},
+            CHARACTER_REGISTER_BYTES,
+            id='character',
+        ),
+        pytest.param(
+            ACTOR_REGISTER,
+            {
+                'position': Vector3(x=1.5),
+                'rotation': 0.5,
+                'actor_type': ActorType.TRUCK,
+            },
+            ACTOR_REGISTER_BYTES,
+            id='actor',
+        ),
+    ],
+)
+def test_fields_without_wire_type_are_not_packed(
+    register: Message,
+    state: dict[str, object],
+    data: bytes,
+) -> None:
+    assert register.model_copy(update=state).pack() == data
 
 
-def test_client_name_is_limited() -> None:
-    data = USER_INFO.model_dump()
-    assert UserInfo.model_validate(data | {'client_name': 'x' * 10})
-    with pytest.raises(ValidationError, match='client_name'):
-        UserInfo.model_validate(data | {'client_name': 'x' * 11})
+@pytest.mark.parametrize(
+    ('model', 'data'),
+    [
+        pytest.param(ServerInfo, SERVER_INFO_BYTES, id='server-info'),
+        pytest.param(UserInfo, USER_INFO_BYTES, id='user-info'),
+        pytest.param(ActorStreamRegister, ACTOR_REGISTER_BYTES, id='actor'),
+        pytest.param(
+            CharacterAttachStreamData,
+            CHARACTER_ATTACH_BYTES,
+            id='character-attach',
+        ),
+    ],
+)
+def test_wrong_length_is_rejected(model: type[Message], data: bytes) -> None:
+    for wrong in data[:-1], data + b'\x00':
+        with pytest.raises(struct.error, match='requires a buffer'):
+            model.from_bytes(wrong)
+
+
+@pytest.mark.parametrize(
+    ('message', 'limits'),
+    [
+        pytest.param(
+            SERVER_INFO,
+            {
+                'protocol_version': 20,
+                'terrain_name': 128,
+                'server_name': 128,
+                'motd': 4096,
+            },
+            id='server-info',
+        ),
+        pytest.param(
+            USER_INFO,
+            {
+                'username': 40,
+                'user_token': 40,
+                'server_password': 40,
+                'language': 10,
+                'client_name': 10,
+                'client_version': 25,
+                'client_guid': 40,
+                'session_type': 10,
+                'session_options': 128,
+            },
+            id='user-info',
+        ),
+        pytest.param(
+            CHAT_REGISTER,
+            {'name': 128, 'reg_data': 128},
+            id='chat-register',
+        ),
+        pytest.param(
+            ACTOR_REGISTER,
+            {'name': 128, 'skin': 60, 'section_config': 60},
+            id='actor-register',
+        ),
+    ],
+)
+def test_text_is_limited(message: Message, limits: dict[str, int]) -> None:
+    data = message.model_dump()
+    for field, limit in limits.items():
+        # The text after a NUL doesn't count.
+        text = 'x' * limit
+        valid = type(message).model_validate(data | {field: text + '\0junk'})
+        assert getattr(valid, field) == text
+
+        with pytest.raises(ValidationError, match=field):
+            type(message).model_validate(data | {field: text + 'x'})
 
 
 @pytest.mark.parametrize(
@@ -539,24 +649,6 @@ def test_stream_register_factory(
 ) -> None:
     # Pydantic models are only equal if they have the same type.
     assert stream_register_factory(data) == expected
-
-
-@pytest.mark.parametrize(
-    'data',
-    [
-        pytest.param(ACTOR_REGISTER_BYTES, id='actor'),
-        pytest.param(CHARACTER_REGISTER_BYTES, id='character'),
-    ],
-)
-def test_stream_registers_do_not_share_position(data: bytes) -> None:
-    first = stream_register_factory(data)
-    second = stream_register_factory(data)
-    assert isinstance(first, ActorStreamRegister | CharacterStreamRegister)
-    assert isinstance(second, ActorStreamRegister | CharacterStreamRegister)
-
-    assert first.position is not second.position
-    first.position[0] = 1.5
-    assert second.position == Vector3()
 
 
 @pytest.mark.parametrize('stream_type', [

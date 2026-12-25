@@ -20,7 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfiles/dev.yml`, `.taskfiles/server.yml`), except `task test` (`.taskfiles/test.yml`). Bare `task` runs `task check:all`.
 
 - `task check:ruff`, `task check:isort`, `task check:types` — the individual checks. `task check:lint` runs all three, and `task check:all` runs `check:lint` and then `task test`. Both stop at the first failure and exit non-zero.
-- `task dev:run` — runs `uv run python -m ror_server_bot`. Run it from the repo root (see "Running the bot"). It ignores errors and always exits 0, so read its output to see whether the bot failed.
+- `task dev:run` — runs `uv run python -m ror_server_bot`. It needs a `config.yaml` in the repo root (see "Running the bot"). It ignores errors and always exits 0, so read its output to see whether the bot failed.
 - `task server:start` and `task server:stop` — run a local RoRnet 2.45 server for live checks. See `docs/testing.md`.
 - Never run `ruff format`; its output is not the house style. Match the surrounding code by hand (for example, wrapped signatures put one parameter per line) and let `task check:ruff` enforce style. Fix import order with `uv run isort ror_server_bot tests tools`.
 - `task test` — runs pytest with coverage. Arguments after `--` go to pytest: `task test -- -m unit`. Tests live in `tests/unit/` and `tests/integration/`, mirroring the package tree; `tests/conftest.py` marks each test by its folder.
@@ -43,14 +43,13 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 
 - `__main__.py` loads `config.yaml` from the current directory. That file is not tracked; copy `config.example.yaml` to create it. The schema is `ror_server_bot/config/models.py`, and a unit test keeps the sample in step with it, so update the sample when a field changes. The root `configuration-example.xml` belongs to the legacy bot.
 - `Config` validation is strict and has side effects: `host` must be an IPv4 literal or `localhost`, `port` must be 12000–12999, `truck_blacklist` must exist (it defaults to `./truck_blacklist.json`, but the tracked copy is `ror_server_bot/truck_blacklist.json`), and `recordings_folder` / `log_folder` are created during validation.
-- `truck_to_name.json` is resolved relative to the current directory, so the bot must be started from the repo root.
 - Running needs a reachable RoR server; the bot opens a raw TCP connection and does not reconnect after a drop.
 
 ## RoRnet protocol
 
 - The target protocol is RoRnet 2.45. For message types and handshake structs, the source of truth is `source/protocol/rornet.h` in https://github.com/RigsOfRods/ror-server. For stream payloads and bitmasks, it's `source/main/network/RoRnet.h` in https://github.com/RigsOfRods/rigs-of-rods, because the server's header is out of date there. Check them rather than trusting the README, which lags behind. See `docs/protocol.md`.
 - `MessageType` starts at `HELLO = 1025` and continues with `auto()`. Member order is the wire format; never reorder or insert without checking `rornet.h`.
-- Message models declare a `STRUCT_FORMAT` ClassVar and are selected by the factories in `ror_bot/models/messages.py`.
+- Message models declare their layout once, with a wire type on each field (`Int32`, `Annotated[str, CString(40)]`), and `Message` derives `STRUCT_FORMAT` from them. A field without a wire type isn't on the wire. The models are selected by the factories in `ror_bot/models/messages.py`.
 - Adding a packet type: add it to `MessageType`, and declare a method of `RoRConnection` with `@handles(MessageType.X)` from `ror_bot/packet_handlers.py`. All messages use the one `Packet` in `ror_bot/models/packets.py`. A type without a handler is logged and skipped, so don't add empty handlers. If the payload is a `UserInfo`, add the type to `Packet.has_secrets`, which keeps it out of the logs. To send a message, use `RoRConnection.send(type, payload, stream_id=...)`.
 - Adding a chat command: declare a method of `RoRClient` with `@command(...)` from `ror_bot/commands.py`, and answer with `ctx.reply()`. `CommandDispatcher` checks the permission and argument count first and writes the help. To refuse, raise `InvalidArgumentsError` or `ValueError` (sends the usage) or `CommandError` (sends its message). Don't send errors yourself.
 - `RoRConnection` talks upward only through `RoRClientEvents` on a pyee `AsyncIOEventEmitter`; `RoRClient` and `StreamRecorder` subscribe with `.on(...)`.

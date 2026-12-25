@@ -1,6 +1,8 @@
-import json
 import logging
 import re
+from collections.abc import Mapping
+from functools import cache
+from importlib import resources
 from os.path import splitext
 from pathlib import Path
 from typing import Self
@@ -19,6 +21,17 @@ guid, or a short id such as `b6b0UID-`. Other hyphens are part of the
 name."""
 
 
+@cache
+def load_truck_names() -> Mapping[str, str]:
+    """Load the truck list that ships with the package. The file is only
+    read on the first call.
+
+    :return: The display names by filename.
+    """
+    file = resources.files('ror_server_bot') / 'truck_to_name.json'
+    return TypeAdapter(dict[str, str]).validate_json(file.read_bytes())
+
+
 class TruckFile(BaseModel):
     filename: Path
     """The full filename of the .truck file including the extension, but
@@ -35,12 +48,12 @@ class TruckFile(BaseModel):
     @classmethod
     def from_filename(
         cls,
-        json_file: Path,
+        truck_names: Mapping[str, str],
         stream_name: str
     ) -> Self:
         """Creates a truck file from the name of an actor stream.
 
-        :param json_file: The json file to get the display name from.
+        :param truck_names: The display names by filename.
         :param stream_name: The stream name, in the form `file.truck` or
             `bundle:file.truck`.
         :return: The truck file created from the stream name.
@@ -57,10 +70,7 @@ class TruckFile(BaseModel):
 
         prefix = filename_prefix_re.match(stem)
 
-        validator = TypeAdapter(dict[str, str])
-        with open(json_file) as file:
-            truck_filenames = validator.validate_python(json.load(file))
-        name = truck_filenames.get(filename)
+        name = truck_names.get(filename)
         if name is None:
             name = stem[prefix.end():] if prefix else stem
 

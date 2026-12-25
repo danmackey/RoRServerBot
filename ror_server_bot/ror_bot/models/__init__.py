@@ -16,7 +16,7 @@ from .messages import (
 )
 from .packets import Packet
 from .stats import DistanceStats, GlobalStats, UserStats
-from .truck_file import TruckFile
+from .truck_file import load_truck_names, TruckFile
 from .vector import Vector3
 
 __all__ = [
@@ -42,6 +42,7 @@ __all__ = [
     'GlobalStats',
     'UserStats',
     # .truck_file
+    'load_truck_names',
     'TruckFile',
     # .vector
     'Vector3',
