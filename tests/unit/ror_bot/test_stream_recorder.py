@@ -483,6 +483,7 @@ def make_actor_data(time: int) -> ActorStreamData:
     )
 
 
+@pytest.mark.usefixtures('recordings')
 async def test_recording_listens_to_events(
     caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -518,6 +519,7 @@ async def test_recording_listens_to_events(
     assert recording.frames == [data.pack()]
 
 
+@pytest.mark.usefixtures('recordings')
 async def test_playback_listens_to_frame_steps(
     connection: Mock
 ) -> None:
@@ -537,6 +539,7 @@ async def test_playback_listens_to_frame_steps(
     )
 
 
+@pytest.mark.usefixtures('recordings')
 async def test_playback_sends_frames_when_they_are_due(
     connection: Mock
 ) -> None:
