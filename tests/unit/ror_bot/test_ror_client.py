@@ -9,23 +9,32 @@ from ror_server_bot import __version__, RORNET_MAX_PAYLOAD_LENGTH
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import dispatcher, RoRClient, stream_recorder
 from ror_server_bot.ror_bot.chat import cut_text
-from ror_server_bot.ror_bot.enums import AuthStatus, Color
-from ror_server_bot.ror_bot.models import UserInfo, Vector3
+from ror_server_bot.ror_bot.enums import AuthStatus, Color, StreamType
+from ror_server_bot.ror_bot.models import (
+    CharacterStreamRegister,
+    ChatStreamRegister,
+    UserInfo,
+    Vector3,
+)
 from ror_server_bot.ror_bot.ror_client import (
     AnnouncementsHandler,
+    ROLEPLAY_MAX_CHARS,
     SAY_MAX_BYTES,
 )
 
 UID = 8
 NO_PERMISSION = 'You do not have permission to do that'
 HELP_LIST = (
-    'Available commands: help, prefix, ping, brb, afk, back, gtg, version, '
-    'countdown, getpos, getrot'
+    'Available commands: help, prefix, ping, pong, fps, brb, afk, back, gtg, '
+    'police, ems, fire, rip,\n'
+    '| kickme, version, countdown, countdown2, getpos, getrot'
 )
 STAFF_HELP_LIST = (
-    'Available commands: help, prefix, ping, brb, afk, back, gtg, version, '
-    'countdown, cancelcountdown,\n'
-    '| movebot, rotatebot, getpos, getrot, record, playback, recordings'
+    'Available commands: help, prefix, ping, pong, fps, brb, afk, back, gtg, '
+    'police, ems, fire, rip,\n'
+    '| kickme, version, countdown, countdown2, cancelcountdown, movebot, '
+    'rotatebot, getpos, getrot, record,\n'
+    '| playback, recordings'
 )
 COUNTDOWN_RANGE = 'The countdown must be 1 to 10 seconds'
 HELP_HINT = 'Use >help <command> for more info'
@@ -34,6 +43,22 @@ PLAYBACK_USAGE = (
     'Usage: >playback <play [filename]|stop [sid]|pause [sid]|resume [sid]>'
 )
 POSITION = f'Your position is: {Vector3(x=1, y=2, z=3):.2f}'
+PONG = (
+    "... what are you doing? That's my text! You're supposed to say >ping, "
+    'so I can say pong. Not the\n| other way around!!!'
+)
+RIP = (
+    f'RiP {Color.CYAN}{{}}{Color.WHITE} you have been our greatest source of '
+    'inspiration and courage!'
+)
+LONG_RIP = (
+    f'RiP {Color.CYAN}{'é' * ROLEPLAY_MAX_CHARS}{Color.WHITE}\n'
+    f'| {Color.WHITE}you have been our greatest source of inspiration and '
+    'courage!'
+)
+TOO_LONG = 'Please use at most 80 characters'
+KICK_REFUSED = "I can't kick you, because I'm not a moderator or admin here"
+WRONG_PREFIX = 'Wrong prefix. Correct form is: '
 MOVEBOT_HELP = (
     'Moves the bot to a different position on the map.\n'
     '| Usage: >movebot <x> <y> <z>'
@@ -82,25 +107,67 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
     ('>help', 'MOD', f'{STAFF_HELP_LIST}\n| {HELP_HINT}'),
     ('>help movebot', 'NONE', MOVEBOT_HELP),
     ('>help nope', 'NONE', 'Invalid command: nope'),
+    ('>help rules', 'NONE', 'Invalid command: rules'),
     ('>help a b', 'NONE', 'Usage: >help [command]'),
     ('>prefix', 'NONE', 'The prefix for commands is: >'),
     ('>prefix x', 'NONE', 'Usage: >prefix'),
     ('>ping', 'NONE', 'pong'),
     ('>ping x', 'NONE', 'Usage: >ping'),
+    ('>pong', 'NONE', PONG),
+    ('>pong x', 'NONE', 'Usage: >pong'),
+    ('>fps', 'NONE', 'Current FPS of the bot: 0'),
+    ('>fps x', 'NONE', 'Usage: >fps'),
     ('>brb', 'NONE', '{player} will brb!'),
     ('>afk', 'NONE', '{player} is afk'),
     ('>back', 'NONE', '{player} is back'),
     ('>gtg', 'NONE', '{player} is gtg'),
     ('>gtg x', 'NONE', 'Usage: >gtg'),
+    (
+        '>police  !kick 5 x',
+        'NONE',
+        '{player} is requesting law enforcement at !kick 5 x'
+    ),
+    ('>police', 'NONE', 'Usage: >police <location>'),
+    (
+        '>EMS the bridge',
+        'NONE',
+        '{player} is requesting emergency medical services at the bridge'
+    ),
+    ('>ems', 'NONE', 'Usage: >ems <location>'),
+    (
+        '>fire town',
+        'NONE',
+        '{player} is requesting the fire department at town'
+    ),
+    ('>fire', 'NONE', 'Usage: >fire <location>'),
+    ('>rip !kick 5 x', 'NONE', RIP.format('!kick 5 x')),
+    ('>rip', 'NONE', 'Usage: >rip <name>'),
+    (
+        f'>rip {'é' * ROLEPLAY_MAX_CHARS}',
+        'NONE',
+        LONG_RIP
+    ),
+    (f'>rip {'é' * (ROLEPLAY_MAX_CHARS + 1)}', 'NONE', TOO_LONG),
+    (f'>police {'a ' * ROLEPLAY_MAX_CHARS}', 'NONE', TOO_LONG),
+    ('>kickme', 'NONE', KICK_REFUSED),
+    ('>kickme x', 'NONE', 'Usage: >kickme'),
+    ('>rules', 'NONE', f'{WRONG_PREFIX}!rules'),
+    ('>MOTD please', 'NONE', f'{WRONG_PREFIX}!motd'),
+    ('>vehiclelimit', 'NONE', f'{WRONG_PREFIX}!vehiclelimit'),
+    ('>boost', 'NONE', f'{WRONG_PREFIX}!boost'),
+    ('>boost2', 'NONE', f'{WRONG_PREFIX}!boost2'),
+    ('>boost3', 'NONE', f'{WRONG_PREFIX}!boost3'),
+    ('>boost4', 'NONE', f'{WRONG_PREFIX}!boost4'),
     ('>version', 'NONE', f'RoR Server Bot v{__version__}'),
     ('>version x', 'NONE', 'Usage: >version'),
     ('>countdown 0', 'NONE', COUNTDOWN_RANGE),
     ('>countdown -1', 'NONE', COUNTDOWN_RANGE),
     ('>countdown 11', 'NONE', COUNTDOWN_RANGE),
     ('>countdown 99999999', 'ADMIN', COUNTDOWN_RANGE),
-    ('>countdown', 'NONE', 'Usage: >countdown <1-10>'),
-    ('>countdown x', 'NONE', 'Usage: >countdown <1-10>'),
-    ('>countdown 5.5', 'NONE', 'Usage: >countdown <1-10>'),
+    ('>countdown x', 'NONE', 'Usage: >countdown [1-10]'),
+    ('>countdown 5.5', 'NONE', 'Usage: >countdown [1-10]'),
+    ('>countdown 1 2', 'NONE', 'Usage: >countdown [1-10]'),
+    ('>countdown2 5', 'NONE', 'Usage: >countdown2'),
     ('>cancelcountdown', 'NONE', NO_PERMISSION),
     ('>cancelcountdown', 'MOD', 'No countdown is running'),
     ('>cancelcountdown', 'ADMIN', 'No countdown is running'),
@@ -112,7 +179,9 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
     ('>rotatebot 90', 'NONE', NO_PERMISSION),
     ('>rotatebot 90', 'ADMIN', 'Rotated bot to 90.0'),
     ('>rotatebot x', 'MOD', 'Usage: >rotatebot <rotation>'),
-    ('>getpos x', 'NONE', 'Usage: >getpos'),
+    ('>getpos x', 'NONE', 'Usage: >getpos [sid]'),
+    ('>getpos 1 2', 'NONE', 'Usage: >getpos [sid]'),
+    ('>getpos 99', 'NONE', 'You have no stream with that ID'),
     ('>getrot x', 'NONE', 'Usage: >getrot'),
     ('>record start', 'NONE', NO_PERMISSION),
     ('>record', 'MOD', RECORD_USAGE),
@@ -148,7 +217,20 @@ async def test_commands(
     ]
 
 
-async def test_help_shows_the_configured_prefix(
+@pytest.mark.parametrize('name', ['say', 'give', 'r'])
+async def test_dropped_legacy_commands_are_ignored(
+    client: RoRClient,
+    name: str
+) -> None:
+    add_player(client, AuthStatus.ADMIN)
+
+    await client._on_chat(UID, f'>{name} x')
+
+    assert isinstance(client.server.send_chat, AsyncMock)
+    client.server.send_chat.assert_not_awaited()
+
+
+async def test_configured_prefix(
     monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(dispatcher, 'REPLY_DELAY_SEC', 0)
@@ -166,11 +248,19 @@ async def test_help_shows_the_configured_prefix(
 
     await client._on_chat(UID, 'bot:help')
     await client._on_chat(UID, 'bot:help ping')
+    await client._on_chat(UID, 'bot:pong')
+    await client._on_chat(UID, 'bot:rules')
 
-    assert send_chat.await_args_list[-3:] == [
+    assert send_chat.await_args_list[-6:] == [
         call('| Use bot:help <command> for more info'),
         call('Pings the bot.'),
         call('| Usage: bot:ping'),
+        call(
+            "... what are you doing? That's my text! You're supposed to say "
+            'bot:ping, so I can say pong. Not the'
+        ),
+        call('| other way around!!!'),
+        call('Wrong prefix. Correct form is: !rules'),
     ]
 
 
@@ -222,10 +312,67 @@ async def test_player_position(
     client.server.send_chat.assert_awaited_once_with(reply)
 
 
-@pytest.mark.parametrize('seconds', [1, 2, 10])
+async def test_getpos_of_a_stream(client: RoRClient) -> None:
+    add_player(client, AuthStatus.NONE)
+    client.server.add_stream(CharacterStreamRegister(
+        type=StreamType.CHARACTER,
+        status=0,
+        origin_source_id=UID,
+        origin_stream_id=5,
+        name='default',
+        reg_data='',
+    ))
+    client.server.add_stream(ChatStreamRegister(
+        type=StreamType.CHAT,
+        status=0,
+        origin_source_id=UID,
+        origin_stream_id=6,
+        name='default',
+        reg_data='',
+    ))
+    position = Vector3(x=1, y=2, z=3)
+    client.server.set_position(UID, 5, position)
+
+    await client._on_chat(UID, '>getpos 5')
+    client._dispatcher.forget_user(UID)
+    await client._on_chat(UID, '>getpos 6')
+
+    assert isinstance(client.server.send_chat, AsyncMock)
+    assert client.server.send_chat.await_args_list == [
+        call(f'The position of stream 5 is: {position:.2f}'),
+        call('That stream has no position'),
+    ]
+
+
+async def test_fps(client: RoRClient) -> None:
+    add_player(client, AuthStatus.MOD)
+    send_chat = client.server.send_chat
+    assert isinstance(send_chat, AsyncMock)
+
+    # 0.0625 has an exact binary form, so 16 steps are exactly a second.
+    for delta, steps in ((0.0625, 16), (0.125, 7), (0.125, 1)):
+        for _ in range(steps):
+            await client._on_frame_step(delta)
+        await client._on_chat(UID, '>fps')
+
+    assert send_chat.await_args_list == [
+        call('Current FPS of the bot: 16'),
+        call('Current FPS of the bot: 16'),
+        call('Current FPS of the bot: 8'),
+    ]
+
+
+@pytest.mark.parametrize(('command', 'seconds'), [
+    ('countdown 1', 1),
+    ('countdown 2', 2),
+    ('countdown 10', 10),
+    ('countdown', 3),
+    ('countdown2', 5),
+])
 async def test_countdown(
     client: RoRClient,
     monkeypatch: pytest.MonkeyPatch,
+    command: str,
     seconds: int
 ) -> None:
     player = add_player(client, AuthStatus.NONE)
@@ -234,7 +381,7 @@ async def test_countdown(
     events.sleep = AsyncMock()
     monkeypatch.setattr(asyncio, 'sleep', events.sleep)
 
-    await client._on_chat(UID, f'>countdown {seconds}')
+    await client._on_chat(UID, f'>{command}')
 
     expected = [
         call.sleep(dispatcher.REPLY_DELAY_SEC),
@@ -255,7 +402,7 @@ async def test_countdown_right_after_cancel(client: RoRClient) -> None:
     assert isinstance(send_chat, AsyncMock)
 
     async with asyncio.TaskGroup() as tasks:
-        first = tasks.create_task(client._on_chat(UID, '>countdown 5'))
+        first = tasks.create_task(client._on_chat(UID, '>countdown2'))
         while send_chat.await_count < 2:
             await asyncio.sleep(0)
         send_chat.reset_mock()
@@ -264,7 +411,7 @@ async def test_countdown_right_after_cancel(client: RoRClient) -> None:
         tasks.create_task(client._on_chat(UID, '>cancelcountdown'))
         second = tasks.create_task(client._on_chat(UID, '>countdown 4'))
         await asyncio.wait([first])
-        await client._on_chat(UID, '>countdown 3')
+        await client._on_chat(UID, '>countdown2')
 
         assert send_chat.await_args_list == [
             call('Countdown canceled'),

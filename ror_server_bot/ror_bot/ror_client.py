@@ -21,13 +21,19 @@ from .enums import AuthStatus, Color, RoRClientEvents
 from .models import Vector3
 from .ror_connection import ConnectionRejectedError, RoRConnection
 from .stream_recorder import StreamRecorder
-from .user import User
+from .user import StreamNotFoundError, User
 
 logger = logging.getLogger(__name__)
 
 COUNTDOWN_MAX_SEC = 10
 """The longest countdown that a player can start. It sends a message every
 second."""
+
+COUNTDOWN_DEFAULT_SEC = 3
+"""The length of a countdown that the player doesn't choose."""
+
+COUNTDOWN2_SEC = 5
+"""The length of the `countdown2` command."""
 
 SAY_MAX_BYTES = 255
 """The most text, in bytes, that the server's `!say` command takes."""
@@ -41,6 +47,42 @@ STATUS_MESSAGES = {
     'gtg': 'is gtg',
 }
 """What the bot says after the player's name, by the name of the command."""
+
+EMERGENCY_SERVICES = {
+    'police': 'law enforcement',
+    'ems': 'emergency medical services',
+    'fire': 'the fire department',
+}
+"""What the player requests, by the name of the command."""
+
+ROLEPLAY_MAX_CHARS = 80
+"""The longest location or name that the bot repeats. A single word of this
+length still fits one chat message, together with its color codes."""
+
+SERVER_COMMANDS = (
+    'rules',
+    'motd',
+    'vehiclelimit',
+    'boost',
+    'boost2',
+    'boost3',
+    'boost4',
+)
+"""Commands of the server or its scripts, which players call with `!`. The
+bot points out the right prefix to players who use its own."""
+
+
+def _join_roleplay_text(args: list[str]) -> str:
+    """Join the words of a location or name.
+
+    :raises CommandError: If the text is too long to repeat.
+    """
+    text = ' '.join(args)
+    if len(text) > ROLEPLAY_MAX_CHARS:
+        raise CommandError(
+            f'Please use at most {ROLEPLAY_MAX_CHARS} characters'
+        )
+    return text
 
 
 class RecordingCommand(StrEnum):
@@ -146,6 +188,11 @@ class RoRClient:
         self._countdown_task: asyncio.Task | None = None
         """The task of the command that is counting down, if any."""
 
+        self._fps = 0
+        """The frame steps per second, measured over the last second."""
+        self._frame_count = 0
+        self._frame_time: float = 0
+
         self.server.on(RoRClientEvents.FRAME_STEP, self._on_frame_step)
         self.server.on(RoRClientEvents.CHAT, self._on_chat)
         self.server.on(RoRClientEvents.USER_LEAVE, self._on_user_leave)
@@ -207,6 +254,13 @@ class RoRClient:
         await self.server.__aexit__(exc_type, exc_val, exc_tb)
 
     async def _on_frame_step(self, delta: float) -> None:
+        self._frame_count += 1
+        self._frame_time += delta
+        if self._frame_time >= 1:
+            self._fps = round(self._frame_count / self._frame_time)
+            self._frame_count = 0
+            self._frame_time = 0
+
         message = self._announcements_handler.try_next(delta)
 
         if message is not None:
@@ -237,6 +291,18 @@ class RoRClient:
     async def _ping(self, ctx: CommandContext) -> None:
         await ctx.reply('pong')
 
+    @command('pong', description='Confuses the bot.')
+    async def _pong(self, ctx: CommandContext) -> None:
+        await ctx.reply(
+            "... what are you doing? That's my text! You're supposed to say "
+            f'{self._command_prefix}ping, so I can say pong. Not the other '
+            'way around!!!'
+        )
+
+    @command('fps', description='Shows the frame rate of the bot.')
+    async def _show_fps(self, ctx: CommandContext) -> None:
+        await ctx.reply(f'Current FPS of the bot: {self._fps}')
+
     @command(
         'brb',
         aliases=('afk', 'back', 'gtg'),
@@ -246,19 +312,73 @@ class RoRClient:
         username = self.server.get_username_colored(ctx.user.unique_id)
         await ctx.reply(f'{username} {STATUS_MESSAGES[ctx.name]}')
 
+    @command(
+        'police',
+        aliases=('ems', 'fire'),
+        usage='<location>',
+        description='Requests an emergency service at a location.',
+        min_args=1,
+        max_args=None,
+    )
+    async def _emergency(self, ctx: CommandContext) -> None:
+        location = _join_roleplay_text(ctx.args)
+        username = self.server.get_username_colored(ctx.user.unique_id)
+        await ctx.reply(
+            f'{username} is requesting {EMERGENCY_SERVICES[ctx.name]} at '
+            f'{location}'
+        )
+
+    @command(
+        'rip',
+        usage='<name>',
+        description='Pays tribute to someone.',
+        min_args=1,
+        max_args=None,
+    )
+    async def _rip(self, ctx: CommandContext) -> None:
+        name = _join_roleplay_text(ctx.args)
+        await ctx.reply(
+            f'RiP {Color.CYAN}{name}{Color.WHITE} you have been our greatest '
+            'source of inspiration and courage!'
+        )
+
+    @command('kickme', description='Kicks you from the server.')
+    async def _kickme(self, ctx: CommandContext) -> None:
+        if not self.auth_status.has_any(STAFF):
+            raise CommandError(
+                "I can't kick you, because I'm not a moderator or admin here"
+            )
+
+        await self.kick(
+            ctx.user.unique_id,
+            'He asked for it... literally!'
+        )
+
+    @command(
+        SERVER_COMMANDS[0],
+        aliases=SERVER_COMMANDS[1:],
+        description='Points out the prefix of the server commands.',
+        max_args=None,
+        hidden=True,
+    )
+    async def _wrong_prefix(self, ctx: CommandContext) -> None:
+        raise CommandError(f'Wrong prefix. Correct form is: !{ctx.name}')
+
     @command('version', description='Shows the version of the bot.')
     async def _version(self, ctx: CommandContext) -> None:
         await ctx.reply(f'RoR Server Bot v{__version__}')
 
     @command(
         'countdown',
-        usage=f'<1-{COUNTDOWN_MAX_SEC}>',
-        description=f'Starts a countdown of 1 to {COUNTDOWN_MAX_SEC} seconds.',
-        min_args=1,
+        usage=f'[1-{COUNTDOWN_MAX_SEC}]',
+        description=(
+            f'Starts a countdown of 1 to {COUNTDOWN_MAX_SEC} seconds, or '
+            f'{COUNTDOWN_DEFAULT_SEC} if you leave out the number.'
+        ),
         max_args=1,
     )
     async def _countdown(self, ctx: CommandContext) -> None:
-        seconds = int(ctx.args[0])
+        seconds = int(ctx.args[0]) if ctx.args else COUNTDOWN_DEFAULT_SEC
 
         if not 1 <= seconds <= COUNTDOWN_MAX_SEC:
             raise CommandError(
@@ -266,6 +386,13 @@ class RoRClient:
             )
 
         await self._run_countdown(ctx, seconds)
+
+    @command(
+        'countdown2',
+        description=f'Starts a countdown of {COUNTDOWN2_SEC} seconds.',
+    )
+    async def _countdown2(self, ctx: CommandContext) -> None:
+        await self._run_countdown(ctx, COUNTDOWN2_SEC)
 
     async def _run_countdown(self, ctx: CommandContext, seconds: int) -> None:
         """Count down in chat, and return after the last message.
@@ -343,14 +470,38 @@ class RoRClient:
 
     @command(
         'getpos',
-        description='Gets your current position on the map.',
+        usage='[sid]',
+        description=(
+            'Gets your current position on the map, or the position of one '
+            'of your streams.'
+        ),
+        max_args=1,
     )
     async def _getpos(self, ctx: CommandContext) -> None:
+        if ctx.args:
+            await self._reply_stream_position(ctx, int(ctx.args[0]))
+            return
+
         position = self.server.get_position(ctx.user.unique_id)
         if position is None:
             raise CommandError('Could not get your position')
 
         await ctx.reply(f'Your position is: {position:.2f}')
+
+    async def _reply_stream_position(
+        self,
+        ctx: CommandContext,
+        sid: int
+    ) -> None:
+        try:
+            position = self.server.get_position(ctx.user.unique_id, sid)
+        except StreamNotFoundError as exc:
+            raise CommandError('You have no stream with that ID') from exc
+
+        if position is None:
+            raise CommandError('That stream has no position')
+
+        await ctx.reply(f'The position of stream {sid} is: {position:.2f}')
 
     @command(
         'getrot',
