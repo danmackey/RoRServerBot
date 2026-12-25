@@ -63,9 +63,14 @@ from .models import (
     WrongVersionLegacyPacket,
     WrongVersionPacket,
 )
+from .models.packets import BasePacket
 from .user import StreamNotFoundError, User
 
 logger = logging.getLogger(__name__)
+
+SERVER_UID = -1
+"""The source of the server's own messages. It isn't a user, so don't look
+it up as one."""
 
 
 def hash_password(password: str) -> str:
@@ -427,8 +432,8 @@ class RoRConnection:
         :raises ConnectionError: If the server closes the connection,
         rejects the client, or sends an oversized message.
         """
-        header_format = 'IIII'
-        header_size = struct.calcsize(header_format)
+        header_format = BasePacket.STRUCT_FORMAT
+        header_size = BasePacket.calc_size()
         while True:
             header = await self.__read(header_size)
 
@@ -484,9 +489,6 @@ class RoRConnection:
                 'Cannot start heartbeat loop when not connected'
             )
 
-        self.position = Vector3()
-        self.rotation = 0.0
-
         stream = CharacterPositionStreamData(
             command=CharacterCommand.POSITION,
             position=self.position,
@@ -515,11 +517,11 @@ class RoRConnection:
             delta += curr_time - prev_time
 
             if delta >= self._heartbeat_interval:
-                delta = 0
-
                 stream.position = self.position
                 stream.rotation = self.rotation
                 stream.animation_time = delta
+
+                delta = 0.0
 
                 payload = stream.pack()
 
@@ -617,7 +619,7 @@ class RoRConnection:
     async def _(self, packet: NetQualityPacket) -> None:
         prev_nq = self._net_quality
 
-        curr_nq, *_ = struct.unpack('I', packet.payload)
+        curr_nq, *_ = struct.unpack('<i', packet.payload)
 
         if not isinstance(curr_nq, int):
             raise TypeError(
@@ -1061,7 +1063,7 @@ class RoRConnection:
         """
         logger.info('[PRIV] to_uid=%d message=%r', uid, message)
 
-        payload = struct.pack('I8000s', uid, message.encode())
+        payload = struct.pack('<I8000s', uid, message.encode())
         await self._send(PrivateChatPacket(
             type=MessageType.PRIVATE_CHAT,
             source=self.unique_id,

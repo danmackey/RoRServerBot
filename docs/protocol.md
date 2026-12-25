@@ -17,7 +17,7 @@ If a header and the bot disagree, trust the header.
 
 ## Struct layout
 
-- The C structs use `#pragma pack(1)`, so they have no padding. Python formats need a `<` prefix to match. Without it, `struct` uses native alignment. The current formats have the same size either way, but a new field could add padding.
+- The C structs use `#pragma pack(1)`, so they have no padding. Python formats need a `<` prefix to match. Without it, `struct` uses native alignment, which can add padding.
 - Strings are fixed-size and end at the first NUL. The bytes after that NUL aren't guaranteed to be zero, so read them with `split('\x00', 1)[0]`, not `strip('\x00')`.
 - `MessageType` starts at `HELLO = 1025`, and each later member is one higher. The member order is the wire format.
 - `RORNET_MAX_MESSAGE_LENGTH` is 8192 bytes.

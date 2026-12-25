@@ -12,7 +12,7 @@ from ror_server_bot.utils import singledispatchmethod
 
 from .enums import AuthStatus, Color, RoRClientEvents
 from .models import Vector3
-from .ror_connection import RoRConnection
+from .ror_connection import RoRConnection, SERVER_UID
 from .stream_recorder import StreamRecorder
 
 logger = logging.getLogger(__name__)
@@ -192,7 +192,7 @@ class RoRClient:
             await self.server.send_chat(message)
 
     async def _on_chat(self, uid: int, msg: str) -> None:
-        if msg.startswith(COMMAND_PREFIX):
+        if uid != SERVER_UID and msg.startswith(COMMAND_PREFIX):
             await self._perform_command(uid, msg)
 
     async def _perform_command(self, uid: int, msg: str) -> None:

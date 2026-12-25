@@ -11,6 +11,7 @@ import struct
 from enum import IntFlag
 
 import pytest
+from pydantic import BaseModel, PydanticUserError, ValidationError
 
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
@@ -40,9 +41,12 @@ from ror_server_bot.ror_bot.models import (
     Vector3,
 )
 from ror_server_bot.ror_bot.models.messages import (
+    BaseStreamRegister,
+    c_string_validator,
     CharacterDetachStreamData,
     GenericStreamRegister,
 )
+from ror_server_bot.ror_bot.models.packets import BasePacket
 
 SERVER_INFO = ServerInfo(
     protocol_version='RoRnet_2.45',
@@ -228,11 +232,6 @@ ACTOR_DATA_BYTES = struct.pack(
             SERVER_INFO,
             SERVER_INFO_BYTES,
             id='server-info',
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason='P1-10 (#27): `motd` keeps its NUL padding',
-            ),
         ),
         pytest.param(
             FULL_SERVER_INFO,
@@ -265,11 +264,6 @@ ACTOR_DATA_BYTES = struct.pack(
             CHARACTER_ATTACH,
             CHARACTER_ATTACH_BYTES,
             id='character-attach',
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=struct.error,
-                reason='P1-10 (#27): `pack()` leaves out `command`',
-            ),
         ),
         pytest.param(
             CHARACTER_DETACH,
@@ -361,15 +355,93 @@ def test_actor_stream_status_values() -> None:
     }
 
 
-def test_server_info_without_motd() -> None:
-    """Covers what the `server-info` xfail hides"""
-    assert SERVER_INFO.pack() == SERVER_INFO_BYTES
+SIZES = {
+    BasePacket: 16,
+    ServerInfo: 4373,
+    UserInfo: 359,
+    BaseStreamRegister: 144,
+    GenericStreamRegister: 272,
+    ActorStreamRegister: 272,
+    CharacterPositionStreamData: 34,
+    CharacterAttachStreamData: 16,
+    CharacterDetachStreamData: 4,
+    ActorStreamData: 52,
+}
+"""The `sizeof` of each C struct. Two formats don't match a struct:
 
-    parsed = ServerInfo.from_bytes(SERVER_INFO_BYTES)
-    assert (
-        parsed.model_dump(exclude={'motd'})
-        == SERVER_INFO.model_dump(exclude={'motd'})
-    )
+- `BaseStreamRegister` is the part that both stream registers share, which is
+  `RoRnet::StreamRegister` without `data`.
+- `ActorStreamData` is `RoRnet::VehicleState` (40 bytes) and the position of
+  the first node (12 bytes).
+"""
+
+
+@pytest.mark.parametrize(
+    ('model', 'size'),
+    [pytest.param(model, size, id=model.__name__)
+     for model, size in SIZES.items()],
+)
+def test_struct_size(
+    model: type[Message] | type[BaseStreamRegister],
+    size: int,
+) -> None:
+    assert struct.calcsize(model.STRUCT_FORMAT) == size
+    assert model.STRUCT_FORMAT.startswith('<')
+
+
+def test_every_struct_format_has_a_size() -> None:
+    def get_formats(model: type[BaseModel]) -> set[str]:
+        formats = {vars(model).get('STRUCT_FORMAT')} - {None}
+        return formats.union(*map(get_formats, model.__subclasses__()))
+
+    formats = get_formats(Message) | get_formats(BaseStreamRegister)
+    assert formats == {model.STRUCT_FORMAT for model in SIZES}
+
+
+@pytest.mark.parametrize(
+    ('message', 'data', 'text'),
+    [
+        pytest.param(SERVER_INFO, SERVER_INFO_BYTES, b'Welcome!', id='motd'),
+        pytest.param(
+            CHAT_REGISTER,
+            CHAT_REGISTER_BYTES,
+            b'chat',
+            id='stream-name',
+        ),
+        pytest.param(
+            CHARACTER_POSITION,
+            CHARACTER_POSITION_BYTES,
+            b'Side_step',
+            id='animation-mode',
+        ),
+    ],
+)
+def test_text_ends_at_first_nul(
+    message: Message,
+    data: bytes,
+    text: bytes,
+) -> None:
+    """The bytes after the NUL can be anything, even invalid UTF-8"""
+    start = data.index(text) + len(text) + 1
+    garbage = b'\xffjunk'[:len(data) - start]
+    dirty = data[:start] + garbage + data[start + len(garbage):]
+
+    assert len(dirty) == len(data)
+    assert type(message).from_bytes(dirty) == message
+
+
+def test_c_string_validator_rejects_unknown_field() -> None:
+    with pytest.raises(PydanticUserError, match='incorrect fields'):
+        class Model(BaseModel):
+            text: str
+            _end_at_null = c_string_validator('info')
+
+
+def test_client_name_is_limited() -> None:
+    data = USER_INFO.model_dump()
+    assert UserInfo.model_validate(data | {'client_name': 'x' * 10})
+    with pytest.raises(ValidationError, match='client_name'):
+        UserInfo.model_validate(data | {'client_name': 'x' * 11})
 
 
 @pytest.mark.parametrize(
