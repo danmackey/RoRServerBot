@@ -32,6 +32,45 @@ SID = 10
 TOKEN = 'FAKE-TOKEN'  # noqa: S105
 PASSWORD = 'FAKE-PASSWORD'  # noqa: S105
 
+RECORDING_0_1_0 = {
+    'version': '0.1.0',
+    'protocol': 'RoRnet_2.45',
+    'recording': {
+        'user': {
+            'unique_id': 1,
+            'auth_status': 4,
+            'slot_num': -1,
+            'color_num': -1,
+            'username': 'user',
+            'user_token': '',
+            'server_password': '',
+            'language': 'en-US',
+            'client_name': 'RoR',
+            'client_version': '2022.12',
+            'client_guid': '',
+            'session_type': 'normal',
+            'session_options': '',
+        },
+        'stream': {
+            'type': 0,
+            'status': 0,
+            'origin_source_id': 1,
+            'origin_stream_id': 10,
+            'name': 'truck.truck',
+            'buffer_size': 0,
+            'timestamp': 0,
+            'skin': '',
+            'section_config': '',
+            'actor_type': 'truck',
+            'position': {'x': 1.5, 'y': -2.25, 'z': 512.125},
+            'rotation': 0.0,
+        },
+        'filename': 'old.rec',
+        'frames': [b'frame'.hex()],
+    },
+}
+"""A file as the code before format version 0.2.0 wrote it"""
+
 REJECTED_NAMES = [
     # Path traversal
     '..\\x.rec',
@@ -310,6 +349,40 @@ async def test_plays_old_recording(recordings: Path, connection: Mock) -> None:
 
     assert recorder.playlist[0].frames == [b'frame']
     assert path.read_bytes() == contents
+
+
+def test_loads_previous_format_version(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    (recordings / 'old.rec').write_text(json.dumps(RECORDING_0_1_0))
+
+    recording = Recording.load('old.rec', connection)
+    assert recording.user.username == 'user'
+    assert recording.stream.name == 'truck.truck'
+    assert recording.stream.position == Vector3(x=1.5, y=-2.25, z=512.125)
+    assert recording.frames == [b'frame']
+
+
+def test_saves_current_format_version(recordings: Path) -> None:
+    path = recordings / 'new.rec'
+    save_recording(path)
+    assert json.loads(path.read_bytes())['version'] == '0.2.0'
+
+
+@pytest.mark.parametrize('version', ['0.0.9', '0.3.0', None, ['0.1.0']])
+def test_rejects_other_format_version(
+    recordings: Path,
+    connection: Mock,
+    version: object
+) -> None:
+    path = recordings / 'other.rec'
+    save_recording(path)
+    data = json.loads(path.read_bytes())
+    path.write_text(json.dumps(data | {'version': version}))
+
+    with pytest.raises(StreamRecordingError, match='VERSION_MISMATCH'):
+        Recording.load('other.rec', connection)
 
 
 def test_position_is_stored_as_object(

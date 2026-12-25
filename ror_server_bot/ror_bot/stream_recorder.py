@@ -24,7 +24,12 @@ from .models import (
 )
 from .ror_connection import RoRConnection
 
-__version__ = '0.1.0'
+__version__ = '0.2.0'
+
+READABLE_VERSIONS = ('0.1.0', __version__)
+"""The format versions that can be loaded. 0.2.0 renamed two fields of
+`ActorStreamData`, which recordings only store as packed bytes, so files in
+the 0.1.0 format have the same layout."""
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +167,7 @@ class Recording(BaseModel):
 
         if 'version' not in data:
             raise StreamRecordingError('ERROR-NO_VERSION_FOUND')
-        elif data['version'] != __version__:
+        elif data['version'] not in READABLE_VERSIONS:
             raise StreamRecordingError('ERROR-VERSION_MISMATCH')
 
         if 'protocol' not in data:
