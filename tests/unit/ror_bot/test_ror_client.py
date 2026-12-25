@@ -402,7 +402,7 @@ async def test_countdown_right_after_cancel(client: RoRClient) -> None:
     assert isinstance(send_chat, AsyncMock)
 
     async with asyncio.TaskGroup() as tasks:
-        first = tasks.create_task(client._on_chat(UID, '>countdown 5'))
+        first = tasks.create_task(client._on_chat(UID, '>countdown2'))
         while send_chat.await_count < 2:
             await asyncio.sleep(0)
         send_chat.reset_mock()
@@ -411,7 +411,7 @@ async def test_countdown_right_after_cancel(client: RoRClient) -> None:
         tasks.create_task(client._on_chat(UID, '>cancelcountdown'))
         second = tasks.create_task(client._on_chat(UID, '>countdown 4'))
         await asyncio.wait([first])
-        await client._on_chat(UID, '>countdown 3')
+        await client._on_chat(UID, '>countdown2')
 
         assert send_chat.await_args_list == [
             call('Countdown canceled'),
