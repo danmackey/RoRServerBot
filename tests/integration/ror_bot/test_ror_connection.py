@@ -45,6 +45,7 @@ from ror_server_bot.ror_bot.ror_connection import (
     RoRConnection,
     SERVER_UID,
 )
+from ror_server_bot.ror_bot.user import Stream
 from tests.integration.fake_server import (
     BOT_UID,
     connected,
@@ -555,7 +556,7 @@ async def test_own_registrations_keep_position_and_rotation(
         # Moving the bot isn't walking.
         assert connection.get_user(BOT_UID).stats.meters_walked == 0
         for stream in streams:
-            sid = stream.origin_stream_id
+            sid = stream.register.origin_stream_id
             assert connection.get_stream(BOT_UID, sid) is stream
         assert events == []
 
@@ -1039,7 +1040,7 @@ async def test_unusual_stream_is_registered(
     stream_type: StreamType,
     name: str
 ) -> None:
-    streams: list[StreamRegister] = []
+    streams: list[Stream] = []
     connection.on(
         StreamRegisterEvent,
         lambda event: streams.append(event.stream)
@@ -1056,10 +1057,10 @@ async def test_unusual_stream_is_registered(
         await expect_chat(server, chats)
 
         _, stream = streams  # The first is the player's character.
-        assert stream.type is stream_type
-        assert stream.name == name.replace('\udcef', '\ufffd')
+        assert stream.register.type is stream_type
+        assert stream.register.name == name.replace('\udcef', '\ufffd')
         assert connection.get_stream(PLAYER_UID, 12) is stream
-        assert getattr(stream, 'actor_type', None) is None
+        assert stream.actor_type is None
 
 
 async def test_ai_stream_data_is_accepted(
@@ -1208,7 +1209,7 @@ async def test_handlers_emit_events(
 
     assert get_problems(caplog) == []
     assert isinstance(events[3], StreamRegisterResultEvent)
-    result = events[3].stream
+    result = events[3].register
     assert isinstance(result, ActorStreamRegister)
     assert result.origin_stream_id == 12
     assert events == [

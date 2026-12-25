@@ -23,7 +23,10 @@ __version__ = '0.2.0'
 READABLE_VERSIONS = ('0.1.0', __version__)
 """The format versions that can be loaded. 0.2.0 renamed two fields of
 `ActorStreamData`, which recordings only store as packed bytes, so files in
-the 0.1.0 format have the same layout."""
+the 0.1.0 format have the same layout.
+
+In both versions, the stream of an older file can also have a position, a
+rotation and an actor type. Nothing needs them, so they're ignored."""
 
 logger = logging.getLogger(__name__)
 
@@ -191,13 +194,14 @@ class Recording(BaseModel):
         if event.uid != self.user.unique_id:
             return  # not our user
 
+        register = event.stream.register
         if not (
-            isinstance(event.stream, ActorStreamRegister)
+            isinstance(register, ActorStreamRegister)
             and isinstance(event.data, ActorStreamData)
         ):
             return
 
-        if event.stream.origin_stream_id != self.stream.origin_stream_id:
+        if register.origin_stream_id != self.stream.origin_stream_id:
             return
 
         if not self.is_recording:
@@ -427,7 +431,7 @@ class StreamRecorder:
         stream_id: int,
         filename: Path | None = None,
     ) -> None:
-        stream = self.server.get_stream(user.unique_id, stream_id)
+        stream = self.server.get_stream(user.unique_id, stream_id).register
 
         if not isinstance(stream, ActorStreamRegister):
             raise StreamRecordingError(
@@ -458,7 +462,8 @@ class StreamRecorder:
         user_recordings = self.recordings[uid]
 
         if sid is None:
-            sid = self.server.get_current_stream(uid).origin_stream_id
+            stream = self.server.get_current_stream(uid)
+            sid = stream.register.origin_stream_id
 
         if sid not in user_recordings:
             raise StreamRecordingError(

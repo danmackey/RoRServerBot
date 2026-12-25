@@ -8,15 +8,41 @@ from ror_server_bot.ror_bot.enums import (
 )
 from ror_server_bot.ror_bot.models import (
     ActorStreamRegister,
+    AIStreamRegister,
     CharacterStreamRegister,
     ChatStreamRegister,
+    StreamRegister,
     UserInfo,
+    Vector3,
 )
 from ror_server_bot.ror_bot.user import StreamNotFoundError, User
 
 CHAT_SID = 10
 CHARACTER_SID = 11
 ACTOR_SID = 12
+AI_SID = 13
+
+
+def make_actor(name: str) -> ActorStreamRegister:
+    return ActorStreamRegister(
+        type=StreamType.ACTOR,
+        status=ActorStreamStatus.UNKNOWN,
+        origin_source_id=1,
+        origin_stream_id=ACTOR_SID,
+        name=name,
+        buffer_size=0,
+        timestamp=0,
+        skin='',
+        section_config='',
+    )
+
+
+def get_distances(user: User) -> dict[str, float]:
+    """Get the distances that aren't zero"""
+    return {
+        name: value for name, value in user.stats
+        if name.startswith('meters_') and value
+    }
 
 
 @pytest.fixture
@@ -58,9 +84,44 @@ def test_set_rotation(user: User) -> None:
     assert user.get_rotation(CHARACTER_SID) == 1.5
 
 
-def test_set_rotation_ignores_chat_stream(user: User) -> None:
-    user.set_rotation(CHAT_SID, 1.5)
-    assert user.get_rotation(CHAT_SID) is None
+@pytest.mark.parametrize('sid', [CHAT_SID, AI_SID])
+def test_stream_without_a_place(user: User, sid: int) -> None:
+    user.add_stream(AIStreamRegister(
+        type=StreamType.AI,
+        status=0,
+        origin_source_id=1,
+        origin_stream_id=AI_SID,
+        name='traffic',
+        reg_data='',
+    ))
+    user.set_position(sid, Vector3(x=3, y=4))
+    user.set_rotation(sid, 1.5)
+    assert user.get_position(sid) is None
+    assert user.get_rotation(sid) is None
+    assert get_distances(user) == {}
+
+
+@pytest.mark.parametrize(('register', 'stat'), [
+    (None, 'meters_walked'),
+    (make_actor('a.truck'), 'meters_driven'),
+    (make_actor('a.boat'), 'meters_sailed'),
+    (make_actor('a.airplane'), 'meters_flown'),
+])
+def test_moving_counts_the_distance(
+    user: User,
+    register: StreamRegister | None,
+    stat: str
+) -> None:
+    sid = CHARACTER_SID
+    if register is not None:
+        sid = user.add_stream(register).register.origin_stream_id
+
+    # A stream starts at the origin.
+    assert user.get_position(sid) == Vector3()
+    assert user.get_rotation(sid) == 0.0
+    user.set_position(sid, Vector3(x=3, y=4))
+    assert user.get_position(sid) == Vector3(x=3, y=4)
+    assert get_distances(user) == {stat: 5.0}
 
 
 @pytest.mark.parametrize(('name', 'actor_type'), [
@@ -72,19 +133,10 @@ def test_add_stream_sets_actor_type(
     name: str,
     actor_type: ActorType | None
 ) -> None:
-    stream = ActorStreamRegister(
-        type=StreamType.ACTOR,
-        status=ActorStreamStatus.UNKNOWN,
-        origin_source_id=1,
-        origin_stream_id=ACTOR_SID,
-        name=name,
-        buffer_size=0,
-        timestamp=0,
-        skin='',
-        section_config='',
-    )
-    user.add_stream(stream)
+    register = make_actor(name)
+    stream = user.add_stream(register)
     assert user.get_stream(ACTOR_SID) is stream
+    assert stream.register is register
     assert stream.actor_type is actor_type
 
 

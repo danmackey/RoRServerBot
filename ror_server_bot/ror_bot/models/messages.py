@@ -11,7 +11,6 @@ from ror_server_bot import RORNET_VERSION
 from ror_server_bot.logging import pformat
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
-    ActorType,
     AuthStatus,
     CharacterAnimation,
     CharacterCommand,
@@ -254,11 +253,6 @@ class ChatStreamRegister(GenericStreamRegister):
 class CharacterStreamRegister(GenericStreamRegister):
     type: Annotated[Literal[StreamType.CHARACTER], INT32]
 
-    position: Vector3 = Field(default_factory=Vector3)
-    """The position of the character in meters."""
-    rotation: float = 0.0
-    """The rotation of the character in radians."""
-
 
 class AIStreamRegister(GenericStreamRegister):
     type: Annotated[Literal[StreamType.AI], INT32]
@@ -271,14 +265,6 @@ class ActorStreamRegister(BaseStreamRegister):
     timestamp: Int32
     skin: Annotated[str, CString(60)]
     section_config: Annotated[str, CString(60)]
-
-    actor_type: ActorType | None = None
-    """The type of the actor (parsed from the actor filename)."""
-
-    position: Vector3 = Field(default_factory=Vector3)
-    """The position of the actor in meters."""
-    rotation: float = 0.0
-    """The rotation of the actor in radians."""
 
 
 StreamRegister = Annotated[

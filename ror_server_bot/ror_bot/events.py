@@ -7,7 +7,7 @@ from typing import Any, ClassVar
 
 from .enums import RoRClientEvent
 from .models import StreamData, StreamRegister, UserInfo
-from .user import User
+from .user import Stream, User
 
 type ListenerResult = Coroutine[Any, Any, None] | None
 """What a listener returns. The connection runs a coroutine as a task."""
@@ -113,7 +113,7 @@ class StreamRegisterEvent(Event):
     type = RoRClientEvent.STREAM_REGISTER
 
     uid: int
-    stream: StreamRegister
+    stream: Stream
 
 
 @dataclass(frozen=True)
@@ -124,7 +124,7 @@ class StreamRegisterResultEvent(Event):
 
     uid: int
     """The user who answered, not the owner of the stream."""
-    stream: StreamRegister
+    register: StreamRegister
     """The registration that the user sent back, with their status."""
 
 
@@ -135,7 +135,7 @@ class StreamDataEvent(Event):
     type = RoRClientEvent.STREAM_DATA
 
     uid: int
-    stream: StreamRegister
+    stream: Stream
     data: StreamData | None
     """The data, or None if the bot doesn't read it, as for chat and AI
     streams."""
