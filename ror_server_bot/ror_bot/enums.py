@@ -253,7 +253,7 @@ class Color(StrEnum):
     SCRIPT = "#32436F"
 
 
-class RoRClientEvents(StrEnum):
+class RoRClientEvent(StrEnum):
     FRAME_STEP = 'frame_step'
     NET_QUALITY = 'net_quality'
     CHAT = 'chat'

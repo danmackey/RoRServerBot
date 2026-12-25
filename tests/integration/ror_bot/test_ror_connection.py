@@ -8,12 +8,26 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ror_server_bot import RORNET_MAX_PAYLOAD_LENGTH
-from ror_server_bot.ror_bot import RoRClientEvents
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
     AuthStatus,
     MessageType,
     StreamType,
+)
+from ror_server_bot.ror_bot.events import (
+    ChatEvent,
+    Event,
+    FrameStepEvent,
+    GameCmdEvent,
+    NetQualityEvent,
+    PrivateChatEvent,
+    StreamDataEvent,
+    StreamRegisterEvent,
+    StreamRegisterResultEvent,
+    StreamUnregisterEvent,
+    UserInfoEvent,
+    UserJoinEvent,
+    UserLeaveEvent,
 )
 from ror_server_bot.ror_bot.models import (
     ActorStreamData,
@@ -147,10 +161,10 @@ def chats(connection: RoRConnection) -> asyncio.Queue[tuple[int, str]]:
     """The user id and message of each `CHAT` event"""
     queue: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
 
-    def on_chat(uid: int, message: str) -> None:
-        queue.put_nowait((uid, message))
+    def on_chat(event: ChatEvent) -> None:
+        queue.put_nowait((event.uid, event.message))
 
-    connection.on(RoRClientEvents.CHAT, on_chat)
+    connection.on(ChatEvent, on_chat)
     return queue
 
 
@@ -159,11 +173,11 @@ async def test_event_reaches_async_listener(
 ) -> None:
     received: asyncio.Future[str] = asyncio.Future()
 
-    async def on_chat(message: str) -> None:
-        received.set_result(message)
+    async def on_chat(event: ChatEvent) -> None:
+        received.set_result(event.message)
 
-    connection.on(RoRClientEvents.CHAT, on_chat)
-    connection._emit(RoRClientEvents.CHAT, 'hello')
+    connection.on(ChatEvent, on_chat)
+    connection._emit(ChatEvent(PLAYER_UID, 'hello'))
 
     assert await asyncio.wait_for(received, timeout=1) == 'hello'
 
@@ -173,16 +187,16 @@ async def test_event_reaches_decorated_listener(
 ) -> None:
     received: asyncio.Future[str] = asyncio.Future()
 
-    @connection.on(RoRClientEvents.CHAT)
-    async def on_chat(message: str) -> None:
-        received.set_result(message)
+    @connection.on(ChatEvent)
+    async def on_chat(event: ChatEvent) -> None:
+        received.set_result(event.message)
 
-    connection._emit(RoRClientEvents.CHAT, 'hello')
+    connection._emit(ChatEvent(PLAYER_UID, 'hello'))
 
     assert await asyncio.wait_for(received, timeout=1) == 'hello'
 
     # A listener can remove itself by its decorated name.
-    connection.remove_listener(RoRClientEvents.CHAT, on_chat)
+    connection.remove_listener(ChatEvent, on_chat)
 
 
 async def test_connect_registers_streams(
@@ -329,8 +343,8 @@ async def test_secrets_are_not_logged(
     )
     left: asyncio.Future[int] = asyncio.Future()
     connection.on(
-        RoRClientEvents.USER_LEAVE,
-        lambda uid, *_: left.set_result(uid)
+        UserLeaveEvent,
+        lambda event: left.set_result(event.uid)
     )
     player = UserInfo(
         unique_id=PLAYER_UID,
@@ -401,32 +415,32 @@ async def test_server_chat_emits_event(
         assert chat == (SERVER_UID, 'hello')
 
 
-@pytest.mark.parametrize(('message_type', 'event'), [
-    pytest.param(MessageType.CHAT, RoRClientEvents.CHAT, id='chat'),
+@pytest.mark.parametrize(('message_type', 'event_type'), [
+    pytest.param(MessageType.CHAT, ChatEvent, id='chat'),
     pytest.param(
         MessageType.PRIVATE_CHAT,
-        RoRClientEvents.PRIVATE_CHAT,
+        PrivateChatEvent,
         id='private-chat'
     ),
-    pytest.param(
-        MessageType.GAME_CMD,
-        RoRClientEvents.GAME_CMD,
-        id='game-cmd'
-    ),
+    pytest.param(MessageType.GAME_CMD, GameCmdEvent, id='game-cmd'),
 ])
 async def test_text_ends_at_first_null(
     server: FakeRoRServer,
     connection: RoRConnection,
     caplog: pytest.LogCaptureFixture,
     message_type: MessageType,
-    event: RoRClientEvents
+    event_type: type[ChatEvent | PrivateChatEvent | GameCmdEvent]
 ) -> None:
     received: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
 
-    def on_text(uid: int, text: str) -> None:
-        received.put_nowait((uid, text))
+    def on_text(event: ChatEvent | PrivateChatEvent | GameCmdEvent) -> None:
+        text = (
+            event.command if isinstance(event, GameCmdEvent)
+            else event.message
+        )
+        received.put_nowait((event.uid, text))
 
-    connection.on(event, on_text)
+    connection.on(event_type, on_text)
 
     async with connected(connection):
         await server.send(Frame(message_type, b'hi\x00\xff', PLAYER_UID))
@@ -470,7 +484,10 @@ async def test_net_quality_is_signed(
     connection: RoRConnection
 ) -> None:
     received: asyncio.Future[int] = asyncio.Future()
-    connection.on(RoRClientEvents.NET_QUALITY, received.set_result)
+    connection.on(
+        NetQualityEvent,
+        lambda event: received.set_result(event.net_quality)
+    )
 
     async with connected(connection):
         payload = struct.pack('<i', -1)
@@ -519,8 +536,8 @@ async def test_own_registrations_keep_position_and_rotation(
     position = Vector3(x=1.5, y=-2.25, z=512.125)
     events: list[int] = []
     connection.on(
-        RoRClientEvents.STREAM_REGISTER,
-        lambda uid, _: events.append(uid)
+        StreamRegisterEvent,
+        lambda event: events.append(event.uid)
     )
 
     async with connected(connection):
@@ -561,14 +578,14 @@ async def test_leaving_stops_every_task(
 ) -> None:
     is_listening = asyncio.Event()
 
-    async def on_chat(_uid: int, _message: str) -> None:
+    async def on_chat(_: ChatEvent) -> None:
         is_listening.set()
         try:
             await asyncio.sleep(60)
         finally:
             await asyncio.sleep(0.05)
 
-    connection.on(RoRClientEvents.CHAT, on_chat)
+    connection.on(ChatEvent, on_chat)
     async with connected(connection):
         await server.send(Frame(MessageType.CHAT, b'hello', PLAYER_UID))
         await is_listening.wait()
@@ -1021,8 +1038,8 @@ async def test_unusual_stream_is_registered(
 ) -> None:
     streams: list[Stream] = []
     connection.on(
-        RoRClientEvents.STREAM_REGISTER,
-        lambda _, stream: streams.append(stream)
+        StreamRegisterEvent,
+        lambda event: streams.append(event.stream)
     )
 
     async with connected(connection):
@@ -1131,11 +1148,7 @@ async def test_handlers_emit_events(
     chats: asyncio.Queue[tuple[int, str]],
     caplog: pytest.LogCaptureFixture
 ) -> None:
-    events: list[tuple[RoRClientEvents, tuple[object, ...]]] = []
-
-    def record(event: RoRClientEvents) -> None:
-        connection.on(event, lambda *args: events.append((event, args)))
-
+    events: list[Event] = []
     actor = pack_stream(StreamType.ACTOR, 'agorao.truck', sid=12)
     position = struct.pack('<i3fff10s', 1, 1.5, 2.5, 3.5, 0.75, 0.0, b'Walk')
     attach = struct.pack('<iiii', 2, PLAYER_UID, 12, 0)
@@ -1145,9 +1158,9 @@ async def test_handlers_emit_events(
     )
 
     async with connected(connection):
-        for event in RoRClientEvents:
-            if event is not RoRClientEvents.FRAME_STEP:
-                record(event)
+        for event_type in Event.__subclasses__():
+            if event_type is not FrameStepEvent:
+                connection.on(event_type, events.append)
         await send_player(server)
         for frame in (
             Frame(MessageType.STREAM_REGISTER, actor, PLAYER_UID, 12),
@@ -1191,39 +1204,35 @@ async def test_handlers_emit_events(
         )
 
     assert get_problems(caplog) == []
-    result = events[3][1][1]
+    assert isinstance(events[3], StreamRegisterResultEvent)
+    result = events[3].register
     assert isinstance(result, ActorStreamRegister)
     assert result.origin_stream_id == 12
     assert events == [
-        (RoRClientEvents.USER_INFO, (PLAYER_UID, user.info)),
-        (RoRClientEvents.STREAM_REGISTER, (PLAYER_UID, character)),
-        (RoRClientEvents.STREAM_REGISTER, (PLAYER_UID, vehicle)),
-        (RoRClientEvents.STREAM_REGISTER_RESULT, (PLAYER_UID, result)),
-        (
-            RoRClientEvents.STREAM_DATA,
-            (
-                PLAYER_UID,
-                character,
-                CharacterPositionStreamData.from_bytes(position)
-            )
+        UserInfoEvent(PLAYER_UID, user.info),
+        StreamRegisterEvent(PLAYER_UID, character),
+        StreamRegisterEvent(PLAYER_UID, vehicle),
+        StreamRegisterResultEvent(PLAYER_UID, result),
+        StreamDataEvent(
+            PLAYER_UID,
+            character,
+            CharacterPositionStreamData.from_bytes(position)
         ),
-        (
-            RoRClientEvents.STREAM_DATA,
-            (
-                PLAYER_UID,
-                character,
-                CharacterAttachStreamData.from_bytes(attach)
-            )
+        StreamDataEvent(
+            PLAYER_UID,
+            character,
+            CharacterAttachStreamData.from_bytes(attach)
         ),
-        (
-            RoRClientEvents.STREAM_DATA,
-            (PLAYER_UID, vehicle, ActorStreamData.from_bytes(truck))
+        StreamDataEvent(
+            PLAYER_UID,
+            vehicle,
+            ActorStreamData.from_bytes(truck)
         ),
-        (RoRClientEvents.CHAT, (PLAYER_UID, 'hello')),
-        (RoRClientEvents.STREAM_UNREGISTER, (PLAYER_UID, 12)),
-        (RoRClientEvents.USER_LEAVE, (PLAYER_UID, user)),
-        (RoRClientEvents.USER_JOIN, (PLAYER_UID, user.info)),
-        (RoRClientEvents.CHAT, (PLAYER_UID, 'hello')),
+        ChatEvent(PLAYER_UID, 'hello'),
+        StreamUnregisterEvent(PLAYER_UID, 12),
+        UserLeaveEvent(PLAYER_UID, user),
+        UserJoinEvent(PLAYER_UID, user.info),
+        ChatEvent(PLAYER_UID, 'hello'),
     ]
 
 
@@ -1245,12 +1254,12 @@ async def test_own_messages_are_ignored(
     caplog: pytest.LogCaptureFixture,
     frame: Frame
 ) -> None:
-    events: list[tuple[object, ...]] = []
+    events: list[Event] = []
 
     async with connected(connection):
-        for event in RoRClientEvents:
-            if event not in (RoRClientEvents.CHAT, RoRClientEvents.FRAME_STEP):
-                connection.on(event, lambda *args: events.append(args))
+        for event_type in Event.__subclasses__():
+            if event_type not in (ChatEvent, FrameStepEvent):
+                connection.on(event_type, events.append)
         await server.send(frame)
         # This also checks that no other chat message came first.
         await expect_chat(server, chats)

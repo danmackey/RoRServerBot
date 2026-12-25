@@ -1,8 +1,9 @@
 import json
 import os
+import struct
 import traceback
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, call, Mock
 
 import pytest
 
@@ -12,6 +13,11 @@ from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
     AuthStatus,
     StreamType,
+)
+from ror_server_bot.ror_bot.events import (
+    ChatEvent,
+    FrameStepEvent,
+    StreamDataEvent,
 )
 from ror_server_bot.ror_bot.models import (
     ActorStreamData,
@@ -33,6 +39,15 @@ SID = 10
 
 TOKEN = 'FAKE-TOKEN'  # noqa: S105
 PASSWORD = 'FAKE-PASSWORD'  # noqa: S105
+
+CHAT_REGISTER = ChatStreamRegister(
+    type=StreamType.CHAT,
+    status=0,
+    origin_source_id=UID,
+    origin_stream_id=SID,
+    name='chat',
+    reg_data='',
+)
 
 RECORDING_0_1_0 = {
     'version': '0.1.0',
@@ -402,7 +417,7 @@ async def test_drops_stream_state_of_older_file(
     await recorder.play_recording('old.rec')
     [recording] = recorder.playlist
     connection.register_stream.assert_awaited_once_with(recording.stream)
-    await recording._on_frame_step(0.1)
+    await recording._on_frame_step(FrameStepEvent(0.1))
     connection.send_actor_stream_data.assert_awaited_once_with(SID, frame)
 
     recording.save()
@@ -411,36 +426,13 @@ async def test_drops_stream_state_of_older_file(
     assert not {'actor_type', 'position', 'rotation'} & stream.keys()
 
 
-def test_records_only_the_vehicle(
-    recordings: Path,
-    connection: Mock
-) -> None:
+def test_records_only_actors(recordings: Path, connection: Mock) -> None:
+    connection.get_stream.return_value = Stream(CHAT_REGISTER)
     save_recording(recordings / 'source.rec')
-    source = Recording.load('source.rec', connection)
-    other = source.stream.model_copy(update={'origin_stream_id': SID + 1})
-    chat = ChatStreamRegister(
-        type=StreamType.CHAT,
-        status=0,
-        origin_source_id=UID,
-        origin_stream_id=SID,
-        name='chat',
-        reg_data='',
-    )
-    data = ActorStreamData.from_bytes(bytes(ActorStreamData.calc_size()))
-    connection.get_stream.return_value = Stream(source.stream)
+    user = Recording.load('source.rec', connection).user
 
-    recorder = StreamRecorder(connection)
-    recorder.start_recording(source.user, SID)
-    recording = recorder.recordings[UID][SID]
-    recording._on_stream_data(UID, Stream(source.stream), data)
-    recording._on_stream_data(UID, Stream(other), data)
-    recording._on_stream_data(UID, Stream(chat), data)
-    recording._on_stream_data(UID + 1, Stream(source.stream), data)
-    assert recording.frames == [data.pack()]
-
-    connection.get_stream.return_value = Stream(chat)
     with pytest.raises(StreamRecordingError, match='only record actor'):
-        recorder.start_recording(source.user, SID)
+        StreamRecorder(connection).start_recording(user, SID)
 
 
 def test_stops_recording_of_current_stream(
@@ -520,6 +512,87 @@ async def test_play_command(
     client.server = connection
     client.stream_recorder = StreamRecorder(connection)
 
-    await client._on_chat(UID, f'>playback play {name}')
+    await client._on_chat(ChatEvent(UID, f'>playback play {name}'))
 
     assert bool(client.stream_recorder.playlist) is plays
+
+
+def make_actor_data(time: int) -> ActorStreamData:
+    """Make the data of a vehicle that is parked"""
+    return ActorStreamData.from_bytes(
+        struct.pack('<ifffifffII3f', time, *[0] * 9, 4, 5, 6)
+    )
+
+
+async def test_recording_listens_to_events(
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    connection = RoRConnection(
+        username='bot',
+        user_token='',
+        password='',
+        host='127.0.0.1',
+        port=12000,
+    )
+    save_recording(Path('source.rec'))
+    recording = Recording.load('source.rec', connection)
+    stream = Stream(recording.stream)
+    other_stream = Stream(
+        recording.stream.model_copy(update={'origin_stream_id': SID + 1})
+    )
+    data = make_actor_data(0)
+    event = StreamDataEvent(UID, stream, data)
+    recording.frames.clear()
+
+    recording.start_recording()
+    for emitted in (
+        event,
+        StreamDataEvent(UID, stream, None),
+        StreamDataEvent(UID + 1, stream, data),
+        StreamDataEvent(UID, other_stream, data),
+        StreamDataEvent(UID, Stream(CHAT_REGISTER), data),
+    ):
+        connection._emit(emitted)
+    assert recording.frames == [data.pack()]
+    # The emitter only logs a listener's error.
+    assert '[EVENT] error' not in caplog.text
+
+    recording.stop_recording()
+    connection._emit(event)
+    assert recording.frames == [data.pack()]
+
+
+async def test_playback_listens_to_frame_steps(
+    connection: Mock
+) -> None:
+    save_recording(Path('source.rec'))
+    recording = Recording.load('source.rec', connection)
+
+    await recording.play()
+    connection.on.assert_called_once_with(
+        FrameStepEvent,
+        recording._on_frame_step
+    )
+
+    await recording.stop_playback()
+    connection.remove_listener.assert_called_once_with(
+        FrameStepEvent,
+        recording._on_frame_step
+    )
+
+
+async def test_playback_sends_frames_when_they_are_due(
+    connection: Mock
+) -> None:
+    save_recording(Path('source.rec'))
+    recording = Recording.load('source.rec', connection)
+    frames = [make_actor_data(0), make_actor_data(100)]
+    recording.frames[:] = [frame.pack() for frame in frames]
+    await recording.play()
+
+    # The first frame is due at once, and the second one after 0.1 seconds.
+    for sent in (1, 1, 2):
+        await recording._on_frame_step(FrameStepEvent(0.0625))
+        assert connection.send_actor_stream_data.await_args_list == [
+            call(SID, frame) for frame in frames[:sent]
+        ]

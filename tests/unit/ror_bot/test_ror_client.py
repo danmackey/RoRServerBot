@@ -10,6 +10,7 @@ from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import dispatcher, RoRClient, stream_recorder
 from ror_server_bot.ror_bot.chat import cut_text
 from ror_server_bot.ror_bot.enums import AuthStatus, Color, StreamType
+from ror_server_bot.ror_bot.events import ChatEvent, FrameStepEvent
 from ror_server_bot.ror_bot.models import (
     CharacterStreamRegister,
     ChatStreamRegister,
@@ -207,7 +208,7 @@ async def test_commands(
 ) -> None:
     player = add_player(client, AuthStatus[auth])
 
-    await client._on_chat(UID, line)
+    await client._on_chat(ChatEvent(UID, line))
 
     send_chat = client.server.send_chat
     assert isinstance(send_chat, AsyncMock)
@@ -224,7 +225,7 @@ async def test_dropped_legacy_commands_are_ignored(
 ) -> None:
     add_player(client, AuthStatus.ADMIN)
 
-    await client._on_chat(UID, f'>{name} x')
+    await client._on_chat(ChatEvent(UID, f'>{name} x'))
 
     assert isinstance(client.server.send_chat, AsyncMock)
     client.server.send_chat.assert_not_awaited()
@@ -246,10 +247,10 @@ async def test_configured_prefix(
     monkeypatch.setattr(client.server, 'send_chat', send_chat)
     add_player(client, AuthStatus.MOD)
 
-    await client._on_chat(UID, 'bot:help')
-    await client._on_chat(UID, 'bot:help ping')
-    await client._on_chat(UID, 'bot:pong')
-    await client._on_chat(UID, 'bot:rules')
+    await client._on_chat(ChatEvent(UID, 'bot:help'))
+    await client._on_chat(ChatEvent(UID, 'bot:help ping'))
+    await client._on_chat(ChatEvent(UID, 'bot:pong'))
+    await client._on_chat(ChatEvent(UID, 'bot:rules'))
 
     assert send_chat.await_args_list[-6:] == [
         call('| Use bot:help <command> for more info'),
@@ -267,7 +268,7 @@ async def test_configured_prefix(
 async def test_movebot(client: RoRClient) -> None:
     add_player(client, AuthStatus.MOD)
 
-    await client._on_chat(UID, '>movebot 1 2.5 3')
+    await client._on_chat(ChatEvent(UID, '>movebot 1 2.5 3'))
 
     assert isinstance(client.server.move_bot, AsyncMock)
     assert isinstance(client.server.send_chat, AsyncMock)
@@ -280,7 +281,7 @@ async def test_movebot(client: RoRClient) -> None:
 async def test_rotatebot(client: RoRClient) -> None:
     add_player(client, AuthStatus.MOD)
 
-    await client._on_chat(UID, '>rotatebot 90')
+    await client._on_chat(ChatEvent(UID, '>rotatebot 90'))
 
     assert isinstance(client.server.rotate_bot, AsyncMock)
     client.server.rotate_bot.assert_awaited_once_with(math.radians(90))
@@ -305,7 +306,7 @@ async def test_player_position(
     monkeypatch.setattr(client.server, 'get_position', get_value)
     monkeypatch.setattr(client.server, 'get_rotation', get_value)
 
-    await client._on_chat(UID, f'>{command}')
+    await client._on_chat(ChatEvent(UID, f'>{command}'))
 
     get_value.assert_called_once_with(UID)
     assert isinstance(client.server.send_chat, AsyncMock)
@@ -333,9 +334,9 @@ async def test_getpos_of_a_stream(client: RoRClient) -> None:
     position = Vector3(x=1, y=2, z=3)
     client.server.set_position(UID, 5, position)
 
-    await client._on_chat(UID, '>getpos 5')
+    await client._on_chat(ChatEvent(UID, '>getpos 5'))
     client._dispatcher.forget_user(UID)
-    await client._on_chat(UID, '>getpos 6')
+    await client._on_chat(ChatEvent(UID, '>getpos 6'))
 
     assert isinstance(client.server.send_chat, AsyncMock)
     assert client.server.send_chat.await_args_list == [
@@ -352,8 +353,8 @@ async def test_fps(client: RoRClient) -> None:
     # 0.0625 has an exact binary form, so 16 steps are exactly a second.
     for delta, steps in ((0.0625, 16), (0.125, 7), (0.125, 1)):
         for _ in range(steps):
-            await client._on_frame_step(delta)
-        await client._on_chat(UID, '>fps')
+            await client._on_frame_step(FrameStepEvent(delta))
+        await client._on_chat(ChatEvent(UID, '>fps'))
 
     assert send_chat.await_args_list == [
         call('Current FPS of the bot: 16'),
@@ -381,7 +382,7 @@ async def test_countdown(
     events.sleep = AsyncMock()
     monkeypatch.setattr(asyncio, 'sleep', events.sleep)
 
-    await client._on_chat(UID, f'>{command}')
+    await client._on_chat(ChatEvent(UID, f'>{command}'))
 
     expected = [
         call.sleep(dispatcher.REPLY_DELAY_SEC),
@@ -402,16 +403,20 @@ async def test_countdown_right_after_cancel(client: RoRClient) -> None:
     assert isinstance(send_chat, AsyncMock)
 
     async with asyncio.TaskGroup() as tasks:
-        first = tasks.create_task(client._on_chat(UID, '>countdown2'))
+        first = tasks.create_task(
+            client._on_chat(ChatEvent(UID, '>countdown2'))
+        )
         while send_chat.await_count < 2:
             await asyncio.sleep(0)
         send_chat.reset_mock()
 
         # These run before the canceled task gets to clean up.
-        tasks.create_task(client._on_chat(UID, '>cancelcountdown'))
-        second = tasks.create_task(client._on_chat(UID, '>countdown 4'))
+        tasks.create_task(client._on_chat(ChatEvent(UID, '>cancelcountdown')))
+        second = tasks.create_task(
+            client._on_chat(ChatEvent(UID, '>countdown 4'))
+        )
         await asyncio.wait([first])
-        await client._on_chat(UID, '>countdown2')
+        await client._on_chat(ChatEvent(UID, '>countdown2'))
 
         assert send_chat.await_args_list == [
             call('Countdown canceled'),
@@ -442,7 +447,7 @@ async def test_record(
     recorder = Mock(spec=client.stream_recorder)
     monkeypatch.setattr(client, 'stream_recorder', recorder)
 
-    await client._on_chat(UID, f'>record {args}')
+    await client._on_chat(ChatEvent(UID, f'>record {args}'))
 
     subcommand = args.split(maxsplit=1)[0]
     assert recorder.mock_calls == [
@@ -476,7 +481,7 @@ async def test_playback(
     recorder = Mock(spec=client.stream_recorder)
     monkeypatch.setattr(client, 'stream_recorder', recorder)
 
-    await client._on_chat(UID, f'>playback {args}')
+    await client._on_chat(ChatEvent(UID, f'>playback {args}'))
 
     assert recorder.mock_calls == [expected]
     assert isinstance(client.server.send_chat, AsyncMock)
@@ -487,7 +492,7 @@ async def test_recordings(client: RoRClient, tmp_path: Path) -> None:
     add_player(client, AuthStatus.MOD)
     (tmp_path / 'a.rec').touch()
 
-    await client._on_chat(UID, '>recordings')
+    await client._on_chat(ChatEvent(UID, '>recordings'))
 
     assert isinstance(client.server.send_chat, AsyncMock)
     assert client.server.send_chat.await_args_list == [
@@ -507,7 +512,7 @@ async def test_announcement_is_split(
         color=Color.YELLOW,
     ))
 
-    await client._on_frame_step(1)
+    await client._on_frame_step(FrameStepEvent(1))
 
     assert isinstance(client.server.send_chat, AsyncMock)
     assert client.server.send_chat.await_args_list == [

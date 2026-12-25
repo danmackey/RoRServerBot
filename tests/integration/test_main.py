@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ror_server_bot.config import parse_file
-from ror_server_bot.ror_bot import RoRClient, RoRClientEvents
+from ror_server_bot.ror_bot import RoRClient
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
     ActorType,
@@ -15,6 +15,7 @@ from ror_server_bot.ror_bot.enums import (
     MessageType,
     StreamType,
 )
+from ror_server_bot.ror_bot.events import StreamRegisterEvent
 from ror_server_bot.ror_bot.models import (
     ActorStreamRegister,
     load_truck_names,
@@ -150,8 +151,8 @@ async def test_starts_from_another_directory(
     client = RoRClient(client_config)
     streams: asyncio.Queue[Stream] = asyncio.Queue()
     client.server.on(
-        RoRClientEvents.STREAM_REGISTER,
-        lambda _, stream: streams.put_nowait(stream)
+        StreamRegisterEvent,
+        lambda event: streams.put_nowait(event.stream)
     )
 
     player = UserInfo(

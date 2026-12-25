@@ -14,10 +14,9 @@ from ror_server_bot import PROJECT_DIRECTORY, RORNET_VERSION
 from ror_server_bot.logging import pformat
 
 from .commands import CommandError
-from .enums import RoRClientEvents
-from .models import ActorStreamData, ActorStreamRegister, StreamData, UserInfo
+from .events import FrameStepEvent, StreamDataEvent
+from .models import ActorStreamData, ActorStreamRegister, UserInfo
 from .ror_connection import RoRConnection
-from .user import Stream
 
 __version__ = '0.2.0'
 
@@ -186,40 +185,34 @@ class Recording(BaseModel):
     def __str__(self) -> str:
         return pformat(self)
 
-    def _on_stream_data(
-        self,
-        uid: int,
-        stream: Stream,
-        stream_data: StreamData
-    ) -> None:
+    def _on_stream_data(self, event: StreamDataEvent) -> None:
         """Record a stream. This is a callback for the RoRConnection. It is
         called when stream data is received.
 
-        :param uid: The UID of the user who sent the stream data.
-        :param stream: The stream this data is for.
-        :param stream_data: The stream data.
+        :param event: The stream data, and the user and stream it is from.
         """
-        if uid != self.user.unique_id:
+        if event.uid != self.user.unique_id:
             return  # not our user
 
+        register = event.stream.register
         if not (
-            isinstance(stream.register, ActorStreamRegister)
-            and isinstance(stream_data, ActorStreamData)
+            isinstance(register, ActorStreamRegister)
+            and isinstance(event.data, ActorStreamData)
         ):
             return
 
-        if stream.register.origin_stream_id != self.stream.origin_stream_id:
+        if register.origin_stream_id != self.stream.origin_stream_id:
             return
 
         if not self.is_recording:
             return
 
-        self.frames.append(stream_data.pack())
+        self.frames.append(event.data.pack())
 
-    async def _on_frame_step(self, dt: float) -> None:
+    async def _on_frame_step(self, event: FrameStepEvent) -> None:
         """Advance the recording by one frame."""
         if self._playback is PlaybackStatus.PLAYING:
-            self._time_delta += dt
+            self._time_delta += event.delta
 
             exp_delta = (self.curr_frame.time - self.last_frame.time) / 1000
 
@@ -270,10 +263,7 @@ class Recording(BaseModel):
         """
         logger.info('[REC] Starting recording %s', self.filename)
         self._recording = RecordingStatus.RECORDING
-        self.server.on(
-            RoRClientEvents.STREAM_DATA,
-            self._on_stream_data
-        )
+        self.server.on(StreamDataEvent, self._on_stream_data)
 
     def pause_recording(self) -> None:
         """Pause recording."""
@@ -294,10 +284,7 @@ class Recording(BaseModel):
 
         logger.debug('[REC] Data %s', self)
 
-        self.server.remove_listener(
-            RoRClientEvents.STREAM_DATA,
-            self._on_stream_data
-        )
+        self.server.remove_listener(StreamDataEvent, self._on_stream_data)
 
     async def play(self) -> None:
         """Play the recording. This will stream the recording to the
@@ -306,7 +293,7 @@ class Recording(BaseModel):
 
         self._playback = PlaybackStatus.PLAYING
         self._stream_id = await self.server.register_stream(self.stream)
-        self.server.on(RoRClientEvents.FRAME_STEP, self._on_frame_step)
+        self.server.on(FrameStepEvent, self._on_frame_step)
 
     def pause_playback(self) -> None:
         """Pause playback."""
@@ -327,10 +314,7 @@ class Recording(BaseModel):
             raise StreamRecordingError('ERROR-NO_STREAM_ID')
 
         await self.server.unregister_stream(self._stream_id)
-        self.server.remove_listener(
-            RoRClientEvents.FRAME_STEP,
-            self._on_frame_step
-        )
+        self.server.remove_listener(FrameStepEvent, self._on_frame_step)
 
 
 class UserRecordings(dict[int, Recording]):
