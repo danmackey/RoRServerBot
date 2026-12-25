@@ -14,6 +14,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - A PR body starts with `Closes #N`, and the PR copies the issue's labels and milestone.
 - The repository is public. Keep tokens, server passwords and local paths out of issues and docs.
 - `docs/architecture.md`: current and target structure, principles, and design decisions. `docs/protocol.md`: RoRnet facts that the headers don't make obvious. `docs/legacy-parity.md`: what the rewrite still lacks. `docs/testing.md`: test tiers and live checks.
+- `.claude/audit.md` is the profile for the owner's global `audit` skill, which reviews the whole codebase after an epic. Update it when the structure, the checks or the conventions that it names change. Reports go in `docs/audits/`.
 
 ## Commands
 
