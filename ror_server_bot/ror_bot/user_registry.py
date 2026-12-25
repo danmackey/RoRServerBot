@@ -38,11 +38,13 @@ class UserRegistry(Mapping[int, User]):
         try:
             return self._users[uid]
         except KeyError as e:
-            logger.debug(
-                '[USER] uid=%d not found in users %s',
-                uid,
-                pformat(self._users)
-            )
+            # Formatting every user takes a while.
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    '[USER] uid=%d not found in users %s',
+                    uid,
+                    pformat(self._users)
+                )
             raise UserNotFoundError(f'User uid={uid} not found') from e
 
     def __iter__(self) -> Iterator[int]:

@@ -79,6 +79,13 @@ def user() -> User:
     return user
 
 
+def test_position_and_rotation_of_unknown_stream(user: User) -> None:
+    with pytest.raises(StreamNotFoundError):
+        user.get_position(ACTOR_SID)
+    with pytest.raises(StreamNotFoundError):
+        user.get_rotation(ACTOR_SID)
+
+
 def test_set_rotation(user: User) -> None:
     user.set_rotation(CHARACTER_SID, 1.5)
     assert user.get_rotation(CHARACTER_SID) == 1.5

@@ -75,6 +75,16 @@ async def test_user_count_before_connecting(connection: RoRConnection) -> None:
     assert connection.user_count == 0
 
 
+async def test_user_count_leaves_out_only_the_bot(
+    connection: RoRConnection
+) -> None:
+    # The bot itself isn't there yet.
+    connection.users.add(
+        connection._user_info.model_copy(update={'unique_id': PLAYER_UID})
+    )
+    assert connection.user_count == 1
+
+
 async def test_failed_reply_ends_connection(
     connection: RoRConnection,
     monkeypatch: pytest.MonkeyPatch

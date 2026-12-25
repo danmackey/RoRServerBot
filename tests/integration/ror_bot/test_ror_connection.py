@@ -1149,6 +1149,25 @@ async def test_chat_fits_the_protocol(
     assert ('Cut a message' in caplog.text) == is_cut
 
 
+async def test_passenger_is_in_the_drivers_vehicle(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]]
+) -> None:
+    driver_uid = 9
+    attach = struct.pack('<iiii', 2, driver_uid, 12, 1)
+
+    async with connected(connection):
+        await send_player(server)
+        await server.send(
+            Frame(MessageType.STREAM_DATA, attach, PLAYER_UID, CHARACTER_SID)
+        )
+        await expect_chat(server, chats)
+
+        current = connection.users[PLAYER_UID].current_stream
+        assert (current.unique_id, current.stream_id) == (driver_uid, 12)
+
+
 async def test_handlers_emit_events(
     server: FakeRoRServer,
     connection: RoRConnection,

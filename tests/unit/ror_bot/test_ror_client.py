@@ -296,20 +296,29 @@ async def test_rotatebot(client: RoRClient) -> None:
 ])
 async def test_player_position(
     client: RoRClient,
-    monkeypatch: pytest.MonkeyPatch,
     command: str,
     value: Vector3 | float | None,
     reply: str
 ) -> None:
     add_player(client, AuthStatus.NONE)
-    get_value = Mock(return_value=value)
     user = client.server.users[UID]
-    monkeypatch.setattr(type(user), 'get_position', get_value)
-    monkeypatch.setattr(type(user), 'get_rotation', get_value)
+    # Only the current stream has the value.
+    for sid in 5, 6:
+        user.add_stream(CharacterStreamRegister(
+            type=StreamType.CHARACTER,
+            status=0,
+            origin_source_id=UID,
+            origin_stream_id=sid,
+            name='default',
+            reg_data='',
+        ))
+    user.set_current_stream(UID, 6)
+    stream = user.get_stream(6)
+    stream.position = value if isinstance(value, Vector3) else None
+    stream.rotation = None if isinstance(value, Vector3) else value
 
     await client._on_chat(ChatEvent(UID, f'>{command}'))
 
-    get_value.assert_called_once_with()
     assert isinstance(client.server.send_chat, AsyncMock)
     client.server.send_chat.assert_awaited_once_with(reply)
 
