@@ -30,6 +30,26 @@ def make_client(server: FakeRoRServer, tries: int = 2) -> RoRClient:
     ))
 
 
+def make_player(
+    username: str = 'player',
+    auth: AuthStatus = AuthStatus.NONE
+) -> UserInfo:
+    """A player with user id 8"""
+    return UserInfo(
+        unique_id=8,
+        auth_status=auth,
+        username=username,
+        user_token='',
+        server_password='',
+        language='en-US',
+        client_name='RoR',
+        client_version='2022.12',
+        client_guid='',
+        session_type='normal',
+        session_options='',
+    )
+
+
 async def test_retry_after_refused_connection(
     stopped_server: FakeRoRServer,
     monkeypatch: pytest.MonkeyPatch
@@ -165,19 +185,7 @@ async def test_recording_commands_need_moderator(
     auth: AuthStatus,
     is_allowed: bool
 ) -> None:
-    player = UserInfo(
-        unique_id=8,
-        auth_status=auth,
-        username='player',
-        user_token='',
-        server_password='',
-        language='en-US',
-        client_name='RoR',
-        client_version='2022.12',
-        client_guid='',
-        session_type='normal',
-        session_options='',
-    )
+    player = make_player(auth=auth)
     # The arguments are wrong, so an allowed command has no side effects.
     expected = (
         b'Invalid arguments' if is_allowed
@@ -191,3 +199,30 @@ async def test_recording_commands_need_moderator(
             await server.send(Frame(MessageType.CHAT, command, 8))
             reply = await server.receive(MessageType.CHAT)
             assert reply.payload.startswith(expected), command
+
+
+@pytest.mark.parametrize('command', [
+    'brb',
+    'afk',
+    'gtg',
+    'back',
+    'countdown 1',
+    '!kick 5 x',
+    'x\n!kick 5 x',
+])
+async def test_player_text_cannot_run_server_commands(
+    server: FakeRoRServer,
+    command: str
+) -> None:
+    name = '!kick 5 x'
+
+    async with connected(make_client(server)):
+        await server.send(
+            Frame(MessageType.USER_INFO, make_player(name).pack(), 8)
+        )
+        await server.send(Frame(MessageType.CHAT, f'>{command}'.encode(), 8))
+
+        # The server runs a message as a command if it starts with "!".
+        reply = await server.receive(MessageType.CHAT)
+        assert name.encode() in reply.payload
+        assert not reply.payload.startswith(b'!')
