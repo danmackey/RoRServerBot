@@ -339,7 +339,7 @@ async def test_getpos_of_a_stream(client: RoRClient) -> None:
 
     assert isinstance(client.server.send_chat, AsyncMock)
     assert client.server.send_chat.await_args_list == [
-        call(f'The position of stream 5 is: {position:.2f}'),
+        call('The position of stream 5 is: (1.00, 2.00, 3.00)'),
         call('That stream has no position'),
     ]
 
