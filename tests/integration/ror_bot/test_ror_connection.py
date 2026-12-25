@@ -1447,10 +1447,12 @@ async def test_current_stream_of_the_bot(
         bot = connection.users[BOT_UID]
         await connection.move_bot(Vector3(x=5))
         sid = await connection.register_stream(register)
-        await connection.send_actor_stream_data(
-            sid,
-            ActorStreamData.from_bytes(pack_truck(50))
-        )
+        # The first position never counts as a distance.
+        for x in 40, 50:
+            await connection.send_actor_stream_data(
+                sid,
+                ActorStreamData.from_bytes(pack_truck(x))
+            )
         character = connection.users.get_current_stream(bot)
         assert character is bot.get_stream(connection.character_sid)
         assert character.position == Vector3(x=5)
