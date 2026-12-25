@@ -14,9 +14,14 @@ from typing import Any, overload
 
 from pyee.asyncio import AsyncIOEventEmitter
 
-from ror_server_bot import RORNET_MAX_MESSAGE_LENGTH, RORNET_VERSION
+from ror_server_bot import (
+    RORNET_MAX_MESSAGE_LENGTH,
+    RORNET_MAX_PAYLOAD_LENGTH,
+    RORNET_VERSION,
+)
 from ror_server_bot.logging import pformat
 
+from .chat import cut_text
 from .enums import (
     ActorStreamStatus,
     AuthStatus,
@@ -1251,11 +1256,16 @@ class RoRConnection:
     async def send_chat(self, message: str) -> None:
         """Sends a message to the game chat.
 
-        :param message: The message to send.
+        :param message: The message to send. It's cut after the last
+        whole character that fits in `RORNET_MAX_PAYLOAD_LENGTH`.
         """
         logger.info('[CHAT] message=%r', message)
 
-        payload = message.encode()
+        cut_message = cut_text(message, RORNET_MAX_PAYLOAD_LENGTH)
+        if cut_message != message:
+            logger.warning('[CHAT] Cut a message that is too long')
+
+        payload = cut_message.encode()
         await self._send(ChatPacket(
             type=MessageType.CHAT,
             source=self.unique_id,

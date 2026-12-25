@@ -4,20 +4,23 @@ from unittest.mock import AsyncMock, call, Mock
 
 import pytest
 
-from ror_server_bot import __version__
+from ror_server_bot import __version__, RORNET_MAX_PAYLOAD_LENGTH
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import dispatcher, RoRClient, stream_recorder
+from ror_server_bot.ror_bot.chat import cut_text
 from ror_server_bot.ror_bot.enums import AuthStatus, Color, RoRClientEvents
 from ror_server_bot.ror_bot.models import UserInfo, Vector3
-from ror_server_bot.ror_bot.ror_client import SAY_MAX_BYTES
+from ror_server_bot.ror_bot.ror_client import (
+    AnnouncementsHandler,
+    SAY_MAX_BYTES,
+)
 
 UID = 8
 NO_PERMISSION = 'You do not have permission to do that'
-EVERYONE = (
-    'help, prefix, ping, brb, afk, back, gtg, version, countdown, movebot, '
-    'rotatebot, getpos, getrot'
+HELP_START = (
+    'Available commands: help, prefix, ping, brb, afk, back, gtg, version, '
+    'countdown, movebot, rotatebot,'
 )
-STAFF = 'record, playback, recordings'
 HELP_HINT = 'Use >help <command> for more info'
 RECORD_USAGE = 'Usage: >record <start|stop|pause|resume> [sid]'
 PLAYBACK_USAGE = (
@@ -26,7 +29,7 @@ PLAYBACK_USAGE = (
 POSITION = f'Your position is: {Vector3(x=1, y=2, z=3):.2f}'
 MOVEBOT_HELP = (
     'Moves the bot to a different position on the map.\n'
-    'Usage: >movebot <x> <y> <z>'
+    '| Usage: >movebot <x> <y> <z>'
 )
 
 
@@ -67,8 +70,15 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
 
 
 @pytest.mark.parametrize(('line', 'auth', 'reply'), [
-    ('>help', 'NONE', f'Available commands: {EVERYONE}\n{HELP_HINT}'),
-    ('>help', 'MOD', f'Available commands: {EVERYONE}, {STAFF}\n{HELP_HINT}'),
+    ('>help', 'NONE', f'{HELP_START}\n| getpos, getrot\n| {HELP_HINT}'),
+    (
+        '>help',
+        'MOD',
+        (
+            f'{HELP_START}\n| getpos, getrot, record, playback, recordings\n'
+            f'| {HELP_HINT}'
+        )
+    ),
     ('>help movebot', 'NONE', MOVEBOT_HELP),
     ('>help nope', 'NONE', 'Invalid command: nope'),
     ('>help a b', 'NONE', 'Usage: >help [command]'),
@@ -121,7 +131,10 @@ async def test_commands(
 
     send_chat = client.server.send_chat
     assert isinstance(send_chat, AsyncMock)
-    send_chat.assert_awaited_once_with(reply.replace('{player}', player))
+    # Each line of the reply is a message of its own.
+    assert send_chat.await_args_list == [
+        call(line) for line in reply.replace('{player}', player).split('\n')
+    ]
 
 
 async def test_movebot(client: RoRClient) -> None:
@@ -259,9 +272,69 @@ async def test_recordings(client: RoRClient, tmp_path: Path) -> None:
     await client._on_chat(UID, '>recordings')
 
     assert isinstance(client.server.send_chat, AsyncMock)
-    client.server.send_chat.assert_awaited_once_with(
-        'Available recordings:\na.rec'
-    )
+    assert client.server.send_chat.await_args_list == [
+        call('Available recordings:'),
+        call('| a.rec'),
+    ]
+
+
+async def test_announcement_is_split(
+    client: RoRClient,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client, '_announcements_handler', AnnouncementsHandler(
+        delay=1,
+        enabled=True,
+        messages=['x' * 79 + '\nsecond ' + 'y' * 99],
+        color=Color.YELLOW,
+    ))
+
+    await client._on_frame_step(1)
+
+    assert isinstance(client.server.send_chat, AsyncMock)
+    assert client.server.send_chat.await_args_list == [
+        call(f'{Color.YELLOW}ANNOUNCEMENT: {'x' * 79}'),
+        call(f'| {Color.YELLOW}second'),
+        call(f'| {Color.YELLOW}{'y' * 99}'),
+    ]
+
+
+@pytest.mark.parametrize(('auth', 'prefix'), [
+    (AuthStatus.MOD, '!say 8 '),
+    (AuthStatus.NONE, ''),
+])
+async def test_error_reply_is_one_message(
+    client: RoRClient,
+    monkeypatch: pytest.MonkeyPatch,
+    auth: AuthStatus,
+    prefix: str
+) -> None:
+    monkeypatch.setattr(RoRClient, 'auth_status', auth)
+    # The longest line that a server passes on, with a server command where
+    # a split would put it at the start of a message.
+    line = '>-' + 'é' * 82 + '\n!kick 5 x ' + 'é' * 4000
+    line = cut_text(line, RORNET_MAX_PAYLOAD_LENGTH)
+    assert len(line.encode()) == RORNET_MAX_PAYLOAD_LENGTH
+
+    await client.send_error_reply(UID, f'Invalid command: {line}')
+
+    text = 'Invalid command: >-' + 'é' * 82 + '\n!kick 5 x ' + 'é' * 30
+    assert SAY_MAX_BYTES - 1 <= len(text.encode()) <= SAY_MAX_BYTES
+    assert isinstance(client.server.send_chat, AsyncMock)
+    client.server.send_chat.assert_awaited_once_with(prefix + text)
+
+
+@pytest.mark.parametrize('command', ['kick', 'ban'])
+async def test_server_commands_are_not_split(
+    client: RoRClient,
+    command: str
+) -> None:
+    reason = 'a\n' + 'word ' * 40
+
+    await getattr(client, command)(UID, reason)
+
+    assert isinstance(client.server.send_chat, AsyncMock)
+    client.server.send_chat.assert_awaited_once_with(f'!{command} 8 {reason}')
 
 
 @pytest.mark.parametrize(('text', 'expected'), [

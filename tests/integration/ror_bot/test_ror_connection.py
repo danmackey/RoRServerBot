@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from ror_server_bot import RORNET_MAX_PAYLOAD_LENGTH
 from ror_server_bot.ror_bot import RoRClientEvents
 from ror_server_bot.ror_bot.enums import AuthStatus, MessageType, StreamType
 from ror_server_bot.ror_bot.models import (
@@ -1088,3 +1089,24 @@ async def test_attempt_after_failed_handshake_starts_fresh(
 
     first = await server.receive(MessageType.USER_INFO)
     assert await server.receive(MessageType.USER_INFO) == first
+
+
+@pytest.mark.parametrize('text', [
+    'x' * RORNET_MAX_PAYLOAD_LENGTH,
+    'x' * (RORNET_MAX_PAYLOAD_LENGTH + 1),
+    '€' * RORNET_MAX_PAYLOAD_LENGTH,
+])
+async def test_chat_fits_the_protocol(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture,
+    text: str
+) -> None:
+    async with connected(connection):
+        await connection.send_chat(text)
+        frame = await server.receive(MessageType.CHAT)
+
+    assert len(frame.payload) == RORNET_MAX_PAYLOAD_LENGTH
+    assert text.startswith(frame.payload.decode())
+    is_cut = len(text.encode()) > RORNET_MAX_PAYLOAD_LENGTH
+    assert ('Cut a message' in caplog.text) == is_cut

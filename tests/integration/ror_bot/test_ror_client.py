@@ -6,9 +6,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from ror_server_bot import RORNET_MAX_PAYLOAD_LENGTH
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import dispatcher, RoRClient
-from ror_server_bot.ror_bot.enums import AuthStatus, MessageType
+from ror_server_bot.ror_bot.enums import AuthStatus, Color, MessageType
 from ror_server_bot.ror_bot.models import UserInfo
 from ror_server_bot.ror_bot.ror_connection import ConnectionRejectedError
 from tests.integration.fake_server import connected, FakeRoRServer, Frame
@@ -255,6 +256,41 @@ async def test_player_text_cannot_run_server_commands(
         reply = await server.receive(MessageType.CHAT)
         assert name.encode() in reply.payload
         assert not reply.payload.startswith(b'!')
+
+
+async def test_split_reply_cannot_run_server_commands(
+    server: FakeRoRServer
+) -> None:
+    player = make_player('x\n!kick 5 x')
+    # The player's color, because the name comes first.
+    color = player.user_color
+
+    async with connected(make_client(server)):
+        await server.send(Frame(MessageType.USER_INFO, player.pack(), 8))
+        await server.send(Frame(MessageType.CHAT, b'>brb', 8))
+
+        for expected in (
+            f'{color}x',
+            f'| {color}!kick 5 x{Color.WHITE} will brb!',
+        ):
+            reply = await server.receive(MessageType.CHAT)
+            assert reply.payload.decode() == expected
+
+
+async def test_longest_invalid_command(server: FakeRoRServer) -> None:
+    # The longest payload that the real server passes on.
+    line = '>help ' + 'x' + 'é' * 4084
+    assert len(line.encode()) == RORNET_MAX_PAYLOAD_LENGTH
+
+    async with connected(make_client(server)):
+        await server.send(
+            Frame(MessageType.USER_INFO, make_player().pack(), 8)
+        )
+        await server.send(Frame(MessageType.CHAT, line.encode(), 8))
+
+        reply = await server.receive(MessageType.CHAT)
+        text = reply.payload.decode()
+        assert text == 'Invalid command: x' + 'é' * 118
 
 
 @pytest.mark.parametrize(('bot_auth', 'prefix'), [

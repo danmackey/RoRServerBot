@@ -42,11 +42,13 @@ class CommandContext:
     """The arguments as the player typed them."""
 
     async def reply(self, message: str) -> None:
-        """Send a reply to the command.
+        """Send a reply to the command, in as many chat messages as it
+        needs.
 
-        :param message: The message to send.
+        :param message: The reply. It must not start with text from a
+        player.
         """
-        await self.client.send_chat(message)
+        await self.client.send_chat_lines(message)
 
 
 @dataclass(frozen=True, kw_only=True)
