@@ -27,11 +27,15 @@ async def config_server() -> AsyncIterator[FakeRoRServer]:
     await server.stop()
 
 
+@pytest.mark.parametrize('has_joined', [False, True])
 async def test_rejection_exits_with_error(
     config_server: FakeRoRServer,
-    tmp_path: Path
+    tmp_path: Path,
+    has_joined: bool
 ) -> None:
-    config_server.user_info_reply = Frame(MessageType.NO_RANK)
+    rejection = Frame(MessageType.NO_RANK)
+    if not has_joined:
+        config_server.user_info_reply = rejection
 
     (tmp_path / 'blacklist.json').write_text('[]')
     # JSON is also valid YAML.
@@ -61,6 +65,10 @@ async def test_rejection_exits_with_error(
     )
     try:
         async with asyncio.timeout(30):
+            if has_joined:
+                # The bot sends this only after the handshake.
+                await config_server.receive(MessageType.STREAM_DATA)
+                await config_server.send(rejection)
             output, _ = await process.communicate()
     finally:
         if process.returncode is None:
