@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import NamedTuple
 from unittest.mock import AsyncMock, Mock
@@ -282,6 +283,24 @@ async def test_cooldown_warns_once_per_window(chat: Chat) -> None:
     assert await chat.send('>ping', at=5) == 'ran'
     assert await chat.send('>ping', at=9.5) == slow_down(1)
     assert await chat.send('>ping', at=9.9) is None
+
+
+async def test_default_cooldown_and_clock(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = Client()
+    dispatcher = make_dispatcher(client)
+    await dispatcher.dispatch(UID, '>ping')
+    await dispatcher.dispatch(UID, '>ping')
+    assert len(client.calls) == 1
+
+    monkeypatch.setattr(dispatcher_module, 'DEFAULT_COOLDOWN_SEC', 0.05)
+    client = Client()
+    dispatcher = make_dispatcher(client)
+    await dispatcher.dispatch(UID, '>ping')
+    await asyncio.sleep(0.1)
+    await dispatcher.dispatch(UID, '>ping')
+    assert len(client.calls) == 2
 
 
 async def test_command_sets_its_own_cooldown(chat: Chat) -> None:

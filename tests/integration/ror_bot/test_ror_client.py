@@ -304,7 +304,7 @@ async def test_cooldown_ends_when_the_player_leaves(
             reply = await server.receive(MessageType.CHAT)
             assert reply.payload.startswith(expected)
 
-        # The server gives the uid to the next player who joins.
+        # Reusing the uid shows that the bot dropped the old state.
         await server.send(Frame(MessageType.USER_LEAVE, b'bye', 8))
         await server.send(join)
         await server.send(ping)
