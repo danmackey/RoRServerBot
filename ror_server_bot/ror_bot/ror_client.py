@@ -310,7 +310,7 @@ class RoRClient:
         description='Tells everyone your status.',
     )
     async def _status(self, ctx: CommandContext) -> None:
-        username = self.server.get_username_colored(ctx.user.unique_id)
+        username = ctx.user.username_colored
         await ctx.reply(f'{username} {STATUS_MESSAGES[ctx.name]}')
 
     @command(
@@ -323,7 +323,7 @@ class RoRClient:
     )
     async def _emergency(self, ctx: CommandContext) -> None:
         location = _join_roleplay_text(ctx.args)
-        username = self.server.get_username_colored(ctx.user.unique_id)
+        username = ctx.user.username_colored
         await ctx.reply(
             f'{username} is requesting {EMERGENCY_SERVICES[ctx.name]} at '
             f'{location}'
@@ -412,7 +412,7 @@ class RoRClient:
         try:
             # The color code in front keeps the server from running a name
             # such as `!kick 5 x` as a command. See docs/protocol.md.
-            username = self.server.get_username_colored(ctx.user.unique_id)
+            username = ctx.user.username_colored
             await ctx.reply(
                 f'{username} started a {seconds} second countdown!'
             )
@@ -483,7 +483,7 @@ class RoRClient:
             await self._reply_stream_position(ctx, int(ctx.args[0]))
             return
 
-        position = self.server.get_position(ctx.user.unique_id)
+        position = ctx.user.get_position()
         if position is None:
             raise CommandError('Could not get your position')
 
@@ -495,7 +495,7 @@ class RoRClient:
         sid: int
     ) -> None:
         try:
-            position = self.server.get_position(ctx.user.unique_id, sid)
+            position = ctx.user.get_position(sid)
         except StreamNotFoundError as exc:
             raise CommandError('You have no stream with that ID') from exc
 
@@ -509,7 +509,7 @@ class RoRClient:
         description='Gets your current rotation on the map.',
     )
     async def _getrot(self, ctx: CommandContext) -> None:
-        rotation_radians = self.server.get_rotation(ctx.user.unique_id)
+        rotation_radians = ctx.user.get_rotation()
         if rotation_radians is None:
             raise CommandError('Could not get your rotation')
 

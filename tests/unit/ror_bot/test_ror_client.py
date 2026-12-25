@@ -87,7 +87,7 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RoRClient:
 
 def add_player(client: RoRClient, auth: AuthStatus) -> str:
     """Add the player, and return the name as it is in chat"""
-    client.server.add_user(UserInfo(
+    client.server.users.add(UserInfo(
         unique_id=UID,
         auth_status=auth,
         username='player',
@@ -100,7 +100,7 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
         session_type='normal',
         session_options='',
     ))
-    return client.server.get_username_colored(UID)
+    return client.server.users[UID].username_colored
 
 
 @pytest.mark.parametrize(('line', 'auth', 'reply'), [
@@ -303,19 +303,21 @@ async def test_player_position(
 ) -> None:
     add_player(client, AuthStatus.NONE)
     get_value = Mock(return_value=value)
-    monkeypatch.setattr(client.server, 'get_position', get_value)
-    monkeypatch.setattr(client.server, 'get_rotation', get_value)
+    user = client.server.users[UID]
+    monkeypatch.setattr(type(user), 'get_position', get_value)
+    monkeypatch.setattr(type(user), 'get_rotation', get_value)
 
     await client._on_chat(ChatEvent(UID, f'>{command}'))
 
-    get_value.assert_called_once_with(UID)
+    get_value.assert_called_once_with()
     assert isinstance(client.server.send_chat, AsyncMock)
     client.server.send_chat.assert_awaited_once_with(reply)
 
 
 async def test_getpos_of_a_stream(client: RoRClient) -> None:
     add_player(client, AuthStatus.NONE)
-    client.server.add_stream(CharacterStreamRegister(
+    user = client.server.users[UID]
+    user.add_stream(CharacterStreamRegister(
         type=StreamType.CHARACTER,
         status=0,
         origin_source_id=UID,
@@ -323,7 +325,7 @@ async def test_getpos_of_a_stream(client: RoRClient) -> None:
         name='default',
         reg_data='',
     ))
-    client.server.add_stream(ChatStreamRegister(
+    user.add_stream(ChatStreamRegister(
         type=StreamType.CHAT,
         status=0,
         origin_source_id=UID,
@@ -332,7 +334,7 @@ async def test_getpos_of_a_stream(client: RoRClient) -> None:
         reg_data='',
     ))
     position = Vector3(x=1, y=2, z=3)
-    client.server.set_position(UID, 5, position)
+    user.set_position(5, position)
 
     await client._on_chat(ChatEvent(UID, '>getpos 5'))
     client._dispatcher.forget_user(UID)
@@ -442,7 +444,7 @@ async def test_record(
     action: str
 ) -> None:
     add_player(client, AuthStatus.MOD)
-    user = client.server.get_user(UID)
+    user = client.server.users[UID]
     user.set_current_stream(UID, 12)
     recorder = Mock(spec=client.stream_recorder)
     monkeypatch.setattr(client, 'stream_recorder', recorder)

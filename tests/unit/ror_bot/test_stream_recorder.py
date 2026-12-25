@@ -32,7 +32,7 @@ from ror_server_bot.ror_bot.stream_recorder import (
     StreamRecorder,
     StreamRecordingError,
 )
-from ror_server_bot.ror_bot.user import Stream
+from ror_server_bot.ror_bot.user import Stream, User
 
 UID = 1
 SID = 10
@@ -150,9 +150,10 @@ def recordings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def connection() -> Mock:
-    """A connection that registers every stream"""
+    """A connection with one user, which registers every stream"""
     connection = Mock(spec=RoRConnection)
     connection.register_stream.return_value = SID
+    connection.users = {UID: Mock(spec=User)}
     return connection
 
 
@@ -313,7 +314,7 @@ async def test_plays_recording_that_just_stopped(
 ) -> None:
     save_recording(recordings / 'source.rec')
     source = Recording.load('source.rec', connection)
-    connection.get_stream.return_value = Stream(source.stream)
+    connection.users[UID].get_stream.return_value = Stream(source.stream)
 
     recorder = StreamRecorder(connection)
     recorder.start_recording(source.user, SID)
@@ -332,7 +333,7 @@ def test_saved_file_has_no_secrets(
 ) -> None:
     save_old_recording(recordings / 'old.rec')
     source = Recording.load('old.rec', connection)
-    connection.get_stream.return_value = Stream(source.stream)
+    connection.users[UID].get_stream.return_value = Stream(source.stream)
 
     recorder = StreamRecorder(connection)
     recorder.start_recording(source.user, SID)
@@ -427,7 +428,7 @@ async def test_drops_stream_state_of_older_file(
 
 
 def test_records_only_actors(recordings: Path, connection: Mock) -> None:
-    connection.get_stream.return_value = Stream(CHAT_REGISTER)
+    connection.users[UID].get_stream.return_value = Stream(CHAT_REGISTER)
     save_recording(recordings / 'source.rec')
     user = Recording.load('source.rec', connection).user
 
@@ -441,8 +442,9 @@ def test_stops_recording_of_current_stream(
 ) -> None:
     save_recording(recordings / 'source.rec')
     source = Recording.load('source.rec', connection)
-    connection.get_stream.return_value = Stream(source.stream)
-    connection.get_current_stream.return_value = Stream(source.stream)
+    user = connection.users[UID]
+    user.get_stream.return_value = Stream(source.stream)
+    user.get_current_stream.return_value = Stream(source.stream)
 
     recorder = StreamRecorder(connection)
     recorder.start_recording(source.user, SID)
@@ -508,7 +510,7 @@ async def test_play_command(
         discord_channel_id=0,
         command_prefix='>',
     ))
-    connection.get_user.return_value.auth_status = AuthStatus.MOD
+    connection.users[UID].auth_status = AuthStatus.MOD
     client.server = connection
     client.stream_recorder = StreamRecorder(connection)
 

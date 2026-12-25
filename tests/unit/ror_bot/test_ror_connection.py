@@ -71,6 +71,10 @@ async def test_rejection_gives_reason(
         await read_until_error(connection)
 
 
+async def test_user_count_before_connecting(connection: RoRConnection) -> None:
+    assert connection.user_count == 0
+
+
 async def test_failed_reply_ends_connection(
     connection: RoRConnection,
     monkeypatch: pytest.MonkeyPatch
@@ -79,7 +83,7 @@ async def test_failed_reply_ends_connection(
         raise ConnectionResetError('Connection lost')
 
     monkeypatch.setattr(connection._transport, 'send', fail)
-    connection.add_user(
+    connection.users.add(
         connection._user_info.model_copy(update={'unique_id': PLAYER_UID})
     )
     # The bot replies to the registration of an actor.

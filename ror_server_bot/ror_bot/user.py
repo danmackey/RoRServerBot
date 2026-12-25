@@ -207,16 +207,18 @@ class User(BaseModel):
             elif stream.actor_type is ActorType.AIRPLANE:
                 self.stats.meters_flown += distance_meters
 
-    def get_position(self, sid: int | None) -> Vector3 | None:
-        """Gets the position of the user.
+    def get_position(self, sid: int | None = None) -> Vector3 | None:
+        """Gets the position of a stream.
 
-        :param sid: The sid of the stream.
-        :return: The position of the user.
+        :param sid: The sid of the stream, defaults to the current stream.
+        :return: The position in meters, or None if the stream can't have
+        one.
+        :raises StreamNotFoundError: If the user has no stream `sid`.
         """
         if sid is None:
             stream = self.get_current_stream()
         else:
-            stream = self.streams[sid]
+            stream = self.get_stream(sid)
 
         return stream.position
 
@@ -233,15 +235,17 @@ class User(BaseModel):
 
         stream.rotation = rotation
 
-    def get_rotation(self, sid: int | None) -> float | None:
-        """Gets the rotation of the user.
+    def get_rotation(self, sid: int | None = None) -> float | None:
+        """Gets the rotation of a stream.
 
-        :param sid: The sid of the stream.
-        :return: The rotation of the user.
+        :param sid: The sid of the stream, defaults to the current stream.
+        :return: The rotation in radians, or None if the stream can't have
+        one.
+        :raises StreamNotFoundError: If the user has no stream `sid`.
         """
         if sid is None:
             stream = self.get_current_stream()
         else:
-            stream = self.streams[sid]
+            stream = self.get_stream(sid)
 
         return stream.rotation
