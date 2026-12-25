@@ -6,6 +6,7 @@ import pytest
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import RoRClient
 from ror_server_bot.ror_bot.enums import MessageType
+from ror_server_bot.ror_bot.ror_connection import ConnectionRejectedError
 from tests.integration.fake_server import connected, FakeRoRServer, Frame
 
 
@@ -57,6 +58,18 @@ async def test_retry_after_refused_connection(
     async with connected(client):
         assert client.server.is_connected
         assert refusals == 1
+
+
+async def test_rejection_is_not_retried(server: FakeRoRServer) -> None:
+    server.hello_reply = Frame(MessageType.WRONG_VERSION)
+
+    with pytest.raises(ConnectionRejectedError, match='Wrong version'):
+        await make_client(server).__aenter__()
+
+    await server.receive(MessageType.HELLO)
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.2):
+            await server.receive(MessageType.HELLO)
 
 
 async def test_server_cannot_run_commands(server: FakeRoRServer) -> None:
