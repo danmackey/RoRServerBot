@@ -19,7 +19,8 @@ These are outside the goal:
 | Component | Responsibility |
 |---|---|
 | `RoRTransport` | The socket, framing, `send`, and the loop that reads packets. It knows nothing about users or streams |
-| `RoRConnection` | Handshake, packet handlers, events, heartbeat, users, streams, statistics, and the bot's character. It opens a new `RoRTransport` for each attempt |
+| `RoRConnection` | Handshake, packet handlers, events, users, streams, and statistics. It opens a new `RoRTransport` for each attempt |
+| `BotCharacter` | The bot's position, rotation, and heartbeat. The values are stored on the bot's own `Stream`. Each connection gets a new one, at the spawn position from the config |
 | `RoRClient` | Chat command handlers and announcements for one server |
 | `CommandRegistry` | Finds the `@command(...)` methods of `RoRClient`, with their usage, permission, and argument limits |
 | `CommandDispatcher` | Checks cooldowns, permissions, and arguments, calls the command's handler, and answers errors |

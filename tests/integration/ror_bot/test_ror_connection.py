@@ -497,35 +497,124 @@ async def test_net_quality_is_signed(
 
 
 async def test_heartbeat(server: FakeRoRServer) -> None:
+    position = Vector3(x=1.5, y=-2.25, z=512.125)
     connection = RoRConnection(
         username='bot',
         user_token='',
         password='',
         host=server.host,
         port=server.port,
-        # Shorter than the loop's sleep of 0.1 seconds, so that the elapsed
-        # time differs from the interval.
-        heartbeat_interval=0.05,
+        heartbeat_interval=0.1,
+        spawn_position=position,
+        spawn_rotation=0.75,
     )
-    position = Vector3(x=1.5, y=-2.25, z=512.125)
-    start_time = time.time()
+
+    start_time = time.monotonic()
     animation_time = 0.0
 
     async with connected(connection):
-        # The heartbeat loop has not run yet, so this fails if it resets
-        # the bot when it starts.
-        connection.position = position
-        connection.rotation = 0.75
-
         for _ in range(5):
             frame = await server.receive(MessageType.STREAM_DATA)
+            assert frame.source == BOT_UID
+            assert frame.stream_id == connection.character_sid
             data = CharacterPositionStreamData.from_bytes(frame.payload)
             assert data.position == position
             assert data.rotation == 0.75
             animation_time += data.animation_time
 
         # Together, the heartbeats cover the time since the loop started.
-        assert 0.4 <= animation_time <= time.time() - start_time + 0.05
+        # A sleep can end slightly early.
+        elapsed = time.monotonic() - start_time
+        assert 0.4 <= animation_time <= elapsed + 0.05
+        # Spawning isn't walking.
+        assert connection.get_user(BOT_UID).stats.meters_walked == 0
+
+
+async def test_bot_returns_to_the_spawn_when_it_reconnects(
+    server: FakeRoRServer
+) -> None:
+    position = Vector3(x=1.5, y=-2.25, z=512.125)
+    connection = RoRConnection(
+        username='bot',
+        user_token='',
+        password='',
+        host=server.host,
+        port=server.port,
+        # Too long for a heartbeat on the first connection.
+        heartbeat_interval=60,
+        spawn_position=position,
+        spawn_rotation=0.75,
+    )
+
+    async def receive() -> CharacterPositionStreamData:
+        frame = await server.receive(MessageType.STREAM_DATA)
+        return CharacterPositionStreamData.from_bytes(frame.payload)
+
+    moved = Vector3(x=1, y=2, z=3)
+    async with connected(connection):
+        await connection.move_bot(moved)
+        await connection.rotate_bot(0)
+        assert (await receive()).position == moved
+        assert (await receive()).rotation == 0
+
+    connection._heartbeat_interval = 0.1
+    async with connected(connection):
+        heartbeat = await receive()
+        assert heartbeat.position == position
+        assert heartbeat.rotation == 0.75
+
+
+async def test_bot_starts_at_the_origin_by_default(
+    connection: RoRConnection
+) -> None:
+    async with connected(connection):
+        assert connection.character.position == Vector3()
+        assert connection.character.rotation == 0
+
+
+async def test_late_frame_step_has_the_full_delay(
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deltas: list[float] = []
+    is_done = asyncio.Event()
+
+    def on_frame_step(event: FrameStepEvent) -> None:
+        deltas.append(event.delta)
+        if len(deltas) == 2:
+            # Holds up the event loop, so that the next step is late.
+            time.sleep(0.3)
+        elif len(deltas) == 6:
+            is_done.set()
+
+    # The clock of the system can change at any time.
+    monkeypatch.setattr(time, 'time', lambda: 0.0)
+    connection.on(FrameStepEvent, on_frame_step)
+    start_time = time.monotonic()
+    async with connected(connection):
+        await is_done.wait()
+        elapsed = time.monotonic() - start_time
+
+    assert deltas[2] >= 0.29
+    # The interval is 0.05 seconds, but a sleep can end slightly early.
+    assert min(deltas) >= 0.03
+    # No time is counted twice.
+    assert sum(deltas[:6]) <= elapsed + 0.05
+
+
+async def test_frame_step_error_reaches_the_caller(
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_: Event) -> None:
+        raise ValueError('step')
+
+    monkeypatch.setattr(connection, '_emit', fail)
+    with pytest.RaisesGroup(pytest.RaisesExc(ValueError, match='^step$')):
+        async with connected(connection):
+            await asyncio.sleep(5)
+
+    assert not bot_tasks()
 
 
 async def test_own_registrations_keep_position_and_rotation(
@@ -551,8 +640,8 @@ async def test_own_registrations_keep_position_and_rotation(
         await server.receive(MessageType.STREAM_DATA)
         await expect_chat(server, chats)
 
-        assert connection.position == position
-        assert connection.rotation == 0.75
+        assert connection.character.position == position
+        assert connection.character.rotation == 0.75
         # Moving the bot isn't walking.
         assert connection.get_user(BOT_UID).stats.meters_walked == 0
         for stream in streams:

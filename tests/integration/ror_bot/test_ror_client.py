@@ -1,6 +1,7 @@
 import asyncio
 import errno
 import logging
+import math
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -30,7 +31,8 @@ def get_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
 def make_client(
     server: FakeRoRServer,
     tries: int = 2,
-    prefix: str = '>'
+    prefix: str = '>',
+    **fields: Any
 ) -> RoRClient:
     """A client for the fake server that has not connected"""
     return RoRClient(RoRClientConfig(
@@ -46,6 +48,7 @@ def make_client(
         command_prefix=prefix,
         reconnection_interval=0,
         reconnection_tries=tries,
+        **fields,
     ))
 
 
@@ -282,22 +285,24 @@ async def test_refused_move_keeps_the_bot_in_place(
     command: str,
     reply: str
 ) -> None:
-    client = make_client(server)
-    client.server._heartbeat_interval = 0.05
     position = Vector3(x=1.5, y=-2.25, z=512.125)
+    client = make_client(
+        server,
+        spawn_position=list(position),
+        spawn_rotation=90
+    )
+    client.server._heartbeat_interval = 0.05
+    rotation = math.radians(90)
     player = make_player(auth=AuthStatus[auth])
 
     async with connected(client):
-        client.server.position = position
-        client.server.rotation = 0.75
-
         await server.send(Frame(MessageType.USER_INFO, player.pack(), 8))
         await server.send(Frame(MessageType.CHAT, f'>{command}'.encode(), 8))
         chat = await server.receive(MessageType.CHAT)
         assert chat.payload == reply.encode()
 
-        assert client.server.position == position
-        assert client.server.rotation == 0.75
+        assert client.server.character.position == position
+        assert client.server.character.rotation == rotation
 
         # Long enough for heartbeats that follow the reply.
         end = asyncio.get_running_loop().time() + 0.5
@@ -305,7 +310,7 @@ async def test_refused_move_keeps_the_bot_in_place(
             frame = await server.receive(MessageType.STREAM_DATA)
             data = CharacterPositionStreamData.from_bytes(frame.payload)
             assert data.position == position
-            assert data.rotation == 0.75
+            assert data.rotation == pytest.approx(rotation)
 
 
 @pytest.mark.parametrize('command', [
@@ -461,7 +466,11 @@ def interval(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
     sleep = asyncio.sleep
 
     async def wait(delay: float) -> None:
-        if delay == 1:
+        task = asyncio.current_task()
+        assert task is not None
+        # The heartbeat also sleeps for a second. Without a wait, it would
+        # keep the event loop busy.
+        if delay == 1 and task.get_name() != 'heartbeat_loop':
             await event.wait()
         else:
             await sleep(delay)

@@ -16,12 +16,11 @@ from pyee.asyncio import AsyncIOEventEmitter
 from ror_server_bot import RORNET_MAX_PAYLOAD_LENGTH, RORNET_VERSION
 from ror_server_bot.logging import pformat
 
+from .bot_character import BotCharacter
 from .chat import cut_text
 from .enums import (
     ActorStreamStatus,
     AuthStatus,
-    CharacterAnimation,
-    CharacterCommand,
     MessageType,
     RoRClientEvent,
     StreamType,
@@ -104,7 +103,9 @@ class RoRConnection:
         host: str,
         port: int,
         heartbeat_interval: float = 1.0,
-        handshake_timeout: float = 5.0
+        handshake_timeout: float = 5.0,
+        spawn_position: Vector3 | None = None,
+        spawn_rotation: float = 0.0
     ) -> None:
         """Creates a new RoRConnection object. This object should be used
         with the async with statement.
@@ -121,10 +122,17 @@ class RoRConnection:
         :param host: The IP address of the server.
         :param port: The port the server is running on.
         :param heartbeat_interval: The interval, in seconds, to send
-        heartbeat packets to the server, defaults to 10.0.
+        heartbeat packets to the server, defaults to 1.0.
         :param handshake_timeout: The time, in seconds, to wait for each
         of the server's replies while connecting, defaults to 5.0.
+        :param spawn_position: The position that the bot starts at, in
+        meters, defaults to the origin.
+        :param spawn_rotation: The rotation that the bot starts with, in
+        radians, defaults to 0.0.
         """
+        self.character: BotCharacter
+        """The bot's own character. Each connection has a new one."""
+
         self._connect_time: datetime
 
         self._transport: RoRTransport
@@ -139,6 +147,8 @@ class RoRConnection:
 
         self._heartbeat_interval = heartbeat_interval
         self._handshake_timeout = handshake_timeout
+        self._spawn_position = spawn_position or Vector3()
+        self._spawn_rotation = spawn_rotation
         self._pending_replies: dict[MessageType, asyncio.Future[None]] = {}
 
         self._global_stats = GlobalStats()
@@ -224,32 +234,6 @@ class RoRConnection:
             user.stream_ids for user in self._users.values()
         ))
 
-    @property
-    def position(self) -> Vector3:
-        """Gets and sets the position of the client. This does not
-        update the position of the client on the server."""
-        position = self.get_position(self.unique_id, self.character_sid)
-        if position is None:
-            raise ValueError('Position is None')
-        return position
-
-    @position.setter
-    def position(self, value: Vector3) -> None:
-        self.set_position(self.unique_id, self.character_sid, value)
-
-    @property
-    def rotation(self) -> float:
-        """Gets and sets the rotation of the client. This does not
-        update the rotation of the client on the server."""
-        rotation = self.get_rotation(self.unique_id, self.character_sid)
-        if rotation is None:
-            raise ValueError('Rotation is None')
-        return rotation
-
-    @rotation.setter
-    def rotation(self, value: float) -> None:
-        self.set_rotation(self.unique_id, self.character_sid, value)
-
     async def __aenter__(self) -> 'RoRConnection':
         """Connects to the server. This can be called again after an
         attempt that failed.
@@ -289,8 +273,8 @@ class RoRConnection:
         logger.info('Starting heartbeat loop')
 
         self._heartbeat_task = self._task_group.create_task(
-            self.__heartbeat_loop(),
-            name=self.__heartbeat_loop.__name__
+            self.character.heartbeat_loop(self._heartbeat_interval),
+            name=self.character.heartbeat_loop.__name__
         )
 
         logger.info('Starting frame step loop')
@@ -504,7 +488,14 @@ class RoRConnection:
 
         logger.info('Sending Character Stream Register: %s', char_stream_reg)
 
-        await self.register_stream(char_stream_reg)
+        character_sid = await self.register_stream(char_stream_reg)
+
+        self.character = BotCharacter(
+            self.get_stream(self.unique_id, character_sid),
+            self.send_stream_data,
+            position=self._spawn_position,
+            rotation=self._spawn_rotation
+        )
 
     async def __reader_loop(self) -> None:
         """The main reader loop. Handles packets sent by the server.
@@ -560,65 +551,17 @@ class RoRConnection:
                 len(packet.payload)
             )
 
-    async def __heartbeat_loop(self) -> None:
-        """The heartbeat loop. Sends a character position stream packet
-        to the server on a constant interval. This is done to prevent
-        the server from kicking the client for inactivity.
-
-        This function should not be called directly.
-        """
-        if not self.is_connected:
-            raise ConnectionError(
-                'Cannot start heartbeat loop when not connected'
-            )
-
-        stream = CharacterPositionStreamData(
-            command=CharacterCommand.POSITION,
-            position=self.position,
-            rotation=self.rotation,
-            animation_time=self._heartbeat_interval,
-            animation_mode=CharacterAnimation.IDLE_SWAY,
-        )
-
-        stream_id = self.character_sid
-
-        logger.info(
-            'Sending character stream data every %f seconds.',
-            self._heartbeat_interval
-        )
-
-        curr_time = time.time()
-        delta = 0.0
-        while self._is_connected:
-            prev_time = curr_time
-            curr_time = time.time()
-            delta += curr_time - prev_time
-
-            if delta >= self._heartbeat_interval:
-                stream.position = self.position
-                stream.rotation = self.rotation
-                stream.animation_time = delta
-
-                delta = 0.0
-
-                await self.send_stream_data(stream_id, stream)
-
-            await asyncio.sleep(0.1)
-
     async def __frame_step_loop(self) -> None:
         """Send frame_step events at a stable rate."""
-        curr_time = time.time()
-        delta = 0.0
+        prev_time = time.monotonic()
         while True:
+            await asyncio.sleep(1 / self.STABLE_FPS)
+
+            curr_time = time.monotonic()
+            delta = curr_time - prev_time
             prev_time = curr_time
-            curr_time = time.time()
-            delta += curr_time - prev_time
 
-            if delta >= (1 / self.STABLE_FPS):
-                self._emit(FrameStepEvent(delta))
-                delta = 0
-
-            await asyncio.sleep(0.01)
+            self._emit(FrameStepEvent(delta))
 
     async def send(
         self,
@@ -1150,7 +1093,7 @@ class RoRConnection:
         :param position: The position to move the bot to, in meters.
         :raises ValueError: If a coordinate isn't a finite 32-bit float.
         """
-        await self.__place_bot(position, self.rotation)
+        await self.character.move(position)
 
     async def rotate_bot(self, rotation: float) -> None:
         """Rotates the bot in place.
@@ -1158,44 +1101,7 @@ class RoRConnection:
         :param rotation: The new rotation of the bot, in radians.
         :raises ValueError: If the rotation isn't a finite 32-bit float.
         """
-        await self.__place_bot(self.position, rotation)
-
-    async def __place_bot(self, position: Vector3, rotation: float) -> None:
-        """Stores and sends the position and rotation of the bot.
-
-        :param position: The new position of the bot, in meters.
-        :param rotation: The new rotation of the bot, in radians.
-        :raises ValueError: If a value isn't a finite 32-bit float. Nothing
-        is stored or sent then.
-        """
-        if not all(map(math.isfinite, (*position, rotation))):
-            raise ValueError(f'Not finite: {position}, {rotation}')
-
-        stream_data = CharacterPositionStreamData(
-            command=CharacterCommand.POSITION,
-            position=position,
-            rotation=rotation,
-            animation_time=0.0,
-            animation_mode=CharacterAnimation.IDLE_SWAY,
-        )
-
-        # The heartbeat sends the stored values again, and one that can't be
-        # packed would end the connection. So pack them before storing them.
-        try:
-            payload = stream_data.pack()
-        except OverflowError as exc:
-            raise ValueError(f'Too large: {position}, {rotation}') from exc
-
-        # The `position` setter would count the distance as walked.
-        stream = self.get_stream(self.unique_id, self.character_sid)
-        stream.position = position
-        stream.rotation = rotation
-
-        await self.send(
-            MessageType.STREAM_DATA,
-            payload,
-            stream_id=self.character_sid
-        )
+        await self.character.rotate(rotation)
 
     def get_uid_by_username(self, username: str) -> int | None:
         """Gets the uid of the user by their username.
