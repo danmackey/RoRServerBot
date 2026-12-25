@@ -450,11 +450,14 @@ class RoRConnection:
         reply.
         """
         error = ConnectionRejectedError(reason)
-        if not self._pending_replies:
+        pending = [
+            reply for reply in self._pending_replies.values()
+            if not reply.done()
+        ]
+        if not pending:
             raise error
-        for reply in self._pending_replies.values():
-            if not reply.done():
-                reply.set_exception(error)
+        for reply in pending:
+            reply.set_exception(error)
 
     async def __register_streams(self) -> None:
         chat_stream_reg = ChatStreamRegister(
