@@ -48,7 +48,6 @@ from ror_server_bot.ror_bot.models.messages import (
     CharacterDetachStreamData,
     GenericStreamRegister,
 )
-from ror_server_bot.ror_bot.models.packets import BasePacket
 from ror_server_bot.ror_bot.user import User
 
 SERVER_INFO = ServerInfo(
@@ -359,7 +358,6 @@ def test_actor_stream_status_values() -> None:
 
 
 SIZES: dict[type[Message] | type[BaseStreamRegister], int] = {
-    BasePacket: 16,
     ServerInfo: 4373,
     UserInfo: 359,
     BaseStreamRegister: 144,
