@@ -26,6 +26,9 @@ logger = logging.getLogger(__name__)
 
 COMMAND_PREFIX = '>'
 
+COUNTDOWN_MAX_SEC = 10
+"""The longest countdown that a player can start. It sends a message every
+second."""
 
 SAY_MAX_BYTES = 255
 """The most text, in bytes, that the server's `!say` command takes."""
@@ -134,6 +137,9 @@ class RoRClient:
             color=client_config.announcements.color,
         )
 
+        self._countdown_task: asyncio.Task | None = None
+        """The task of the command that is counting down, if any."""
+
         self._dispatcher = CommandDispatcher(self, COMMANDS, COMMAND_PREFIX)
 
         self.server.on(RoRClientEvents.FRAME_STEP, self._on_frame_step)
@@ -241,42 +247,61 @@ class RoRClient:
     @command(
         'countdown',
         usage='<seconds>',
-        description='Starts a countdown.',
+        description=f'Starts a countdown of 1 to {COUNTDOWN_MAX_SEC} seconds.',
         min_args=1,
         max_args=1,
     )
     async def _countdown(self, ctx: CommandContext) -> None:
         seconds = int(ctx.args[0])
 
-        if seconds < 1:
-            raise CommandError('The countdown must be at least 1 second')
+        if not 1 <= seconds <= COUNTDOWN_MAX_SEC:
+            raise CommandError(
+                f'The countdown must be 1 to {COUNTDOWN_MAX_SEC} seconds'
+            )
 
-        # The color code in front keeps the server from running a name such
-        # as `!kick 5 x` as a command. See docs/protocol.md.
-        username = self.server.get_username_colored(ctx.user.unique_id)
-        await ctx.reply(f'{username} started a {seconds} second countdown!')
+        await self._run_countdown(ctx, seconds)
 
-        # start at 1 to immediately send the first countdown message
-        time: float = 1
+    async def _run_countdown(self, ctx: CommandContext, seconds: int) -> None:
+        """Count down in chat, and return after the last message.
 
-        @self.server.on(RoRClientEvents.FRAME_STEP)
-        async def on_frame_step(delta: float) -> None:
-            # nonlocal is needed to modify the time and seconds variables
-            nonlocal time, seconds
+        This runs in the task of the command, which the connection cancels
+        when it closes.
 
-            time += delta
+        :param ctx: The call that starts the countdown.
+        :param seconds: The length of the countdown.
+        :raises CommandError: If a countdown is already running.
+        """
+        if self._countdown_task is not None:
+            raise CommandError('A countdown is already running')
 
-            if time >= 1:
-                if seconds > 0:
-                    await ctx.reply(f'{Color.RED}\t{seconds}')
-                    seconds -= 1
-                    time = 0
-                else:
-                    await ctx.reply(f'{Color.GREEN}\tGO!!!')
-                    self.server.remove_listener(
-                        RoRClientEvents.FRAME_STEP,
-                        on_frame_step
-                    )
+        self._countdown_task = asyncio.current_task()
+        try:
+            # The color code in front keeps the server from running a name
+            # such as `!kick 5 x` as a command. See docs/protocol.md.
+            username = self.server.get_username_colored(ctx.user.unique_id)
+            await ctx.reply(
+                f'{username} started a {seconds} second countdown!'
+            )
+
+            for remaining in range(seconds, 0, -1):
+                await ctx.reply(f'{Color.RED}\t{remaining}')
+                await asyncio.sleep(1)
+
+            await ctx.reply(f'{Color.GREEN}\tGO!!!')
+        finally:
+            self._countdown_task = None
+
+    @command(
+        'cancelcountdown',
+        description='Cancels the running countdown.',
+        requires=STAFF,
+    )
+    async def _cancelcountdown(self, ctx: CommandContext) -> None:
+        if self._countdown_task is None:
+            raise CommandError('No countdown is running')
+
+        self._countdown_task.cancel()
+        await ctx.reply('Countdown canceled')
 
     @command(
         'movebot',

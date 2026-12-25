@@ -1,3 +1,4 @@
+import asyncio
 import math
 from pathlib import Path
 from unittest.mock import AsyncMock, call, Mock
@@ -7,7 +8,7 @@ import pytest
 from ror_server_bot import __version__
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import dispatcher, RoRClient, stream_recorder
-from ror_server_bot.ror_bot.enums import AuthStatus, Color, RoRClientEvents
+from ror_server_bot.ror_bot.enums import AuthStatus, Color
 from ror_server_bot.ror_bot.models import UserInfo, Vector3
 from ror_server_bot.ror_bot.ror_client import SAY_MAX_BYTES
 
@@ -17,7 +18,12 @@ EVERYONE = (
     'help, prefix, ping, brb, afk, back, gtg, version, countdown, movebot, '
     'rotatebot, getpos, getrot'
 )
-STAFF = 'record, playback, recordings'
+STAFF = (
+    'help, prefix, ping, brb, afk, back, gtg, version, countdown, '
+    'cancelcountdown, movebot, rotatebot, getpos, getrot, record, playback, '
+    'recordings'
+)
+COUNTDOWN_RANGE = 'The countdown must be 1 to 10 seconds'
 HELP_HINT = 'Use >help <command> for more info'
 RECORD_USAGE = 'Usage: >record <start|stop|pause|resume> [sid]'
 PLAYBACK_USAGE = (
@@ -68,7 +74,7 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
 
 @pytest.mark.parametrize(('line', 'auth', 'reply'), [
     ('>help', 'NONE', f'Available commands: {EVERYONE}\n{HELP_HINT}'),
-    ('>help', 'MOD', f'Available commands: {EVERYONE}, {STAFF}\n{HELP_HINT}'),
+    ('>help', 'MOD', f'Available commands: {STAFF}\n{HELP_HINT}'),
     ('>help movebot', 'NONE', MOVEBOT_HELP),
     ('>help nope', 'NONE', 'Invalid command: nope'),
     ('>help a b', 'NONE', 'Usage: >help [command]'),
@@ -83,10 +89,16 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
     ('>gtg x', 'NONE', 'Usage: >gtg'),
     ('>version', 'NONE', f'RoR Server Bot v{__version__}'),
     ('>version x', 'NONE', 'Usage: >version'),
-    ('>countdown 3', 'NONE', '{player} started a 3 second countdown!'),
-    ('>countdown 0', 'NONE', 'The countdown must be at least 1 second'),
+    ('>countdown 0', 'NONE', COUNTDOWN_RANGE),
+    ('>countdown -1', 'NONE', COUNTDOWN_RANGE),
+    ('>countdown 11', 'NONE', COUNTDOWN_RANGE),
+    ('>countdown 99999999', 'ADMIN', COUNTDOWN_RANGE),
     ('>countdown', 'NONE', 'Usage: >countdown <seconds>'),
     ('>countdown x', 'NONE', 'Usage: >countdown <seconds>'),
+    ('>cancelcountdown', 'NONE', NO_PERMISSION),
+    ('>cancelcountdown', 'MOD', 'No countdown is running'),
+    ('>cancelcountdown', 'ADMIN', 'No countdown is running'),
+    ('>cancelcountdown x', 'MOD', 'Usage: >cancelcountdown'),
     ('>movebot 1 2', 'NONE', 'Usage: >movebot <x> <y> <z>'),
     ('>movebot 1 2 x', 'NONE', 'Usage: >movebot <x> <y> <z>'),
     ('>rotatebot 90', 'NONE', 'Rotated bot to 90.0'),
@@ -172,23 +184,31 @@ async def test_player_position(
     client.server.send_chat.assert_awaited_once_with(reply)
 
 
-async def test_countdown(client: RoRClient) -> None:
+@pytest.mark.parametrize('seconds', [1, 2, 10])
+async def test_countdown(
+    client: RoRClient,
+    monkeypatch: pytest.MonkeyPatch,
+    seconds: int
+) -> None:
     player = add_player(client, AuthStatus.NONE)
+    events = Mock()
+    events.send_chat = client.server.send_chat
+    events.sleep = AsyncMock()
+    monkeypatch.setattr(asyncio, 'sleep', events.sleep)
 
-    await client._on_chat(UID, '>countdown 2')
-    assert isinstance(client.server.send_chat, AsyncMock)
-    # It sends one message a second, and stops after the last one.
-    for sent in (2, 2, 3, 3, 4, 4, 4):
-        client.server._emit(RoRClientEvents.FRAME_STEP, 0.5)
-        await client.server._event_emitter.wait_for_complete()
-        assert client.server.send_chat.await_count == sent
+    await client._on_chat(UID, f'>countdown {seconds}')
 
-    assert client.server.send_chat.await_args_list == [
-        call(f'{player} started a 2 second countdown!'),
-        call(f'{Color.RED}\t2'),
-        call(f'{Color.RED}\t1'),
-        call(f'{Color.GREEN}\tGO!!!'),
+    expected = [
+        call.sleep(dispatcher.REPLY_DELAY_SEC),
+        call.send_chat(f'{player} started a {seconds} second countdown!'),
     ]
+    for remaining in range(seconds, 0, -1):
+        expected += [
+            call.send_chat(f'{Color.RED}\t{remaining}'),
+            call.sleep(1),
+        ]
+    expected.append(call.send_chat(f'{Color.GREEN}\tGO!!!'))
+    assert events.mock_calls == expected
 
 
 @pytest.mark.parametrize(('args', 'sid', 'action'), [

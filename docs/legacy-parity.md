@@ -33,7 +33,7 @@ This table lists what the legacy bot does and where the rewrite stands, as of Oc
 | Relay of `game.message(...)` from server scripts | Missing | [P6-8](https://github.com/danmackey/RoRServerBot/issues/77) |
 | Server query without joining (`knockServer`) | Not needed. Nothing in the legacy bot calls it | [P6-10](https://github.com/danmackey/RoRServerBot/issues/79) |
 
-The rewrite also has chat commands that the legacy bot doesn't: `movebot`, `rotatebot`, `getrot`, `recordings`, `prefix`, and help for each command.
+The rewrite also has chat commands that the legacy bot doesn't: `cancelcountdown`, `movebot`, `rotatebot`, `getrot`, `recordings`, `prefix`, and help for each command.
 
 ## Where to look in the legacy code
 
