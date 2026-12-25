@@ -649,7 +649,7 @@ class RoRConnection:
 
         logger.info(
             'User %r with uid %d joined the server',
-            user_info.client_name,
+            user_info.username,
             packet.source
         )
 
