@@ -3,17 +3,15 @@ import logging
 import math
 from enum import auto, StrEnum
 from types import TracebackType
-from typing import Literal, Self
+from typing import Self
 
 from ror_server_bot import __version__
 from ror_server_bot.config import RoRClientConfig
-from ror_server_bot.utils import singledispatchmethod
 
 from .commands import (
     command,
     CommandContext,
     CommandError,
-    CommandHandler,
     CommandRegistry,
     InvalidArgumentsError,
 )
@@ -34,24 +32,13 @@ longer text, and a first word over this size overflows a buffer in it."""
 
 STAFF = AuthStatus.MOD | AuthStatus.ADMIN
 
-
-class Command(StrEnum):
-    """Enum of commands that `RoRClient._execute_command` runs."""
-    PREFIX = auto()
-    PING = auto()
-    BRB = auto()
-    AFK = auto()
-    BACK = auto()
-    GTG = auto()
-    VERSION = auto()
-    COUNTDOWN = auto()
-    MOVE_ROR_BOT = 'movebot'
-    ROTATE_ROR_BOT = 'rotatebot'
-    GET_POS = 'getpos'
-    GET_ROT = 'getrot'
-    RECORD = auto()
-    PLAYBACK = auto()
-    RECORDINGS = auto()
+STATUS_MESSAGES = {
+    'brb': 'will brb!',
+    'afk': 'is afk',
+    'back': 'is back',
+    'gtg': 'is gtg',
+}
+"""What the bot says after the player's name, by the name of the command."""
 
 
 class RecordingCommand(StrEnum):
@@ -119,38 +106,6 @@ class AnnouncementsHandler:
             return f'{self._color}ANNOUNCEMENT: {message}'
         else:
             return None
-
-
-def _legacy_command(
-    name: str,
-    *,
-    description: str,
-    usage: str = '',
-    aliases: tuple[str, ...] = (),
-    requires: AuthStatus = AuthStatus.NONE,
-    min_args: int = 0,
-    max_args: int = 0,
-) -> CommandHandler:
-    """Declare a command that `RoRClient._execute_command` still runs. This
-    goes away when #32 moves the last of them to `@command` handlers."""
-    @command(
-        name,
-        description=description,
-        usage=usage,
-        aliases=aliases,
-        requires=requires,
-        min_args=min_args,
-        max_args=max_args,
-    )
-    async def handler(client: 'RoRClient', ctx: CommandContext) -> None:
-        await client._execute_command(
-            Command(ctx.name),
-            ctx.user.unique_id,
-            *ctx.args,
-            help=False
-        )
-
-    return handler
 
 
 class RoRClient:
@@ -258,202 +213,44 @@ class RoRClient:
     async def _help(self, ctx: CommandContext) -> None:
         await ctx.reply(self._dispatcher.get_help(ctx.user, *ctx.args))
 
-    _prefix = _legacy_command(
-        'prefix',
-        description='Retrieves the command prefix.',
-    )
-    _ping = _legacy_command('ping', description='Pings the bot.')
-    _status = _legacy_command(
+    @command('prefix', description='Retrieves the command prefix.')
+    async def _prefix(self, ctx: CommandContext) -> None:
+        await ctx.reply(f'The prefix for commands is: {COMMAND_PREFIX}')
+
+    @command('ping', description='Pings the bot.')
+    async def _ping(self, ctx: CommandContext) -> None:
+        await ctx.reply('pong')
+
+    @command(
         'brb',
         aliases=('afk', 'back', 'gtg'),
         description='Tells everyone your status.',
     )
-    _version = _legacy_command(
-        'version',
-        description='Shows the version of the bot.',
-    )
-    _countdown = _legacy_command(
+    async def _status(self, ctx: CommandContext) -> None:
+        username = self.server.get_username_colored(ctx.user.unique_id)
+        await ctx.reply(f'{username} {STATUS_MESSAGES[ctx.name]}')
+
+    @command('version', description='Shows the version of the bot.')
+    async def _version(self, ctx: CommandContext) -> None:
+        await ctx.reply(f'RoR Server Bot v{__version__}')
+
+    @command(
         'countdown',
         usage='<seconds>',
         description='Starts a countdown.',
         min_args=1,
         max_args=1,
     )
-    _movebot = _legacy_command(
-        'movebot',
-        usage='<x> <y> <z>',
-        description='Moves the bot to a different position on the map.',
-        min_args=3,
-        max_args=3,
-    )
-    _rotatebot = _legacy_command(
-        'rotatebot',
-        usage='<rotation>',
-        description='Rotates the bot a number of degrees.',
-        min_args=1,
-        max_args=1,
-    )
-    _getpos = _legacy_command(
-        'getpos',
-        description='Gets your current position on the map.',
-    )
-    _getrot = _legacy_command(
-        'getrot',
-        description='Gets your current rotation on the map.',
-    )
-    _record = _legacy_command(
-        'record',
-        usage='<start|stop|pause|resume> [sid]',
-        description=(
-            'Manages stream recordings. If a stream ID is not provided, the '
-            'current stream will be used.'
-        ),
-        requires=STAFF,
-        min_args=1,
-        max_args=2,
-    )
-    _playback = _legacy_command(
-        'playback',
-        usage='<play [filename]|stop [sid]|pause [sid]|resume [sid]>',
-        description='Controls playback of a recording.',
-        requires=STAFF,
-        min_args=1,
-        max_args=2,
-    )
-    _recordings = _legacy_command(
-        'recordings',
-        description='Lists available recordings.',
-        requires=STAFF,
-    )
-
-    @singledispatchmethod
-    async def _execute_command(
-        self,
-        command: Command,
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        raise NotImplementedError(f'Command {command} is not implemented')
-
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.PREFIX],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                'Retrieves the command prefix.\n'
-                f'Usage: {COMMAND_PREFIX}{command.value}'
-            )
-            return
-
-        if args:
-            raise InvalidArgumentsError()
-
-        await self.send_chat(f'The prefix for commands is: {COMMAND_PREFIX}')
-
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.PING],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                'Pings the bot.\n'
-                f'Usage: {COMMAND_PREFIX}{command.value}'
-            )
-            return
-
-        if args:
-            raise InvalidArgumentsError()
-
-        await self.send_chat('pong')
-
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.BRB, Command.AFK, Command.GTG, Command.BACK],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                f'Sets your status to "{command.value}".\n'
-                f'Usage: {COMMAND_PREFIX}{command.value}'
-            )
-            return
-
-        if args:
-            raise InvalidArgumentsError()
-
-        username = self.server.get_username_colored(uid)
-        match command:
-            case Command.BRB:
-                await self.send_chat(f'{username} will brb!')
-            case Command.AFK:
-                await self.send_chat(f'{username} is afk')
-            case Command.GTG:
-                await self.send_chat(f'{username} is gtg')
-            case Command.BACK:
-                await self.send_chat(f'{username} is back')
-
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.VERSION],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                'Shows the version of the bot.\n'
-                f'Usage: {COMMAND_PREFIX}{command.value}'
-            )
-            return
-
-        if args:
-            raise InvalidArgumentsError()
-
-        await self.send_chat(f'RoR Server Bot v{__version__}')
-
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.COUNTDOWN],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                'Starts a countdown.\n'
-                f'Usage: {COMMAND_PREFIX}{command.value} <seconds>'
-            )
-            return
-
-        if len(args) != 1:
-            raise InvalidArgumentsError()
-
-        seconds = int(args[0])
+    async def _countdown(self, ctx: CommandContext) -> None:
+        seconds = int(ctx.args[0])
 
         if seconds < 1:
             raise CommandError('The countdown must be at least 1 second')
 
         # The color code in front keeps the server from running a name such
         # as `!kick 5 x` as a command. See docs/protocol.md.
-        username = self.server.get_username_colored(uid)
-        await self.send_chat(
-            f'{username} started a {seconds} second countdown!'
-        )
+        username = self.server.get_username_colored(ctx.user.unique_id)
+        await ctx.reply(f'{username} started a {seconds} second countdown!')
 
         # start at 1 to immediately send the first countdown message
         time: float = 1
@@ -467,213 +264,125 @@ class RoRClient:
 
             if time >= 1:
                 if seconds > 0:
-                    await self.send_chat(f'{Color.RED}\t{seconds}')
+                    await ctx.reply(f'{Color.RED}\t{seconds}')
                     seconds -= 1
                     time = 0
                 else:
-                    await self.send_chat(f'{Color.GREEN}\tGO!!!')
+                    await ctx.reply(f'{Color.GREEN}\tGO!!!')
                     self.server.remove_listener(
                         RoRClientEvents.FRAME_STEP,
                         on_frame_step
                     )
 
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.MOVE_ROR_BOT],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                'Moves the bot to a different position on the map.\n'
-                f'Usage: {COMMAND_PREFIX}{command.value} <x> <y> <z>'
-            )
-            return
-
-        if len(args) != 3:
-            raise InvalidArgumentsError()
-
-        x, y, z = map(float, args)
+    @command(
+        'movebot',
+        usage='<x> <y> <z>',
+        description='Moves the bot to a different position on the map.',
+        min_args=3,
+        max_args=3,
+    )
+    async def _movebot(self, ctx: CommandContext) -> None:
+        x, y, z = map(float, ctx.args)
         new_pos = Vector3(x=x, y=y, z=z)
 
         await self.move_bot(new_pos)
-        await self.send_chat(f'Moved bot to {new_pos}')
+        await ctx.reply(f'Moved bot to {new_pos}')
 
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.ROTATE_ROR_BOT],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                'Rotates the bot a number of degrees.\n'
-                f'Usage: {COMMAND_PREFIX}{command.value} <rotation>'
-            )
-            return
-
-        if len(args) != 1:
-            raise InvalidArgumentsError()
-
-        rotation_degrees = float(args[0])
+    @command(
+        'rotatebot',
+        usage='<rotation>',
+        description='Rotates the bot a number of degrees.',
+        min_args=1,
+        max_args=1,
+    )
+    async def _rotatebot(self, ctx: CommandContext) -> None:
+        rotation_degrees = float(ctx.args[0])
 
         await self.rotate_bot(math.radians(rotation_degrees))
-        await self.send_chat(f'Rotated bot to {rotation_degrees}')
+        await ctx.reply(f'Rotated bot to {rotation_degrees}')
 
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.GET_POS],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                'Gets your current position on the map.\n'
-                f'Usage: {COMMAND_PREFIX}{command.value}'
-            )
-            return
-
-        if args:
-            raise InvalidArgumentsError()
-
-        position = self.server.get_position(uid)
+    @command(
+        'getpos',
+        description='Gets your current position on the map.',
+    )
+    async def _getpos(self, ctx: CommandContext) -> None:
+        position = self.server.get_position(ctx.user.unique_id)
         if position is None:
             raise CommandError('Could not get your position')
 
-        await self.send_chat(f'Your position is: {position:.2f}')
+        await ctx.reply(f'Your position is: {position:.2f}')
 
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.GET_ROT],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                'Gets your current rotation on the map.\n'
-                f'Usage: {COMMAND_PREFIX}{command.value}'
-            )
-            return
-
-        if args:
-            raise InvalidArgumentsError()
-
-        rotation_radians = self.server.get_rotation(uid)
+    @command(
+        'getrot',
+        description='Gets your current rotation on the map.',
+    )
+    async def _getrot(self, ctx: CommandContext) -> None:
+        rotation_radians = self.server.get_rotation(ctx.user.unique_id)
         if rotation_radians is None:
             raise CommandError('Could not get your rotation')
 
         rotation_degrees = math.degrees(rotation_radians)
-        await self.send_chat(f'Your rotation is: {rotation_degrees:.2f}')
+        await ctx.reply(f'Your rotation is: {rotation_degrees:.2f}')
 
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.RECORD],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                'Manage stream recordings. If a stream ID is not provided, '
-                'the current stream will be used.\n'
-                'Usages:\n'
-                + '\n'.join([
-                    f'{COMMAND_PREFIX}{command.value} {cmd.value} [sid]'
-                    for cmd in (
-                        RecordingCommand.START,
-                        RecordingCommand.STOP,
-                        RecordingCommand.PAUSE,
-                        RecordingCommand.RESUME
-                    )
-                ])
-            )
-            return
-
-        user = self.server.get_user(uid)
-        if not user.auth_status.has_any(AuthStatus.MOD | AuthStatus.ADMIN):
-            await self.send_chat('You do not have permission to do that')
-            return
-
-        match len(args):
-            case 1:
-                sid = user.current_stream.stream_id
-            case 2:
-                sid = int(args[1])
-            case _:
-                raise InvalidArgumentsError()
-
-        subcommand = RecordingCommand(args[0])
+    @command(
+        'record',
+        usage='<start|stop|pause|resume> [sid]',
+        description=(
+            'Manages stream recordings. If a stream ID is not provided, the '
+            'current stream will be used.'
+        ),
+        requires=STAFF,
+        min_args=1,
+        max_args=2,
+    )
+    async def _record(self, ctx: CommandContext) -> None:
+        subcommand = RecordingCommand(ctx.args[0])
+        uid = ctx.user.unique_id
+        sid = (
+            ctx.user.current_stream.stream_id
+            if len(ctx.args) == 1
+            else int(ctx.args[1])
+        )
 
         match subcommand:
             case RecordingCommand.START:
                 filename = None  # TODO: set the filename
-                self.stream_recorder.start_recording(user.info, sid, filename)
-                await self.send_chat(f'Started recording uid={uid} sid={sid}')
+                self.stream_recorder.start_recording(
+                    ctx.user.info,
+                    sid,
+                    filename
+                )
+                await ctx.reply(f'Started recording uid={uid} sid={sid}')
             case RecordingCommand.STOP:
                 self.stream_recorder.stop_recording(uid, sid)
-                await self.send_chat(f'Stopped recording uid={uid} sid={sid}')
+                await ctx.reply(f'Stopped recording uid={uid} sid={sid}')
             case RecordingCommand.PAUSE:
                 self.stream_recorder.pause_recording(uid, sid)
-                await self.send_chat(f'Paused recording uid={uid} sid={sid}')
+                await ctx.reply(f'Paused recording uid={uid} sid={sid}')
             case RecordingCommand.RESUME:
                 self.stream_recorder.resume_recording(uid, sid)
-                await self.send_chat(f'Resumed recording uid={uid} sid={sid}')
+                await ctx.reply(f'Resumed recording uid={uid} sid={sid}')
             case _:
                 raise InvalidArgumentsError()
 
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.PLAYBACK],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                'Control playback of a recording.\n'
-                'Usages:\n'
-                + '\n'.join([
-                    f'{COMMAND_PREFIX}{command.value} {cmd.value} [filename]'
-                    for cmd in (
-                        RecordingCommand.PLAY,
-                        RecordingCommand.STOP,
-                        RecordingCommand.PAUSE,
-                        RecordingCommand.RESUME
-                    )
-                ])
-            )
-            return
-
-        user = self.server.get_user(uid)
-        if not user.auth_status.has_any(AuthStatus.MOD | AuthStatus.ADMIN):
-            await self.send_chat('You do not have permission to do that')
-            return
-
-        if not args:
-            raise InvalidArgumentsError()
-
-        subcommand = RecordingCommand(args[0])
-
-        if len(args) > 2:
-            raise InvalidArgumentsError()
+    @command(
+        'playback',
+        usage='<play [filename]|stop [sid]|pause [sid]|resume [sid]>',
+        description='Controls playback of a recording.',
+        requires=STAFF,
+        min_args=1,
+        max_args=2,
+    )
+    async def _playback(self, ctx: CommandContext) -> None:
+        subcommand = RecordingCommand(ctx.args[0])
+        target = ctx.args[1] if len(ctx.args) == 2 else None
 
         def sid() -> int | None:
-            return None if len(args) == 1 else int(args[1])
+            return None if target is None else int(target)
 
         match subcommand:
             case RecordingCommand.PLAY:
-                filename = None if len(args) == 1 else args[1]
-                await self.stream_recorder.play_recording(filename)
+                await self.stream_recorder.play_recording(target)
             case RecordingCommand.STOP:
                 await self.stream_recorder.stop_playback(sid())
             case RecordingCommand.PAUSE:
@@ -683,37 +392,18 @@ class RoRClient:
             case _:
                 raise InvalidArgumentsError()
 
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.RECORDINGS],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                'Lists available recordings.\n'
-                f'Usage: {COMMAND_PREFIX}{command.value}'
-            )
-            return
-
-        user = self.server.get_user(uid)
-        if not user.auth_status.has_any(AuthStatus.MOD | AuthStatus.ADMIN):
-            await self.send_chat('You do not have permission to do that')
-            return
-
-        if args:
-            raise InvalidArgumentsError()
-
-        if self.stream_recorder.available_recordings:
-            files = '\n'.join(
-                file.name for file in
-                self.stream_recorder.available_recordings
-            )
-            await self.send_chat(f'Available recordings:\n{files}')
+    @command(
+        'recordings',
+        description='Lists available recordings.',
+        requires=STAFF,
+    )
+    async def _recordings(self, ctx: CommandContext) -> None:
+        recordings = self.stream_recorder.available_recordings
+        if recordings:
+            files = '\n'.join(file.name for file in recordings)
+            await ctx.reply(f'Available recordings:\n{files}')
         else:
-            await self.send_chat('No recordings available')
+            await ctx.reply('No recordings available')
 
     async def start(self) -> None:
         """Start the RoR client."""
