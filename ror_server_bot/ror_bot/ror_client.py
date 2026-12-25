@@ -168,6 +168,8 @@ class RoRClient:
             password=client_config.server.password,
             host=client_config.server.host,
             port=client_config.server.port,
+            spawn_position=Vector3(*client_config.spawn_position),
+            spawn_rotation=math.radians(client_config.spawn_rotation),
         )
 
         self.stream_recorder = StreamRecorder(self.server)

@@ -1,8 +1,15 @@
+import struct
 from ipaddress import IPv4Address
 from pathlib import Path
-from typing import Any, Self
+from typing import Annotated, Any, Self
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    field_validator,
+    model_validator,
+)
 from pydantic_extra_types.color import Color
 
 from ror_server_bot.logging import ConsoleStyle, FileType, LogLevel
@@ -18,6 +25,28 @@ def color_to_hex(color: str | Color) -> str:
         format(v, '02x').upper()
         for v in Color(color).as_rgb_tuple()
     ])
+
+
+def check_float32(value: float) -> float:
+    """Check that a number can be sent to the server.
+
+    :param value: The number to check.
+    :return: The same number.
+    :raises ValueError: If the number doesn't fit a 32-bit float.
+    """
+    try:
+        struct.pack('<f', value)
+    except OverflowError as e:
+        raise ValueError(f'Too large for a 32-bit float: {value}') from e
+    return value
+
+
+Float32 = Annotated[
+    float,
+    Field(allow_inf_nan=False),
+    AfterValidator(check_float32)
+]
+"""A finite number that fits a 32-bit float, as RoRnet sends them."""
 
 
 class ServerConfig(BaseModel):
@@ -108,6 +137,12 @@ class RoRClientConfig(BaseModel):
 
     announcements: Announcements = Announcements()
     """The announcements to make on the server."""
+
+    spawn_position: tuple[Float32, Float32, Float32] = (0.0, 0.0, 0.0)
+    """The x, y and z that the bot starts at, in meters."""
+
+    spawn_rotation: Float32 = 0.0
+    """The rotation that the bot starts with, in degrees."""
 
     reconnection_interval: int = 5
     """Interval between reconnection attempts in seconds."""
