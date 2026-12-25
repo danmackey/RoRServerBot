@@ -55,6 +55,8 @@ TCP can split a payload across segments, which is common for vehicle data. Read 
 
 The bot ends the connection if a header's size is above `RORNET_MAX_MESSAGE_LENGTH`, because the header can't be right and the start of the next message is unknown.
 
+A server and a game client only send messages shorter than `RORNET_MAX_MESSAGE_LENGTH`, including the 16-byte header. So the longest payload that reaches other players is 8,175 bytes, or `RORNET_MAX_PAYLOAD_LENGTH`. `send_chat` cuts longer text.
+
 ## Messages the bot can't handle
 
 The bot skips a message with an unknown type or a payload that it can't read, and logs it with the `[PCKT]` tag. Because it reads the payload first, the next message still starts in the right place. Only a connection error, a rejection, or a `USER_LEAVE` for the bot itself ends the connection.
@@ -71,6 +73,12 @@ A 2.45 server returns a private message (`UTF8_PRIVCHAT`) to its sender, because
 
 The server's `!say <uid> <text>` chat command reaches one player, who sees `Host(private): <text>`. The sender has to be a moderator or admin. The text can have at most 255 bytes, so never send more.
 
+## Chat text in the game
+
+The game shows each chat message as an entry of its own, below the previous one. A newline inside a message also starts a new line. The game never wraps a line, so the end of a long one is outside the window. A color code applies until the next one or the end of the message.
+
+`RoRClient.send_chat_lines` therefore sends one message for each line, with at most 100 characters of text. `ctx.reply()` and the announcements use it.
+
 ## Server commands
 
 The server runs a public chat message (`UTF8_CHAT`) as a command, with the sender's rights, if its first character is `!`. It looks only at the start of the whole message. A `!` after a newline, a space, or a color code is ordinary text.
@@ -78,6 +86,8 @@ The server runs a public chat message (`UTF8_CHAT`) as a command, with the sende
 The server doesn't pass these messages on to the other clients, unless a server script says so. The bot's `command_prefix` therefore can't start with `!`.
 
 A player can be named `!kick 5 x`, because the server accepts almost any name. So never start a chat message with text from a player, such as a name or a command's arguments. Put fixed text or a color code first.
+
+This applies to each message that a text is split into. `split_chat_message` starts every message after the first with `| `. Commands for the server, such as `!kick` and `!say`, must stay in one message, so send them with `send_chat`.
 
 ## Authentication status
 

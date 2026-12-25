@@ -36,7 +36,7 @@ class Client:
 
     def __init__(self, auth: AuthStatus = AuthStatus.NONE) -> None:
         self.calls: list[tuple[str, list[str]]] = []
-        self.send_chat = AsyncMock()
+        self.send_chat_lines = AsyncMock()
         self.send_error_reply = AsyncMock()
         self.user = Mock(spec=User, unique_id=UID, auth_status=auth)
         self.server = Mock()
@@ -164,9 +164,9 @@ async def test_dispatch(case: Case) -> None:
     assert client.calls == ([] if case.call is None else [case.call])
     if case.is_error:
         client.send_error_reply.assert_awaited_once_with(UID, case.reply)
-        client.send_chat.assert_not_awaited()
+        client.send_chat_lines.assert_not_awaited()
     else:
-        client.send_chat.assert_awaited_once_with(case.reply)
+        client.send_chat_lines.assert_awaited_once_with(case.reply)
         client.send_error_reply.assert_not_awaited()
 
 
@@ -187,7 +187,7 @@ async def test_ignored_lines(uid: int, line: str) -> None:
     await make_dispatcher(client).dispatch(uid, line)
 
     assert client.calls == []
-    client.send_chat.assert_not_awaited()
+    client.send_chat_lines.assert_not_awaited()
     client.send_error_reply.assert_not_awaited()
 
 

@@ -8,6 +8,7 @@ from typing import Self
 from ror_server_bot import __version__
 from ror_server_bot.config import RoRClientConfig
 
+from .chat import cut_text, split_chat_message
 from .commands import (
     command,
     CommandContext,
@@ -209,7 +210,7 @@ class RoRClient:
         message = self._announcements_handler.try_next(delta)
 
         if message is not None:
-            await self.server.send_chat(message)
+            await self.send_chat_lines(message)
 
     async def _on_chat(self, uid: int, msg: str) -> None:
         await self._dispatcher.dispatch(uid, msg)
@@ -451,25 +452,39 @@ class RoRClient:
                 await asyncio.sleep(0.1)
 
     async def send_chat(self, message: str) -> None:
-        """Send a chat message to the server.
+        """Send one chat message to the server, without splitting it.
 
         :param message: The message to send.
         """
         await self.server.send_chat(message)
 
+    async def send_chat_lines(self, text: str) -> None:
+        """Send a text of any length to the chat. Each line is a message of
+        its own, and long lines are split.
+
+        :param text: The text to send. It must not start with text from a
+        player.
+        """
+        for message in split_chat_message(text):
+            await self.send_chat(message)
+
     async def send_error_reply(self, uid: int, message: str) -> None:
         """Tell a player why a command failed. Only that player sees it if
         the bot is a moderator or admin, and otherwise everyone does.
 
+        It's always one message, so that a long line that the error repeats
+        can't fill the chat.
+
         :param uid: The uid of the player.
         :param message: The message to send. It must not start with text
-        from a player.
+        from a player. It's cut after the last whole character that fits
+        in `SAY_MAX_BYTES`.
         """
         # `send_private_chat` doesn't work. See docs/protocol.md.
         if self.auth_status.has_any(STAFF):
             await self.say(uid, message)
         else:
-            await self.send_chat(message)
+            await self.send_chat(cut_text(message, SAY_MAX_BYTES))
 
     async def send_private_chat(self, uid: int, message: str) -> None:
         """Send a private chat message to a user.
@@ -505,8 +520,7 @@ class RoRClient:
         :param message: The message to send. It's cut after the last whole
         character that fits in `SAY_MAX_BYTES`.
         """
-        text = message.encode()[:SAY_MAX_BYTES].decode(errors='ignore')
-        await self.send_chat(f'!say {uid} {text}')
+        await self.send_chat(f'!say {uid} {cut_text(message, SAY_MAX_BYTES)}')
 
     async def send_game_cmd(self, cmd: str) -> None:
         """Send a game command to the server.
