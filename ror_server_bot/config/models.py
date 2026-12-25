@@ -102,6 +102,10 @@ class RoRClientConfig(BaseModel):
     discord_channel_id: int
     """The discord channel to use to communicate to and from the server."""
 
+    command_prefix: str = '-'
+    """The text that a chat line has to start with to be a command. It can't
+    be empty, contain spaces or start with `!`."""
+
     announcements: Announcements = Announcements()
     """The announcements to make on the server."""
 
@@ -109,6 +113,23 @@ class RoRClientConfig(BaseModel):
     """Interval between reconnection attempts in seconds."""
     reconnection_tries: int = 3
     """Number of reconnection attempts before giving up."""
+
+    @field_validator('command_prefix', mode='after')
+    def __check_command_prefix(cls, v: str) -> str:
+        if not v:
+            raise ValueError('The prefix must not be empty')
+        if ' ' in v or not v.isprintable():
+            raise ValueError(
+                f'The prefix must not contain spaces or control characters: '
+                f'{v!r}'
+            )
+        # The server keeps these lines for itself. See docs/protocol.md.
+        if v.startswith('!'):
+            raise ValueError(
+                f'The prefix must not start with "!", because the server '
+                f'treats such lines as server commands: {v!r}'
+            )
+        return v
 
 
 class Config(BaseModel):

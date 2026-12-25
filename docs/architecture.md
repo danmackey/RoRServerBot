@@ -61,7 +61,7 @@ Open decisions are issues with the `type: decision` label.
 
 | Topic | Decision | Reason |
 |---|---|---|
-| Command prefix | `-` by default, configurable per client | The legacy bot uses `-`. The rewrite's `>` is also a common quoting character |
+| Command prefix | `-` by default, configurable per client | The legacy bot uses `-`. The rewrite's first prefix, `>`, is also a common quoting character |
 | Legacy chat commands | Ported, except `-say`, `-give`, and `-r` | Those three only reply that the command is disabled |
 | Config formats | YAML and JSON. XML is dropped, with no converter | The rewrite's XML parser expects a layout that no file uses |
 | Legacy recordings | Not supported, with no converter | They're pickle files. Unpickling a file chosen from chat can run arbitrary code |

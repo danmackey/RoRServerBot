@@ -80,14 +80,28 @@ class CommandDispatcher:
         self._cooldowns: dict[int, _Cooldown] = {}
 
     async def dispatch(self, uid: int, message: str) -> None:
-        """Run a chat line if it is a command. Each error is answered with
-        one reply. During a cooldown, only the first command gets a reply.
+        """Run a chat line if it is a command, and ignore it if not. Each
+        error is answered with one reply. During a cooldown, only the first
+        command gets a reply.
 
         :param uid: The uid of the sender. The server and unknown users
         can't run commands.
         :param message: The chat line.
         """
         if uid == SERVER_UID or not message.startswith(self._prefix):
+            return
+
+        line = message.removeprefix(self._prefix)
+        # A space after the prefix means that it isn't a command.
+        name, *args = line.split() if line[:1].strip() else ['']
+
+        spec = self._registry.get(name)
+        if spec is None:
+            logger.debug(
+                '[CMD] Ignored uid=%d, not a command: %r',
+                uid,
+                message
+            )
             return
 
         await asyncio.sleep(REPLY_DELAY_SEC)
@@ -99,7 +113,7 @@ class CommandDispatcher:
             return
 
         try:
-            await self._run(user, message)
+            await self._run(user, spec, name.lower(), args)
         except CommandError as exc:
             logger.info('[CMD] Refused uid=%d %r: %r', uid, message, exc)
             await self._client.send_error_reply(uid, str(exc))
@@ -144,23 +158,22 @@ class CommandDispatcher:
             f'{math.ceil(cooldown.ends_at - now)}'
         )
 
-    async def _run(self, user: User, message: str) -> None:
+    async def _run(
+        self,
+        user: User,
+        spec: CommandSpec,
+        name: str,
+        args: list[str]
+    ) -> None:
         """Check a command and call its handler.
 
         :param user: The player who called the command.
-        :param message: The chat line, with the prefix.
+        :param spec: The command.
+        :param name: The name or alias that the player used, in lowercase.
+        :param args: The arguments.
         :raises CommandError: With the reply for the player, if the command
         fails for any reason.
         """
-        line = message.removeprefix(self._prefix)
-        # A space after the prefix means that it isn't a command.
-        name, *args = line.split() if line[:1].strip() else ['']
-
-        spec = self._registry.get(name)
-        if spec is None:
-            raise CommandError(f'Invalid command: {message}')
-
-        name = name.lower()
         logger.info('[CMD] uid=%d cmd=%r args=%s', user.unique_id, name, args)
 
         # Failed calls count too, because they also get a reply.
