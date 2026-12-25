@@ -98,9 +98,6 @@ class UnexpectedMessageError(Exception):
     """An error that occurs when a header with an unexpected message is
     received."""
 
-    def __init__(self, *args: object) -> None:
-        super().__init__(*args)
-
 
 class ConnectionRejectedError(ConnectionError):
     """Raised when the server refuses to let the client join."""
@@ -109,15 +106,9 @@ class ConnectionRejectedError(ConnectionError):
 class UserNotFoundError(Exception):
     """Raised when a user is not found."""
 
-    def __init__(self, *args: object) -> None:
-        super().__init__(*args)
-
 
 class UserAlreadyExistsError(Exception):
     """Raised when a user already exists."""
-
-    def __init__(self, *args: object) -> None:
-        super().__init__(*args)
 
 
 class RoRConnection:
@@ -682,8 +673,7 @@ class RoRConnection:
             self._heartbeat_interval
         )
 
-        start_time = time.time()
-        curr_time = start_time
+        curr_time = time.time()
         delta = 0.0
         while self._is_connected:
             prev_time = curr_time
@@ -708,8 +698,7 @@ class RoRConnection:
 
     async def __frame_step_loop(self) -> None:
         """Send frame_step events at a stable rate."""
-        start_time = time.time()
-        curr_time = start_time
+        curr_time = time.time()
         delta = 0.0
         while True:
             prev_time = curr_time
