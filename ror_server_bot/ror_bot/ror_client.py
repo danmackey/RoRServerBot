@@ -17,11 +17,12 @@ from .commands import (
     InvalidArgumentsError,
 )
 from .dispatcher import CommandDispatcher
-from .enums import AuthStatus, Color, RoRClientEvents
+from .enums import AuthStatus, Color
+from .events import ChatEvent, FrameStepEvent, UserLeaveEvent
 from .models import Vector3
 from .ror_connection import ConnectionRejectedError, RoRConnection
 from .stream_recorder import StreamRecorder
-from .user import StreamNotFoundError, User
+from .user import StreamNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -193,9 +194,9 @@ class RoRClient:
         self._frame_count = 0
         self._frame_time: float = 0
 
-        self.server.on(RoRClientEvents.FRAME_STEP, self._on_frame_step)
-        self.server.on(RoRClientEvents.CHAT, self._on_chat)
-        self.server.on(RoRClientEvents.USER_LEAVE, self._on_user_leave)
+        self.server.on(FrameStepEvent, self._on_frame_step)
+        self.server.on(ChatEvent, self._on_chat)
+        self.server.on(UserLeaveEvent, self._on_user_leave)
 
     @property
     def auth_status(self) -> AuthStatus:
@@ -253,24 +254,24 @@ class RoRClient:
     ) -> None:
         await self.server.__aexit__(exc_type, exc_val, exc_tb)
 
-    async def _on_frame_step(self, delta: float) -> None:
+    async def _on_frame_step(self, event: FrameStepEvent) -> None:
         self._frame_count += 1
-        self._frame_time += delta
+        self._frame_time += event.delta
         if self._frame_time >= 1:
             self._fps = round(self._frame_count / self._frame_time)
             self._frame_count = 0
             self._frame_time = 0
 
-        message = self._announcements_handler.try_next(delta)
+        message = self._announcements_handler.try_next(event.delta)
 
         if message is not None:
             await self.send_chat_lines(message)
 
-    async def _on_chat(self, uid: int, msg: str) -> None:
-        await self._dispatcher.dispatch(uid, msg)
+    async def _on_chat(self, event: ChatEvent) -> None:
+        await self._dispatcher.dispatch(event.uid, event.message)
 
-    def _on_user_leave(self, uid: int, _: User) -> None:
-        self._dispatcher.forget_user(uid)
+    def _on_user_leave(self, event: UserLeaveEvent) -> None:
+        self._dispatcher.forget_user(event.uid)
 
     @command(
         'help',
