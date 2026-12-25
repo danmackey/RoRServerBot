@@ -695,7 +695,7 @@ class RoRConnection:
         async with self._writer_lock:
             if packet.size != len(packet.payload):
                 raise ValueError(
-                    f'Packet size mismatch: payload={len(packet.payload)} '
+                    f'Packet size mismatch: actual={len(packet.payload)} '
                     f'packet={packet}'
                 )
 

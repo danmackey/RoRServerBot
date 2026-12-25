@@ -185,6 +185,6 @@ async def test_size_mismatch_error_hides_payload(
         payload=b'SECRET',
     )
 
-    with pytest.raises(ValueError, match='payload=6') as exc_info:
+    with pytest.raises(ValueError, match='actual=6') as exc_info:
         await connection._send(packet)
     assert 'SECRET' not in str(exc_info.value)
