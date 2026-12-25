@@ -13,7 +13,11 @@ from ror_server_bot.ror_bot.enums import (
     AuthStatus,
     StreamType,
 )
-from ror_server_bot.ror_bot.models import ActorStreamRegister, UserInfo
+from ror_server_bot.ror_bot.models import (
+    ActorStreamRegister,
+    UserInfo,
+    Vector3,
+)
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 from ror_server_bot.ror_bot.stream_recorder import (
     PlaybackStatus,
@@ -27,6 +31,45 @@ SID = 10
 
 TOKEN = 'FAKE-TOKEN'  # noqa: S105
 PASSWORD = 'FAKE-PASSWORD'  # noqa: S105
+
+RECORDING_0_1_0 = {
+    'version': '0.1.0',
+    'protocol': 'RoRnet_2.45',
+    'recording': {
+        'user': {
+            'unique_id': 1,
+            'auth_status': 4,
+            'slot_num': -1,
+            'color_num': -1,
+            'username': 'user',
+            'user_token': '',
+            'server_password': '',
+            'language': 'en-US',
+            'client_name': 'RoR',
+            'client_version': '2022.12',
+            'client_guid': '',
+            'session_type': 'normal',
+            'session_options': '',
+        },
+        'stream': {
+            'type': 0,
+            'status': 0,
+            'origin_source_id': 1,
+            'origin_stream_id': 10,
+            'name': 'truck.truck',
+            'buffer_size': 0,
+            'timestamp': 0,
+            'skin': '',
+            'section_config': '',
+            'actor_type': 'truck',
+            'position': {'x': 1.5, 'y': -2.25, 'z': 512.125},
+            'rotation': 0.0,
+        },
+        'filename': 'old.rec',
+        'frames': [b'frame'.hex()],
+    },
+}
+"""A file as the code before format version 0.2.0 wrote it"""
 
 REJECTED_NAMES = [
     # Path traversal
@@ -312,20 +355,26 @@ def test_loads_previous_format_version(
     recordings: Path,
     connection: Mock
 ) -> None:
-    path = recordings / 'old.rec'
+    (recordings / 'old.rec').write_text(json.dumps(RECORDING_0_1_0))
+
+    recording = Recording.load('old.rec', connection)
+    assert recording.user.username == 'user'
+    assert recording.stream.name == 'truck.truck'
+    assert recording.stream.position == Vector3(x=1.5, y=-2.25, z=512.125)
+    assert recording.frames == [b'frame']
+
+
+def test_saves_current_format_version(recordings: Path) -> None:
+    path = recordings / 'new.rec'
     save_recording(path)
-    data = json.loads(path.read_bytes())
-    assert data['version'] == '0.2.0'
-    path.write_text(json.dumps(data | {'version': '0.1.0'}))
-
-    assert Recording.load('old.rec', connection).frames == [b'frame']
+    assert json.loads(path.read_bytes())['version'] == '0.2.0'
 
 
-@pytest.mark.parametrize('version', ['0.0.9', '0.3.0', None])
+@pytest.mark.parametrize('version', ['0.0.9', '0.3.0', None, ['0.1.0']])
 def test_rejects_other_format_version(
     recordings: Path,
     connection: Mock,
-    version: str | None
+    version: object
 ) -> None:
     path = recordings / 'other.rec'
     save_recording(path)

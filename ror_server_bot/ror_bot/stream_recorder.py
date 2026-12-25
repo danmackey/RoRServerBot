@@ -26,7 +26,7 @@ from .ror_connection import RoRConnection
 
 __version__ = '0.2.0'
 
-READABLE_VERSIONS = {'0.1.0', __version__}
+READABLE_VERSIONS = ('0.1.0', __version__)
 """The format versions that can be loaded. 0.2.0 renamed two fields of
 `ActorStreamData`, which recordings only store as packed bytes, so files in
 the 0.1.0 format have the same layout."""
