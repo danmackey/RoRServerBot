@@ -7,6 +7,7 @@ import pytest
 
 from ror_server_bot.ror_bot import RoRClientEvents
 from ror_server_bot.ror_bot.enums import MessageType, StreamType
+from ror_server_bot.ror_bot.models import UserInfoPacket
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 
 PLAYER_UID = 8
@@ -170,3 +171,20 @@ async def test_failed_reply_ends_connection(
 
     with pytest.raises(ConnectionResetError, match='Connection lost'):
         await read_until_error(connection)
+
+
+async def test_size_mismatch_error_hides_payload(
+    connection: RoRConnection
+) -> None:
+    connection._writer_lock = asyncio.Lock()
+    packet = UserInfoPacket(
+        type=MessageType.USER_INFO,
+        source=0,
+        stream_id=0,
+        size=1,
+        payload=b'SECRET',
+    )
+
+    with pytest.raises(ValueError, match='actual=6') as exc_info:
+        await connection._send(packet)
+    assert 'SECRET' not in str(exc_info.value)

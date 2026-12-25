@@ -8,11 +8,13 @@ mistake in it.
 """
 
 import struct
+from collections.abc import Callable
 from enum import IntFlag
 
 import pytest
 from pydantic import BaseModel, PydanticUserError, ValidationError
 
+from ror_server_bot.logging import pformat
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
     AuthStatus,
@@ -47,6 +49,7 @@ from ror_server_bot.ror_bot.models.messages import (
     GenericStreamRegister,
 )
 from ror_server_bot.ror_bot.models.packets import BasePacket
+from ror_server_bot.ror_bot.user import User
 
 SERVER_INFO = ServerInfo(
     protocol_version='RoRnet_2.45',
@@ -661,3 +664,37 @@ def test_user_color(color_num: int, expected: Color | PlayerColor) -> None:
 def test_bytes_and_str() -> None:
     assert bytes(USER_INFO) == USER_INFO_BYTES
     assert "username='Jürgen'" in str(USER_INFO)
+
+
+@pytest.mark.parametrize('to_text', [str, repr, pformat])
+@pytest.mark.parametrize('is_nested', [False, True])
+def test_user_info_redacts_secrets(
+    to_text: Callable[[object], str],
+    is_nested: bool
+) -> None:
+    user_info = USER_INFO.model_copy(
+        update={'user_token': 'SECRET-1', 'server_password': 'SECRET-2'}
+    )
+    text = to_text(User(info=user_info) if is_nested else user_info)
+
+    assert "user_token='<redacted>'" in text
+    assert "server_password='<redacted>'" in text
+    assert 'SECRET' not in text
+
+
+def test_user_info_shows_empty_secrets() -> None:
+    user_info = USER_INFO.model_copy(
+        update={'user_token': '', 'server_password': ''}
+    )
+    assert "user_token=''" in str(user_info)
+    assert "server_password=''" in str(user_info)
+
+
+@pytest.mark.parametrize('field', ['user_token', 'server_password'])
+def test_user_info_error_hides_input(field: str) -> None:
+    values = USER_INFO.model_dump() | {field: 'SECRET' * 7}
+
+    with pytest.raises(ValidationError, match=field) as exc_info:
+        UserInfo.model_validate(values)
+    assert 'SECRET' not in str(exc_info.value)
+    assert 'SECRET' not in repr(exc_info.value)
