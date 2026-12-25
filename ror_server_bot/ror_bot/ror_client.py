@@ -174,6 +174,12 @@ class RoRClient:
         if self.server.is_connected:
             logger.info('Connected to RoR server: %s', self.server.address)
         else:
+            logger.error(
+                'Could not connect to %s after %d attempts: %a',
+                self.server.address,
+                self._reconnection_tries,
+                last_error
+            )
             raise ConnectionError(
                 f'Could not connect to RoR server {self.server.address} '
                 f'after {self._reconnection_tries} attempts',
