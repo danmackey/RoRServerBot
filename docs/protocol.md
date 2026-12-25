@@ -55,6 +55,12 @@ TCP can split a payload across segments, which is common for vehicle data. Read 
 
 The bot ends the connection if a header's size is above `RORNET_MAX_MESSAGE_LENGTH`, because the header can't be right and the start of the next message is unknown.
 
+## Private messages
+
+A 2.45 server returns a private message (`UTF8_PRIVCHAT`) to its sender, because it looks up the sender's id instead of the recipient's. The recipient gets nothing.
+
+The server's `!say <uid> <text>` chat command reaches one player, who sees `Host(private): <text>`. The sender has to be a moderator or admin, and the server cuts long text off.
+
 ## Authentication status
 
 `AuthStatus` is a set of flags. A ranked admin has `ADMIN | RANKED`. Test for a permission with `&`, never with `==`, `is`, or `in`.

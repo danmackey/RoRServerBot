@@ -69,7 +69,7 @@ Open decisions are issues with the `type: decision` label.
 | Discord threading | One more asyncio task beside the clients | discord.py uses asyncio, so the legacy queues and `run_coroutine_threadsafe` calls aren't needed |
 | `MSG2_NO_RANK` | Fatal, and not retried | The server requires a user token, so another attempt gets the same answer |
 | Messages from the server (source `-1`) | Relayed, but never looked up as a user or run as commands | A pseudo-user would need an exception in every list and count |
-| Command errors | Private replies, if a live check shows that the game displays them. Otherwise public chat | Private replies are quieter on a busy server |
+| Command errors | Private replies, sent with the server's `!say` command. Public chat where the bot isn't a moderator or admin | Private replies are quieter on a busy server, and RoRnet private messages don't reach the recipient |
 | Events | pyee, behind a thin typed facade | It's a small step, and the facade makes a later switch cheap |
 | Reconnecting | The bot gives up after `reconnection_tries` failures in a row. `0` means it retries forever | It keeps the legacy behavior and covers both cases |
 | Secrets | Environment variables, then a `.env` file beside the config | The config file can be shared without them |
