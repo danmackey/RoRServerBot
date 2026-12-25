@@ -592,7 +592,7 @@ async def test_leaving_stops_every_task(
 
     assert not bot_tasks()
     assert not connection.is_connected
-    assert connection._writer.is_closing()
+    assert connection._transport._writer.is_closing()
 
 
 async def test_dropped_connection_is_cleaned_up(
@@ -608,7 +608,7 @@ async def test_dropped_connection_is_cleaned_up(
 
     assert not bot_tasks()
     assert not connection.is_connected
-    assert connection._writer.is_closing()
+    assert connection._transport._writer.is_closing()
     (error,) = get_errors(caplog)
     assert error == (
         f'Connection to {connection.address} ended: '
@@ -633,8 +633,8 @@ async def test_drop_that_two_tasks_notice_is_logged_once(
     cause: str | None
 ) -> None:
     async def fail_to_send(_: object) -> None:
-        if connection._reader.exception() is None:
-            connection._reader.set_exception(reader_error)
+        if connection._transport._reader.exception() is None:
+            connection._transport._reader.set_exception(reader_error)
             if is_reader_first:
                 # The reader's failure cancels the heartbeat here.
                 with contextlib.suppress(asyncio.CancelledError):
@@ -646,7 +646,7 @@ async def test_drop_that_two_tasks_notice_is_logged_once(
         pytest.RaisesExc(ConnectionResetError, match='send')
     ):
         async with connected(connection):
-            monkeypatch.setattr(connection, '_send', fail_to_send)
+            monkeypatch.setattr(connection._transport, 'send', fail_to_send)
             await asyncio.sleep(5)
 
     assert get_errors(caplog) == (
@@ -666,7 +666,7 @@ async def test_error_in_block_is_the_only_error(
 
     await server.receive(MessageType.USER_LEAVE)
     assert not connection.is_connected
-    assert connection._writer.is_closing()
+    assert connection._transport._writer.is_closing()
     assert get_problems(caplog) == []
 
 
@@ -688,7 +688,7 @@ async def test_cancelled_block_leaves_cleanly(
 
     await server.receive(MessageType.USER_LEAVE)
     assert not connection.is_connected
-    assert connection._writer.is_closing()
+    assert connection._transport._writer.is_closing()
     assert get_problems(caplog) == []
 
 
@@ -713,7 +713,7 @@ async def test_error_while_cancelled_reaches_caller(
 
     assert not bot_tasks()
     assert not connection.is_connected
-    assert connection._writer.is_closing()
+    assert connection._transport._writer.is_closing()
 
 
 async def test_drop_while_cancelled_reaches_caller(
@@ -729,7 +729,7 @@ async def test_drop_while_cancelled_reaches_caller(
 
     task = asyncio.create_task(stay_connected())
     await is_connected.wait()
-    connection._reader.feed_eof()
+    connection._transport._reader.feed_eof()
     connection._reader_task.add_done_callback(lambda _: task.cancel())
     with pytest.RaisesGroup(
         pytest.RaisesExc(ConnectionError, match='Server closed the connection')
@@ -762,14 +762,14 @@ async def test_failure_to_send_user_leave(
     ):
         async with connected(connection):
             monkeypatch.setattr(
-                connection,
-                '_send',
+                connection._transport,
+                'send',
                 AsyncMock(side_effect=error)
             )
 
     assert not bot_tasks()
     assert not connection.is_connected
-    assert connection._writer.is_closing()
+    assert connection._transport._writer.is_closing()
 
 
 async def test_failure_to_close_socket(
@@ -779,11 +779,15 @@ async def test_failure_to_close_socket(
     wait_closed = AsyncMock(side_effect=ConnectionResetError)
 
     async with connected(connection):
-        monkeypatch.setattr(connection._writer, 'wait_closed', wait_closed)
+        monkeypatch.setattr(
+            connection._transport._writer,
+            'wait_closed',
+            wait_closed
+        )
 
     wait_closed.assert_awaited_once()
     assert not connection.is_connected
-    assert connection._writer.is_closing()
+    assert connection._transport._writer.is_closing()
 
 
 async def test_leaving_without_connection_does_nothing(
@@ -1103,7 +1107,7 @@ async def test_attempt_after_failed_handshake_starts_fresh(
     connection._net_quality = 1
 
     assert connection._reader_task.done()
-    assert connection._writer.is_closing()
+    assert connection._transport._writer.is_closing()
     # The fake server has a task of its own for each connection.
     assert not {
         task for task in asyncio.all_tasks() - tasks

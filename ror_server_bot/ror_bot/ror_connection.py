@@ -13,11 +13,7 @@ from typing import overload
 
 from pyee.asyncio import AsyncIOEventEmitter
 
-from ror_server_bot import (
-    RORNET_MAX_MESSAGE_LENGTH,
-    RORNET_MAX_PAYLOAD_LENGTH,
-    RORNET_VERSION,
-)
+from ror_server_bot import RORNET_MAX_PAYLOAD_LENGTH, RORNET_VERSION
 from ror_server_bot.logging import pformat
 
 from .chat import cut_text
@@ -65,6 +61,7 @@ from .models import (
 )
 from .models.messages import pack_text_struct
 from .packet_handlers import get_packet_handlers, handles
+from .ror_transport import RoRTransport
 from .user import Stream, StreamNotFoundError, User
 
 logger = logging.getLogger(__name__)
@@ -130,9 +127,7 @@ class RoRConnection:
         """
         self._connect_time: datetime
 
-        self._reader: asyncio.StreamReader
-        self._writer: asyncio.StreamWriter
-        self._writer_lock: asyncio.Lock
+        self._transport: RoRTransport
         self._task_group: asyncio.TaskGroup
         self._reader_task: asyncio.Task
         self._heartbeat_task: asyncio.Task
@@ -265,12 +260,8 @@ class RoRConnection:
 
         logger.info('Connecting to %s', self.address)
 
-        self._reader, self._writer = await asyncio.open_connection(
-            self._host,
-            self._port
-        )
+        self._transport = await RoRTransport.connect(self._host, self._port)
 
-        self._writer_lock = asyncio.Lock()
         self._task_group = asyncio.TaskGroup()
         await self._task_group.__aenter__()
 
@@ -319,7 +310,7 @@ class RoRConnection:
         handshake only sees that as a cancellation.
         """
         self._reader_task.cancel()
-        self._writer.close()
+        self._transport.close()
 
         try:
             await self._task_group.__aexit__(None, None, None)
@@ -366,11 +357,11 @@ class RoRConnection:
                 )
         finally:
             self._is_connected = False
-            self._writer.close()
+            self._transport.close()
             try:
                 await self._event_emitter.wait_for_complete()
                 with contextlib.suppress(OSError):
-                    await self._writer.wait_closed()
+                    await self._transport.wait_closed()
             finally:
                 # This comes last, because a cancellation at a later await
                 # would replace the errors that it raises.
@@ -523,36 +514,7 @@ class RoRConnection:
         :raises ConnectionError: If the server closes the connection,
         rejects the client, or sends an oversized message.
         """
-        header_format = Packet.HEADER_FORMAT
-        header_size = struct.calcsize(header_format)
-        while True:
-            header = await self.__read(header_size)
-
-            logger.debug('[HEAD] %s', header)
-
-            message_type, source, stream_id, size = struct.unpack(
-                header_format,
-                header
-            )
-
-            if size > RORNET_MAX_MESSAGE_LENGTH:
-                raise ConnectionError(
-                    f'Server sent an oversized message: type={message_type} '
-                    f'size={size} max={RORNET_MAX_MESSAGE_LENGTH}'
-                )
-
-            payload = await self.__read(size)
-
-            packet = Packet(message_type, source, stream_id, payload)
-
-            if not packet.has_secrets:
-                logger.debug('[RECV] %s', payload)
-
-            await self.__handle_packet(packet)
-
-            # Reading buffered data doesn't yield, so a burst of packets
-            # would hold up the heartbeat and the event listeners.
-            await asyncio.sleep(0)
+        await self._transport.read_packets(self.__handle_packet)
 
     async def __handle_packet(self, packet: Packet) -> None:
         """Call the handler of a packet, and skip the packet if that fails.
@@ -597,19 +559,6 @@ class RoRConnection:
                 packet.stream_id,
                 len(packet.payload)
             )
-
-    async def __read(self, size: int) -> bytes:
-        """Read an exact number of bytes from the server.
-
-        :param size: The number of bytes to read.
-        :return: The bytes.
-        :raises ConnectionError: If the server closes the connection
-        first.
-        """
-        try:
-            return await self._reader.readexactly(size)
-        except asyncio.IncompleteReadError as exc:
-            raise ConnectionError('Server closed the connection') from exc
 
     async def __heartbeat_loop(self) -> None:
         """The heartbeat loop. Sends a character position stream packet
@@ -684,25 +633,9 @@ class RoRConnection:
         :param payload: The payload of the message, defaults to b''.
         :param stream_id: The id of the stream that the message is for.
         """
-        await self._send(
+        await self._transport.send(
             Packet(message_type, self.unique_id, stream_id, payload)
         )
-
-    async def _send(self, packet: Packet) -> None:
-        """Sends a packet to the server.
-
-        :param packet: The packet to send.
-        """
-        async with self._writer_lock:
-            logger.debug('[SEND] %s', packet)
-
-            data = packet.pack()
-
-            if not packet.has_secrets:
-                logger.debug('[SEND] %s', data)
-
-            self._writer.write(data)
-            await self._writer.drain()
 
     @handles(MessageType.HELLO)
     async def _on_hello(self, packet: Packet) -> None:
