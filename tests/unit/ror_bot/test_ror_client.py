@@ -253,7 +253,6 @@ async def test_recordings(client: RoRClient, tmp_path: Path) -> None:
 @pytest.mark.parametrize(('text', 'expected'), [
     ('hello  there', 'hello  there'),
     ('x' * SAY_MAX_BYTES, 'x' * SAY_MAX_BYTES),
-    # The server overflows a buffer on a first word of 256 bytes or more.
     ('x' * 300, 'x' * SAY_MAX_BYTES),
     ('x' + 'é' * 200, 'x' + 'é' * 127),
     ('é' * 200, 'é' * 127),

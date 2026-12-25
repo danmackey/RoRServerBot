@@ -27,8 +27,7 @@ COMMAND_PREFIX = '>'
 
 
 SAY_MAX_BYTES = 255
-"""The most text that the server's `!say` command takes. The server cuts
-longer text, and a first word over this size overflows a buffer in it."""
+"""The most text, in bytes, that the server's `!say` command takes."""
 
 STAFF = AuthStatus.MOD | AuthStatus.ADMIN
 
