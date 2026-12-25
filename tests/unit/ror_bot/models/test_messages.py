@@ -486,8 +486,8 @@ def test_stream_register_factory(
 def test_stream_registers_do_not_share_position(data: bytes) -> None:
     first = stream_register_factory(data)
     second = stream_register_factory(data)
-    assert not isinstance(first, ChatStreamRegister)
-    assert not isinstance(second, ChatStreamRegister)
+    assert isinstance(first, ActorStreamRegister | CharacterStreamRegister)
+    assert isinstance(second, ActorStreamRegister | CharacterStreamRegister)
 
     assert first.position is not second.position
     first.position[0] = 1.5
