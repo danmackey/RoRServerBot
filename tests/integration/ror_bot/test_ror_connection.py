@@ -426,16 +426,33 @@ async def test_text_ends_at_first_null(
         assert get_problems(caplog) == []
 
 
+@pytest.mark.parametrize(('message', 'sent'), [
+    pytest.param('hello', 'hello', id='short'),
+    pytest.param('é' * 4000, 'é' * 4000, id='exact-fit'),
+    pytest.param('a' + 'é' * 4000, 'a' + 'é' * 3999, id='2-byte'),
+    pytest.param('€' * 2667, '€' * 2666, id='3-byte'),
+    pytest.param(
+        'a' + '\U0001f600' * 2000,
+        'a' + '\U0001f600' * 1999,
+        id='4-byte'
+    ),
+])
 async def test_private_chat_payload(
     server: FakeRoRServer,
-    connection: RoRConnection
+    connection: RoRConnection,
+    message: str,
+    sent: str
 ) -> None:
     async with connected(connection):
-        await connection.send_private_chat(PLAYER_UID, 'hello')
+        await connection.send_private_chat(PLAYER_UID, message)
 
         frame = await server.receive(MessageType.PRIVATE_CHAT)
         assert len(frame.payload) == 8004
-        assert frame.payload == struct.pack('<I8000s', PLAYER_UID, b'hello')
+        assert frame.payload == struct.pack(
+            '<I8000s',
+            PLAYER_UID,
+            sent.encode()
+        )
 
 
 async def test_net_quality_is_signed(

@@ -69,6 +69,7 @@ from .models import (
     WrongVersionLegacyPacket,
     WrongVersionPacket,
 )
+from .models.messages import pack_text_struct
 from .models.packets import BasePacket, UserInfoPayloadPacket
 from .user import StreamNotFoundError, User
 
@@ -1267,11 +1268,12 @@ class RoRConnection:
         """Sends a private message to a user.
 
         :param uid: The uid of the user to send the message to.
-        :param msg: The message to send.
+        :param message: The message to send. It's cut after the last
+        whole character that fits in 8000 bytes.
         """
         logger.info('[PRIV] to_uid=%d message=%r', uid, message)
 
-        payload = struct.pack('<I8000s', uid, message.encode())
+        payload = pack_text_struct('<I8000s', uid, message)
         await self._send(PrivateChatPacket(
             type=MessageType.PRIVATE_CHAT,
             source=self.unique_id,
