@@ -295,6 +295,41 @@ async def test_server_chat_emits_event(
         assert chat == (SERVER_UID, 'hello')
 
 
+@pytest.mark.parametrize(('message_type', 'event'), [
+    pytest.param(MessageType.CHAT, RoRClientEvents.CHAT, id='chat'),
+    pytest.param(
+        MessageType.PRIVATE_CHAT,
+        RoRClientEvents.PRIVATE_CHAT,
+        id='private-chat'
+    ),
+    pytest.param(
+        MessageType.GAME_CMD,
+        RoRClientEvents.GAME_CMD,
+        id='game-cmd'
+    ),
+])
+async def test_text_ends_at_first_null(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture,
+    message_type: MessageType,
+    event: RoRClientEvents
+) -> None:
+    received: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
+
+    def on_text(uid: int, text: str) -> None:
+        received.put_nowait((uid, text))
+
+    connection.on(event, on_text)
+
+    async with connected(connection):
+        await server.send(Frame(message_type, b'hi\x00\xff', PLAYER_UID))
+
+        text = await asyncio.wait_for(received.get(), timeout=5)
+        assert text == (PLAYER_UID, 'hi')
+        assert get_problems(caplog) == []
+
+
 async def test_private_chat_payload(
     server: FakeRoRServer,
     connection: RoRConnection
@@ -460,6 +495,7 @@ async def test_unknown_message_type_is_skipped(
         ),
         # Messages with a payload that the bot can't read.
         ('not-utf-8', Frame(MessageType.CHAT, b'\xff', PLAYER_UID)),
+        ('not-utf-8', Frame(MessageType.GAME_CMD, b'\xff', source=-1)),
         (
             'unknown-stream-type',
             Frame(
@@ -514,6 +550,7 @@ async def test_bad_packet_is_logged_and_skipped(
         ('empty', Frame(MessageType.CHAT, b'', PLAYER_UID)),
         ('empty', Frame(MessageType.PRIVATE_CHAT, b'', PLAYER_UID)),
         ('empty', Frame(MessageType.GAME_CMD, b'', source=-1)),
+        ('null-first', Frame(MessageType.CHAT, b'\x00hi', PLAYER_UID)),
     )
 ])
 async def test_harmless_packet_is_skipped(
