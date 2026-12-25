@@ -1,6 +1,5 @@
-from importlib import resources
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import patch
 
 import pytest
 
@@ -11,17 +10,20 @@ GUID = 'be428a3bdabde161a973cacf0b05f8db19db7348'
 TRUCK_NAMES = {'agorao.truck': 'Bus RVI Agora orange'}
 
 
-def test_truck_names_are_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    files = Mock(wraps=resources.files)
-    monkeypatch.setattr(resources, 'files', files)
+def test_truck_names_are_read_once() -> None:
     load_truck_names.cache_clear()
-
-    names = [
-        TruckFile.from_filename(load_truck_names(), filename).name
-        for filename in ('agorao.truck', 'log1.load', 'unlisted.truck')
-    ]
+    with patch.object(
+        Path,
+        'read_bytes',
+        autospec=True,
+        side_effect=Path.read_bytes
+    ) as read_bytes:
+        names = [
+            TruckFile.from_filename(load_truck_names(), filename).name
+            for filename in ('agorao.truck', 'log1.load', 'unlisted.truck')
+        ]
     assert names == ['Bus RVI Agora orange', 'Log (47T)', 'unlisted']
-    files.assert_called_once_with('ror_server_bot')
+    read_bytes.assert_called_once()
 
 
 @pytest.mark.parametrize(('stream_name', 'name', 'actor_type', 'bundle'), [
