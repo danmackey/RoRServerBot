@@ -29,8 +29,8 @@ class Vector3(BaseModel):
     def __len__(self) -> int:
         return len(Vector3.model_fields)
 
-    def __hash__(self) -> int:
-        return hash((self.x, self.y, self.z))
+    # Instances are mutable, so they can't be hashable.
+    __hash__ = None  # type: ignore[assignment]
 
     def __eq__(self, __value: object) -> bool:
         if isinstance(__value, Vector3):
