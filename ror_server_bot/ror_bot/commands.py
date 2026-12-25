@@ -94,9 +94,11 @@ def command[THandler: CommandHandler](
     """Declare a method as the handler of a chat command.
 
     The parameters are the fields of `CommandSpec`. The method itself isn't
-    changed. A `CommandRegistry` of its class finds the command.
+    changed. A `CommandRegistry` of its class finds the command. Put this
+    decorator above any others, so that the command runs them too.
 
-    :raises ValueError: If the names or limits aren't valid.
+    :raises ValueError: If the names or limits aren't valid, or the method
+    is called `_`.
     :raises TypeError: If the method already handles a command.
     """
     def decorator(func: THandler) -> THandler:
@@ -105,6 +107,11 @@ def command[THandler: CommandHandler](
                 f'{func!r} already handles a command. Use aliases to give a '
                 'command several names'
             )
+
+        # A second `_` in the class would replace the first one, and neither
+        # ruff nor mypy reports that for this name.
+        if getattr(func, '__name__', None) == '_':
+            raise ValueError(f'The handler of {name!r} needs its own name')
 
         spec = CommandSpec(
             name=name,
@@ -128,10 +135,13 @@ class CommandRegistry:
         """Collect the commands that a class declares or inherits.
 
         Create the registry at module level, below the class, so that a
-        duplicate name fails the import.
+        duplicate name fails the import. A subclass that overrides a
+        handler has to declare it again with `@command`, or the command is
+        left out.
 
         :param owner: The class with the `@command` methods.
         :raises ValueError: If two commands share a name or an alias.
+        :raises TypeError: If another decorator is above `@command`.
         """
         self._specs: list[CommandSpec] = []
         self._by_name: dict[str, CommandSpec] = {}
@@ -143,8 +153,14 @@ class CommandRegistry:
 
         for attribute in attributes.values():
             spec = getattr(attribute, _SPEC_ATTRIBUTE, None)
-            if isinstance(spec, CommandSpec):
-                self._add(spec)
+            if not isinstance(spec, CommandSpec):
+                continue
+            # `functools.wraps` copies the spec, but not the handler in it.
+            if spec.handler is not attribute:
+                raise TypeError(
+                    f'{spec.handler!r} has a decorator above `@command`'
+                )
+            self._add(spec)
 
     def _add(self, spec: CommandSpec) -> None:
         for name in map(str.lower, spec.names):

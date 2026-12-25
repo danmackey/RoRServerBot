@@ -1,3 +1,4 @@
+from functools import wraps
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
@@ -90,6 +91,14 @@ def test_command_rejects_a_second_declaration() -> None:
         command('pong', description='')(Commands._ping)
 
 
+def test_command_rejects_a_handler_without_a_name() -> None:
+    async def _(self: Any, ctx: CommandContext) -> None:
+        """Do nothing"""
+
+    with pytest.raises(ValueError, match='needs its own name'):
+        command('test', description='')(_)
+
+
 @pytest.mark.parametrize(('kwargs', 'message'), [
     pytest.param({'name': ''}, 'one word', id='empty name'),
     pytest.param({'name': 'move bot'}, 'one word', id='two words'),
@@ -120,25 +129,45 @@ def test_max_args_can_be_unlimited() -> None:
     assert spec.max_args is None
 
 
-@pytest.mark.parametrize(('name', 'aliases'), [
-    pytest.param('ping', (), id='name and name'),
-    pytest.param('PING', (), id='different case'),
-    pytest.param('afk', (), id='name and alias'),
-    pytest.param('test', ('ping',), id='alias and name'),
-    pytest.param('test', ('afk',), id='alias and alias'),
-    pytest.param('test', ('test',), id='own alias'),
+@pytest.mark.parametrize(('name', 'aliases', 'used_by'), [
+    pytest.param('ping', (), '_ping', id='name and name'),
+    pytest.param('PING', (), '_ping', id='different case'),
+    pytest.param('afk', (), '_status', id='name and alias'),
+    pytest.param('test', ('ping',), '_ping', id='alias and name'),
+    pytest.param('test', ('afk',), '_status', id='alias and alias'),
+    pytest.param('test', ('test',), '_duplicate', id='own alias'),
 ])
 def test_registry_rejects_duplicates(
     name: str,
-    aliases: tuple[str, ...]
+    aliases: tuple[str, ...],
+    used_by: str
 ) -> None:
     class Duplicate(Commands):
         @command(name, aliases=aliases, description='')
         async def _duplicate(self, ctx: CommandContext) -> None:
             """Do nothing"""
 
-    with pytest.raises(ValueError, match=r'_duplicate.* already used by'):
+    message = rf'_duplicate.* already used by .*\.{used_by} '
+    with pytest.raises(ValueError, match=message):
         CommandRegistry(Duplicate)
+
+
+def test_registry_rejects_a_decorator_above_command() -> None:
+    def outer(func: Any) -> Any:
+        @wraps(func)
+        async def wrapper(*args: Any) -> None:
+            await func(*args)
+
+        return wrapper
+
+    class Wrapped:
+        @outer
+        @command('test', description='')
+        async def _test(self, ctx: CommandContext) -> None:
+            """Do nothing"""
+
+    with pytest.raises(TypeError, match='decorator above'):
+        CommandRegistry(Wrapped)
 
 
 def test_subclass_overrides_a_command() -> None:
