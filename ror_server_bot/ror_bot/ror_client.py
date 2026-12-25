@@ -20,6 +20,7 @@ from .enums import AuthStatus, Color, RoRClientEvents
 from .models import Vector3
 from .ror_connection import ConnectionRejectedError, RoRConnection
 from .stream_recorder import StreamRecorder
+from .user import User
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +138,7 @@ class RoRClient:
 
         self.server.on(RoRClientEvents.FRAME_STEP, self._on_frame_step)
         self.server.on(RoRClientEvents.CHAT, self._on_chat)
+        self.server.on(RoRClientEvents.USER_LEAVE, self._on_user_leave)
 
     @property
     def auth_status(self) -> AuthStatus:
@@ -202,6 +204,9 @@ class RoRClient:
 
     async def _on_chat(self, uid: int, msg: str) -> None:
         await self._dispatcher.dispatch(uid, msg)
+
+    def _on_user_leave(self, uid: int, _: User) -> None:
+        self._dispatcher.forget_user(uid)
 
     @command(
         'help',

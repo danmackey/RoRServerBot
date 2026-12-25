@@ -2,6 +2,10 @@
 
 import asyncio
 import logging
+import math
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .commands import (
@@ -11,6 +15,7 @@ from .commands import (
     CommandSpec,
     InvalidArgumentsError,
 )
+from .enums import AuthStatus
 from .ror_connection import SERVER_UID, UserNotFoundError
 from .user import User
 
@@ -22,6 +27,21 @@ logger = logging.getLogger(__name__)
 REPLY_DELAY_SEC = 0.2
 """How long to wait before running a command, to give the impression that
 the bot is typing the response."""
+
+DEFAULT_COOLDOWN_SEC = 2.0
+"""How long a player has to wait after a command that doesn't set its own
+cooldown."""
+
+COOLDOWN_EXEMPT = AuthStatus.MOD | AuthStatus.ADMIN
+
+
+@dataclass
+class _Cooldown:
+    """The wait of one player, which covers all commands."""
+
+    ends_at: float
+    is_warned: bool = False
+    """Whether the player was already told to slow down."""
 
 
 def _is_allowed(user: User, spec: CommandSpec) -> bool:
@@ -41,7 +61,8 @@ class CommandDispatcher:
         self,
         client: 'RoRClient',
         registry: CommandRegistry,
-        prefix: str
+        prefix: str,
+        clock: Callable[[], float] = time.monotonic
     ) -> None:
         """Create a dispatcher, the only caller of command handlers.
 
@@ -50,14 +71,17 @@ class CommandDispatcher:
         :param registry: The commands of the client's class.
         :param prefix: The text that a chat line has to start with to be a
         command.
+        :param clock: Returns the time in seconds, for the cooldowns.
         """
         self._client = client
         self._registry = registry
         self._prefix = prefix
+        self._clock = clock
+        self._cooldowns: dict[int, _Cooldown] = {}
 
     async def dispatch(self, uid: int, message: str) -> None:
         """Run a chat line if it is a command. Each error is answered with
-        one reply.
+        one reply. During a cooldown, only the first command gets a reply.
 
         :param uid: The uid of the sender. The server and unknown users
         can't run commands.
@@ -80,6 +104,46 @@ class CommandDispatcher:
             logger.info('[CMD] Refused uid=%d %r: %r', uid, message, exc)
             await self._client.send_error_reply(uid, str(exc))
 
+    def forget_user(self, uid: int) -> None:
+        """Drop what is stored about a player who left.
+
+        :param uid: The uid of the player.
+        """
+        self._cooldowns.pop(uid, None)
+
+    def _start_cooldown(self, user: User, spec: CommandSpec) -> bool:
+        """Start the cooldown of a command, unless the player still has to
+        wait for an earlier one.
+
+        :param user: The player who called the command.
+        :param spec: The command.
+        :return: Whether the command can run. If not, the player was already
+        told to slow down.
+        :raises CommandError: If the player has to wait and wasn't told yet.
+        """
+        if user.auth_status.has_any(COOLDOWN_EXEMPT):
+            return True
+
+        now = self._clock()
+        cooldown = self._cooldowns.get(user.unique_id)
+
+        if cooldown is None or now >= cooldown.ends_at:
+            seconds = (
+                DEFAULT_COOLDOWN_SEC if spec.cooldown is None
+                else spec.cooldown
+            )
+            self._cooldowns[user.unique_id] = _Cooldown(now + seconds)
+            return True
+
+        if cooldown.is_warned:
+            return False
+
+        cooldown.is_warned = True
+        raise CommandError(
+            'Slow down! Seconds until your next command: '
+            f'{math.ceil(cooldown.ends_at - now)}'
+        )
+
     async def _run(self, user: User, message: str) -> None:
         """Check a command and call its handler.
 
@@ -98,6 +162,11 @@ class CommandDispatcher:
 
         name = name.lower()
         logger.info('[CMD] uid=%d cmd=%r args=%s', user.unique_id, name, args)
+
+        # Failed calls count too, because they also get a reply.
+        if not self._start_cooldown(user, spec):
+            logger.debug('[CMD] Ignored uid=%d, cooldown', user.unique_id)
+            return
 
         if not _is_allowed(user, spec):
             raise CommandError('You do not have permission to do that')

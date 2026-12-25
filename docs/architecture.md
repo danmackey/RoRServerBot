@@ -21,7 +21,7 @@ These are outside the goal:
 | `RoRConnection` | Socket, handshake, reader loop, heartbeat, users, streams, statistics, and the bot's character |
 | `RoRClient` | Chat command handlers and announcements for one server |
 | `CommandRegistry` | Finds the `@command(...)` methods of `RoRClient`, with their usage, permission, and argument limits |
-| `CommandDispatcher` | Checks permissions and arguments, calls the command's handler, and answers errors |
+| `CommandDispatcher` | Checks cooldowns, permissions, and arguments, calls the command's handler, and answers errors |
 | `StreamRecorder` | Recording and playback |
 | `ror_bot/models/` | Packets, message structs, and stream data |
 | `config/` | Config models and file parsers |
