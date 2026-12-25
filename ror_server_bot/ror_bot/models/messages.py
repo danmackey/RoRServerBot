@@ -1,10 +1,11 @@
 import logging
 import re
 import struct
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import Annotated, Any, ClassVar, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler
+from pydantic_core import core_schema
 
 from ror_server_bot import RORNET_VERSION
 from ror_server_bot.logging import pformat
@@ -26,21 +27,65 @@ from .vector import Vector3
 logger = logging.getLogger(__name__)
 
 
-def c_string_validator(*fields: str) -> Callable[[Any], Any]:
-    """A validator that ends the provided fields at the first null
-    character.
+class WireType:
+    """Marks a field as part of its message's wire format."""
 
-    It runs before the bytes are decoded, because the bytes after the
-    null character can be anything. Invalid UTF-8 is replaced, because
-    the server can cut a long name in the middle of a character.
+    def __init__(self, struct_format: str) -> None:
+        """Creates a wire type.
+
+        :param struct_format: The struct format of the field, without a byte
+        order.
+        """
+        self.struct_format = struct_format
+
+
+class CString(WireType):
+    """A text field with a fixed size, padded with null characters.
+
+    The text ends at the first null character. That is applied before the
+    bytes are decoded, because the bytes after it can be anything. Invalid
+    UTF-8 is replaced, because the server can cut a long name in the middle
+    of a character.
     """
+
+    def __init__(self, size: int) -> None:
+        """Creates a text field.
+
+        :param size: The size of the field in bytes. A `str` can't have more
+        characters than that.
+        """
+        super().__init__(f'{size}s')
+        self.__size = size
+
+    def __get_pydantic_core_schema__(
+        self,
+        source: Any,
+        handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_before_validator_function(
+            self.__end_at_null,
+            core_schema.str_schema(max_length=self.__size)
+            if source is str else handler(source)
+        )
+
+    @staticmethod
     def __end_at_null(v: Any) -> Any:
         if isinstance(v, bytes):
             return v.split(b'\x00', 1)[0].decode(errors='replace')
         if isinstance(v, str):
             return v.split('\x00', 1)[0]
         return v
-    return field_validator(*fields, mode='before')(__end_at_null)
+
+
+INT32 = WireType('i')
+UINT32 = WireType('I')
+FLOAT32 = WireType('f')
+BOOL = WireType('?')
+VECTOR3 = WireType('3f')
+
+Int32 = Annotated[int, INT32]
+UInt32 = Annotated[int, UINT32]
+Float32 = Annotated[float, FLOAT32]
 
 
 def pack_text_struct(struct_format: str, *values: Any) -> bytes:
@@ -63,8 +108,31 @@ def pack_text_struct(struct_format: str, *values: Any) -> bytes:
 
 
 class Message(BaseModel):
+    """A struct on the wire.
+
+    The fields that have a `WireType` are the members of the struct, in
+    order. Other fields aren't on the wire.
+    """
+
     STRUCT_FORMAT: ClassVar[str]
-    """The struct format of the object."""
+    """The struct format of the object, derived from its fields."""
+
+    WIRE_FIELDS: ClassVar[tuple[str, ...]] = ()
+    """The names of the fields that are on the wire."""
+
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+        super().__pydantic_init_subclass__(**kwargs)
+        formats = {
+            name: wire_type.struct_format
+            for name, field in cls.model_fields.items()
+            for wire_type in field.metadata
+            if isinstance(wire_type, WireType)
+        }
+        # A subclass can also declare the format itself, as `BasePacket` does.
+        if formats:
+            cls.STRUCT_FORMAT = '<' + ''.join(formats.values())
+            cls.WIRE_FIELDS = tuple(formats)
 
     @classmethod
     def calc_size(cls) -> int:
@@ -80,9 +148,9 @@ class Message(BaseModel):
         """
         return cls.model_validate(
             dict(zip(
-                cls.model_fields.keys(),
+                cls.WIRE_FIELDS,
                 struct.unpack(cls.STRUCT_FORMAT, data),
-                strict=False
+                strict=True
             ))
         )
 
@@ -99,103 +167,49 @@ class Message(BaseModel):
         """
         return pack_text_struct(
             self.STRUCT_FORMAT,
-            *self.model_dump().values(),
+            *(getattr(self, name) for name in self.WIRE_FIELDS),
         )
 
 
 class ServerInfo(Message):
-    STRUCT_FORMAT: ClassVar[str] = '<20s128s128s?4096s'
-    """The struct format of the server info data.
-    ```
-    20s: protocol_version
-    128s: terrain_name
-    128s: server_name
-    ?: has_password
-    4096s: motd
-    ```
-    """
-
-    protocol_version: str = Field(default=RORNET_VERSION, max_length=20)
+    protocol_version: Annotated[str, CString(20)] = RORNET_VERSION
     """The protocol version of the server."""
-    terrain_name: str = Field(default='', max_length=128)
+    terrain_name: Annotated[str, CString(128)] = ''
     """The name of the terrain."""
-    server_name: str = Field(default='', max_length=128)
+    server_name: Annotated[str, CString(128)] = ''
     """The name of the server."""
-    has_password: bool = False
+    has_password: Annotated[bool, BOOL] = False
     """Whether the server has a password."""
-    motd: str = Field(default='', max_length=4096)
+    motd: Annotated[str, CString(4096)] = ''
     """Message of the Day (.motd file contents)."""
-
-    # validators
-    _strip_null_character = c_string_validator(
-        'protocol_version',
-        'terrain_name',
-        'server_name',
-        'motd',
-    )
-
-    @classmethod
-    def from_bytes(cls, data: bytes) -> Self:
-        """Creates a server info from the bytes.
-
-        :param data: The bytes to create the server info from.
-        :return: The server info created from the bytes.
-        """
-        return super().from_bytes(data)
-
-    def pack(self) -> bytes:
-        """Packs the server info into bytes.
-
-        :return: The server info packed into bytes.
-        """
-        return super().pack()
 
 
 class UserInfo(Message):
-    STRUCT_FORMAT: ClassVar[str] = '<Iiii40s40s40s10s10s25s40s10s128s'
-    """The struct format of the user info data.
-    ```
-    I: uid
-    i: auth_status
-    i: slot_num
-    i: color_idx
-    40s: username
-    40s: token
-    40s: server_password
-    10s: language
-    10s: client_name
-    25s: client_version
-    40s: client_guid
-    10s: session_type
-    128s: session_options
-    ```
-    """
-
     # A validation error would otherwise show the token or the password.
     model_config = ConfigDict(hide_input_in_errors=True)
 
-    unique_id: int = Field(default=0, ge=0)
+    unique_id: UInt32 = Field(default=0, ge=0)
     """The unique id of the user (set by the server)."""
-    auth_status: AuthStatus
+    auth_status: Annotated[AuthStatus, INT32]
     """The authentication status of the user (set by the server)."""
-    slot_num: int = -1
+    slot_num: Int32 = -1
     """The slot number the user occupies in the server (set by the
     server)."""
-    color_num: int = -1
+    color_num: Int32 = -1
     """The color number of the user (set by the server)."""
-    username: str = Field(max_length=40)
-    user_token: str = Field(max_length=40)
-    server_password: str = Field(max_length=40)
-    language: str = Field(max_length=10)
+    username: Annotated[str, CString(40)]
+    user_token: Annotated[str, CString(40)]
+    server_password: Annotated[str, CString(40)]
+    language: Annotated[str, CString(10)]
     """The language of the user (e.g. "de-DE" or "en-US")."""
-    client_name: str = Field(max_length=10)
+    client_name: Annotated[str, CString(10)]
     """The name and version of the client."""
-    client_version: str = Field(max_length=25)
+    client_version: Annotated[str, CString(25)]
     """The version of the client (e.g. "2022.12")."""
-    client_guid: str = Field(max_length=40)
-    session_type: str = Field(max_length=10)
+    client_guid: Annotated[str, CString(40)]
+    session_type: Annotated[str, CString(10)]
     """The requested session type (e.g. "normal" "bot" "rcon")"""
-    session_options: str = Field(max_length=128)
+    session_options: Annotated[str, CString(128)]
     """Reserved for future options."""
 
     def __repr_args__(self) -> Iterable[tuple[str | None, Any]]:
@@ -215,107 +229,30 @@ class UserInfo(Message):
             return colors[self.color_num].value
         return Color.WHITE.value
 
-    # validators
-    _strip_nulls = c_string_validator(
-        'username',
-        'user_token',
-        'server_password',
-        'language',
-        'client_name',
-        'client_version',
-        'client_guid',
-        'session_type',
-        'session_options',
-    )
 
-    @classmethod
-    def from_bytes(cls, data: bytes) -> Self:
-        """Creates a user info from the bytes.
-
-        :param data: The bytes to create the user info from.
-        :return: The user info created from the bytes.
-        """
-        return super().from_bytes(data)
-
-    def pack(self) -> bytes:
-        """Packs the user info into bytes.
-
-        :return: The user info packed into bytes.
-        """
-        return super().pack()
-
-
-class BaseStreamRegister(BaseModel):
-    STRUCT_FORMAT: ClassVar[str] = '<iiii128s'
-    """The struct format of the stream register data.
-    ```
-    i: type
-    i: status
-    i: origin_source_id
-    i: origin_stream_id
-    128s: name
-    ```
-    """
-
-    type: StreamType
-    status: int
-    origin_source_id: int
-    origin_stream_id: int
-    name: str = Field(max_length=128)
+class BaseStreamRegister(Message):
+    type: Annotated[StreamType, INT32]
+    status: Int32
+    origin_source_id: Int32
+    origin_stream_id: Int32
+    name: Annotated[str, CString(128)]
     """The name of the stream."""
 
-    _strip_name_nulls = c_string_validator('name')
 
-
-class GenericStreamRegister(Message, BaseStreamRegister):
-    STRUCT_FORMAT: ClassVar[str] = (BaseStreamRegister.STRUCT_FORMAT + '128s')
-    """The struct format of the generic stream register data.
-    ```
-    i: type
-    i: status
-    i: origin_source_id
-    i: origin_stream_id
-    128s: name
-    128s: reg_data
-    ```
-    """
-
-    type: Literal[StreamType.CHAT, StreamType.CHARACTER, StreamType.AI]
-    reg_data: str = Field(max_length=128)
-
-    _strip_nulls = c_string_validator('reg_data')
-
-    @classmethod
-    def from_bytes(cls, data: bytes) -> Self:
-        """Creates a stream register from the bytes.
-
-        :param data: The bytes to create the stream register from.
-        :return: The stream register created from the bytes.
-        """
-        return super().from_bytes(data)
-
-    def pack(self) -> bytes:
-        """Packs the stream register into bytes.
-
-        :return: The stream register packed into bytes.
-        """
-        return pack_text_struct(
-            self.STRUCT_FORMAT,
-            self.type,
-            self.status,
-            self.origin_source_id,
-            self.origin_stream_id,
-            self.name,
-            self.reg_data,
-        )
+class GenericStreamRegister(BaseStreamRegister):
+    type: Annotated[
+        Literal[StreamType.CHAT, StreamType.CHARACTER, StreamType.AI],
+        INT32
+    ]
+    reg_data: Annotated[str, CString(128)]
 
 
 class ChatStreamRegister(GenericStreamRegister):
-    type: Literal[StreamType.CHAT]
+    type: Annotated[Literal[StreamType.CHAT], INT32]
 
 
 class CharacterStreamRegister(GenericStreamRegister):
-    type: Literal[StreamType.CHARACTER]
+    type: Annotated[Literal[StreamType.CHARACTER], INT32]
 
     position: Vector3 = Field(default_factory=Vector3)
     """The position of the character in meters."""
@@ -324,33 +261,16 @@ class CharacterStreamRegister(GenericStreamRegister):
 
 
 class AIStreamRegister(GenericStreamRegister):
-    type: Literal[StreamType.AI]
+    type: Annotated[Literal[StreamType.AI], INT32]
 
 
-class ActorStreamRegister(Message, BaseStreamRegister):
-    STRUCT_FORMAT: ClassVar[str] = (
-        BaseStreamRegister.STRUCT_FORMAT + 'ii60s60s'
-    )
-    """The struct format of the actor stream register data.
-    ```
-    i: type
-    i: status
-    i: origin_source_id
-    i: origin_stream_id
-    128s: name
-    i: buffer_size
-    i: timestamp
-    60s: skin
-    60s: section_config
-    ```
-    """
-
-    type: Literal[StreamType.ACTOR]
-    status: ActorStreamStatus
-    buffer_size: int
-    timestamp: int
-    skin: str = Field(max_length=60)
-    section_config: str = Field(max_length=60)
+class ActorStreamRegister(BaseStreamRegister):
+    type: Annotated[Literal[StreamType.ACTOR], INT32]
+    status: Annotated[ActorStreamStatus, INT32]
+    buffer_size: Int32
+    timestamp: Int32
+    skin: Annotated[str, CString(60)]
+    section_config: Annotated[str, CString(60)]
 
     actor_type: ActorType | None = None
     """The type of the actor (parsed from the actor filename)."""
@@ -359,41 +279,6 @@ class ActorStreamRegister(Message, BaseStreamRegister):
     """The position of the actor in meters."""
     rotation: float = 0.0
     """The rotation of the actor in radians."""
-
-    _strip_nulls = c_string_validator('skin', 'section_config')
-
-    @classmethod
-    def from_bytes(cls, data: bytes) -> Self:
-        """Creates a stream register from the bytes.
-
-        :param data: The bytes to create the stream register from.
-        :return: The stream register created from the bytes.
-        """
-        return cls.model_validate(
-            dict(zip(
-                cls.model_fields.keys(),
-                struct.unpack(cls.STRUCT_FORMAT, data),
-                strict=False
-            ))
-        )
-
-    def pack(self) -> bytes:
-        """Packs the stream register into bytes.
-
-        :return: The stream register packed into bytes.
-        """
-        return pack_text_struct(
-            self.STRUCT_FORMAT,
-            self.type,
-            self.status,
-            self.origin_source_id,
-            self.origin_stream_id,
-            self.name,
-            self.buffer_size,
-            self.timestamp,
-            self.skin,
-            self.section_config,
-        )
 
 
 StreamRegister = Annotated[
@@ -424,29 +309,12 @@ def stream_register_factory(data: bytes) -> StreamRegister:
 
 
 class CharacterPositionStreamData(Message):
-    STRUCT_FORMAT: ClassVar[str] = '<i3fff10s'
-    """The struct format of the character position stream data.
-    ```
-    i: command
-    3f: position
-    f: rotation
-    f: animation_time
-    10s: animation_mode
-    ```
-    """
-
-    command: Literal[CharacterCommand.POSITION]
-    position: Vector3
-    rotation: float
+    command: Annotated[Literal[CharacterCommand.POSITION], INT32]
+    position: Annotated[Vector3, VECTOR3]
+    rotation: Float32
     """The rotation in radians."""
-    animation_time: float
-    animation_mode: CharacterAnimation
-
-    @field_validator('animation_mode', mode='before')
-    def __strip_null_character(cls, v: Any) -> Any:
-        if isinstance(v, bytes):
-            return v.split(b'\x00', 1)[0].decode()
-        return v
+    animation_time: Float32
+    animation_mode: Annotated[CharacterAnimation, CString(10)]
 
     @classmethod
     def from_bytes(cls, data: bytes) -> Self:
@@ -483,75 +351,14 @@ class CharacterPositionStreamData(Message):
 
 
 class CharacterAttachStreamData(Message):
-    STRUCT_FORMAT: ClassVar[str] = '<iiii'
-    """The struct format of the character attach stream data.
-    ```
-    i: command
-    i: source_id
-    i: stream_id
-    i: position
-    ```
-    """
-
-    command: Literal[CharacterCommand.ATTACH]
-    source_id: int
-    stream_id: int
-    position: int
-
-    @classmethod
-    def from_bytes(cls, data: bytes) -> Self:
-        """Creates a character attach from the bytes.
-
-        :param data: The bytes to create the character attach from.
-        :return: The character attach created from the bytes.
-        """
-        return cls.model_validate(
-            dict(zip(
-                cls.model_fields.keys(),
-                struct.unpack(cls.STRUCT_FORMAT, data),
-                strict=True
-            ))
-        )
-
-    def pack(self) -> bytes:
-        """Packs the character attach into bytes.
-
-        :return: The character attach packed into bytes.
-        """
-        return struct.pack(
-            self.STRUCT_FORMAT,
-            self.command,
-            self.source_id,
-            self.stream_id,
-            self.position,
-        )
+    command: Annotated[Literal[CharacterCommand.ATTACH], INT32]
+    source_id: Int32
+    stream_id: Int32
+    position: Int32
 
 
 class CharacterDetachStreamData(Message):
-    STRUCT_FORMAT: ClassVar[str] = '<i'
-    """The struct format of the character detach stream data.
-    ```
-    i: command
-    ```
-    """
-
-    command: Literal[CharacterCommand.DETACH]
-
-    @classmethod
-    def from_bytes(cls, data: bytes) -> Self:
-        """Creates a character detach from the bytes.
-
-        :param data: The bytes to create the character detach from.
-        :return: The character detach created from the bytes.
-        """
-        return super().from_bytes(data)
-
-    def pack(self) -> bytes:
-        """Packs the character detach into bytes.
-
-        :return: The character detach packed into bytes.
-        """
-        return super().pack()
+    command: Annotated[Literal[CharacterCommand.DETACH], INT32]
 
 
 # TODO: Add support for node_data, wheel_data, and animation_key_states
@@ -564,37 +371,22 @@ m_net_node_compression. The node_data includes camera nodes.
 
 
 class ActorStreamData(Message):
-    STRUCT_FORMAT: ClassVar[str] = '<ifffifffII3f'
-    """The struct format of the vehicle state data.
-    ```
-    i: time
-    f: engine_speed
-    f: engine_force
-    f: engine_clutch
-    i: engine_gear
-    f: steering
-    f: brake
-    f: wheel_speed
-    I: flag_mask
-    I: light_mask
-    3f: position
-    Xs: node_data
-    ```
-    """
-
-    time: int
+    time: Int32
     """Time in milliseconds."""
-    engine_rpm: float
-    engine_accerlation: float
-    engine_clutch: float
-    engine_gear: int
-    steering: float
-    brake: float
-    wheel_speed: float
-    flag_mask: NetMask
-    light_mask: LightMask
-    position: Vector3
+    engine_speed: Float32
+    """The engine speed in RPM."""
+    engine_force: Float32
+    """The engine acceleration."""
+    engine_clutch: Float32
+    engine_gear: Int32
+    steering: Float32
+    brake: Float32
+    wheel_speed: Float32
+    flag_mask: Annotated[NetMask, UINT32]
+    light_mask: Annotated[LightMask, UINT32]
+    position: Annotated[Vector3, VECTOR3]
     node_data: bytes
+    """The rest of the message, which has no fixed size."""
 
     @classmethod
     def from_bytes(cls, data: bytes) -> Self:
@@ -626,8 +418,8 @@ class ActorStreamData(Message):
         return struct.pack(
             f'{self.STRUCT_FORMAT}{len(self.node_data)}s',
             self.time,
-            self.engine_rpm,
-            self.engine_accerlation,
+            self.engine_speed,
+            self.engine_force,
             self.engine_clutch,
             self.engine_gear,
             self.steering,

@@ -308,6 +308,34 @@ async def test_plays_old_recording(recordings: Path, connection: Mock) -> None:
     assert path.read_bytes() == contents
 
 
+def test_loads_previous_format_version(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    path = recordings / 'old.rec'
+    save_recording(path)
+    data = json.loads(path.read_bytes())
+    assert data['version'] == '0.2.0'
+    path.write_text(json.dumps(data | {'version': '0.1.0'}))
+
+    assert Recording.load('old.rec', connection).frames == [b'frame']
+
+
+@pytest.mark.parametrize('version', ['0.0.9', '0.3.0', None])
+def test_rejects_other_format_version(
+    recordings: Path,
+    connection: Mock,
+    version: str | None
+) -> None:
+    path = recordings / 'other.rec'
+    save_recording(path)
+    data = json.loads(path.read_bytes())
+    path.write_text(json.dumps(data | {'version': version}))
+
+    with pytest.raises(StreamRecordingError, match='VERSION_MISMATCH'):
+        Recording.load('other.rec', connection)
+
+
 @pytest.mark.parametrize(('old', 'new'), [
     # A secret that is too long
     (TOKEN, TOKEN * 5),
