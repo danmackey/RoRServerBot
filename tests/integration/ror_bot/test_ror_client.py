@@ -154,6 +154,7 @@ async def test_server_cannot_run_commands(server: FakeRoRServer) -> None:
     (AuthStatus.NONE, False),
     (AuthStatus.RANKED, False),
     (AuthStatus.BOT, False),
+    (AuthStatus.BANNED, False),
     (AuthStatus.ADMIN, True),
     (AuthStatus.MOD, True),
     (AuthStatus.ADMIN | AuthStatus.RANKED, True),

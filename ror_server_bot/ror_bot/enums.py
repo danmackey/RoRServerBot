@@ -81,7 +81,7 @@ class AuthStatus(IntFlag):
         """Check whether at least one of the required flags is set.
 
         :param required: The flags to look for. With `NONE`, the result is
-        always `False`.
+        always `False`, so `NONE` can't stand for "no permission needed".
         :return: Whether any of the flags is set.
         """
         return bool(self & required)

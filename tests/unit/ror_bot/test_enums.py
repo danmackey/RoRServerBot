@@ -17,6 +17,10 @@ def test_has_any(auth: AuthStatus, expected: bool) -> None:
     assert auth.has_any(AuthStatus.MOD | AuthStatus.ADMIN) is expected
 
 
+def test_has_any_of_none() -> None:
+    assert not AuthStatus.ADMIN.has_any(AuthStatus.NONE)
+
+
 @pytest.mark.parametrize(('auth', 'expected'), [
     (AuthStatus.NONE, ''),
     (AuthStatus.RANKED, 'R'),
