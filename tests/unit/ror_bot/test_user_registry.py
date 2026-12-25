@@ -1,3 +1,6 @@
+import time
+from datetime import datetime
+
 import pytest
 
 from ror_server_bot.ror_bot.enums import AuthStatus
@@ -44,6 +47,14 @@ def get_distances(stats: GlobalStats) -> tuple[float, float, float, float]:
     )
 
 
+def wait_for_clock() -> datetime:
+    """Wait until the clock shows a later time, and return that time"""
+    start = datetime.now()
+    while (now := datetime.now()) <= start:
+        time.sleep(0.001)
+    return now
+
+
 @pytest.fixture
 def users() -> UserRegistry:
     """A registry with two users"""
@@ -87,12 +98,15 @@ def test_add_keeps_user_with_same_uid(users: UserRegistry) -> None:
 def test_update_replaces_only_the_info(users: UserRegistry) -> None:
     user = users[1]
     set_distances(users, 1, 1)
+    online_since = user.stats.online_since
+    wait_for_clock()
 
     users.update(make_info(1, 'renamed'))
 
     assert users[1] is user
     assert user.username == 'renamed'
     assert user.stats.meters_walked == 3
+    assert user.stats.online_since == online_since
     assert users.stats.user_count == 2
 
 
@@ -119,15 +133,37 @@ def test_delete_adds_statistics_to_the_total(users: UserRegistry) -> None:
     assert users.stats.user_count == 2
 
 
+def test_connection_time_starts_when_the_user_joins() -> None:
+    users = UserRegistry()
+    before_first = wait_for_clock()
+    users.add(make_info(1, 'first'))
+    after_first = wait_for_clock()
+    users.add(make_info(2, 'second'))
+    after_second = datetime.now()
+
+    first = users[1].stats.online_since
+    second = users[2].stats.online_since
+    assert before_first <= first < after_first <= second <= after_second
+
+    before_leave = wait_for_clock()
+    users.delete(1)
+    after_leave = datetime.now()
+
+    [connection_time] = users.stats.connection_times
+    assert before_leave - first <= connection_time <= after_leave - first
+
+
 def test_rejoined_user_starts_fresh(users: UserRegistry) -> None:
     user = users[1]
     set_distances(users, 1, 1)
     users.delete(1)
+    rejoined_after = wait_for_clock()
 
     users.add(make_info(1, 'first'))
 
     assert users[1] is not user
     assert users[1].stats.meters_walked == 0
+    assert users[1].stats.online_since >= rejoined_after
     assert users.stats.meters_walked == 3
     assert users.stats.usernames == {'first', 'second'}
     assert users.stats.user_count == 3
