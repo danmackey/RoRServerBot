@@ -172,32 +172,36 @@ async def test_rejection_reaches_caller(
     assert not connection.is_connected
 
 
-async def test_rejection_then_close_does_not_cancel_caller() -> None:
-    async def reject(
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter
-    ) -> None:
-        await reader.readexactly(16 + len(RORNET_VERSION))
-        writer.write(Frame(MessageType.WRONG_VERSION).pack())
-        writer.close()
+@pytest.mark.parametrize('attribute', ['hello_reply', 'user_info_reply'])
+async def test_rejection_then_close_does_not_cancel_caller(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    attribute: str
+) -> None:
+    setattr(server, attribute, Frame(MessageType.WRONG_VERSION))
 
-    async with await asyncio.start_server(reject, '127.0.0.1', 0) as server:
-        host, port = server.sockets[0].getsockname()
-        connection = RoRConnection(
-            username='bot',
-            user_token='',
-            password='',
-            host=host,
-            port=port,
-        )
-        with pytest.raises(ConnectionRejectedError, match='Wrong version'):
-            await connection.__aenter__()
+    with pytest.raises(ConnectionRejectedError, match='Wrong version'):
+        await connection.__aenter__()
 
-        # Give the reader time to notice that the connection closed.
-        await asyncio.sleep(0.2)
+    await server.stop()
+    # Give the reader time to notice that the connection closed.
+    await asyncio.sleep(0.2)
 
-        # Lets the server stop. Remove this when #24 closes the connection.
-        connection._writer.close()
+
+async def test_rejection_after_handshake_ends_connection(
+    server: FakeRoRServer,
+    connection: RoRConnection
+) -> None:
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(ConnectionRejectedError, match='RoR Client is banned')
+    ):
+        async with connected(connection):
+            await server.send(Frame(MessageType.BANNED))
+            await asyncio.sleep(5)
+
+
+async def test_default_handshake_timeout(connection: RoRConnection) -> None:
+    assert connection._handshake_timeout == 5
 
 
 async def test_chat_packet_emits_event(
