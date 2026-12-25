@@ -90,6 +90,10 @@ class UnexpectedMessageError(Exception):
         super().__init__(*args)
 
 
+class ConnectionRejectedError(ConnectionError):
+    """Raised when the server refuses to let the client join."""
+
+
 class UserNotFoundError(Exception):
     """Raised when a user is not found."""
 
@@ -115,7 +119,8 @@ class RoRConnection:
         password: str,
         host: str,
         port: int,
-        heartbeat_interval: float = 1.0
+        heartbeat_interval: float = 1.0,
+        handshake_timeout: float = 5.0
     ) -> None:
         """Creates a new RoRConnection object. This object should be used
         with the async with statement.
@@ -133,6 +138,8 @@ class RoRConnection:
         :param port: The port the server is running on.
         :param heartbeat_interval: The interval, in seconds, to send
         heartbeat packets to the server, defaults to 10.0.
+        :param handshake_timeout: The time, in seconds, to wait for each
+        of the server's replies while connecting, defaults to 5.0.
         """
         self._connect_time: datetime
 
@@ -153,6 +160,8 @@ class RoRConnection:
         self._stream_id = 10  # stream ids under 10 are reserved
         self._is_connected = False
         self._heartbeat_interval = heartbeat_interval
+        self._handshake_timeout = handshake_timeout
+        self._pending_replies: dict[MessageType, asyncio.Future[None]] = {}
 
         self._users: dict[int, User] = {}
         self._global_stats = GlobalStats()
@@ -366,37 +375,86 @@ class RoRConnection:
 
         self._server_info = None
 
-        await self._send(
+        await self.__send_and_wait(
             HelloPacket(
                 type=MessageType.HELLO,
                 source=0,  # we do not have a unique id yet
                 stream_id=self._stream_id,
                 size=len(RORNET_VERSION),
                 payload=RORNET_VERSION.encode()
-            )
+            ),
+            reply_type=MessageType.HELLO
         )
-
-        while True:
-            if self._server_info is not None:
-                break
-            await asyncio.sleep(0.1)
 
     async def __send_welcome(self) -> None:
         logger.info('Sending User Info: %s', self._user_info)
 
         payload = self._user_info.pack()
-        await self._send(UserInfoPacket(
-            type=MessageType.USER_INFO,
-            source=self.unique_id,
-            stream_id=self._stream_id,
-            size=len(payload),
-            payload=payload
-        ))
+        await self.__send_and_wait(
+            UserInfoPacket(
+                type=MessageType.USER_INFO,
+                source=self.unique_id,
+                stream_id=self._stream_id,
+                size=len(payload),
+                payload=payload
+            ),
+            reply_type=MessageType.WELCOME
+        )
 
-        while True:
-            if self._user_info.color_num != -1:
-                break
-            await asyncio.sleep(0.1)
+    async def __send_and_wait(
+        self,
+        packet: Packet,
+        reply_type: MessageType
+    ) -> None:
+        """Send a handshake packet and wait until its reply is handled.
+
+        :param packet: The packet to send.
+        :param reply_type: The type of the reply that accepts the client.
+        :raises ConnectionRejectedError: If the server rejects the
+        client.
+        :raises ConnectionError: If the server doesn't reply in time.
+        """
+        reply: asyncio.Future[None] = asyncio.Future()
+        self._pending_replies[reply_type] = reply
+        try:
+            async with asyncio.timeout(self._handshake_timeout):
+                await self._send(packet)
+                await reply
+        except BaseException as exc:
+            # If the reader failed later, such as when the server closes the
+            # connection, the task group would cancel the caller.
+            self._reader_task.cancel()
+            if isinstance(exc, TimeoutError):
+                raise ConnectionError(
+                    f'Server did not reply to {packet.type.name} within '
+                    f'{self._handshake_timeout} seconds'
+                ) from exc
+            raise
+        finally:
+            del self._pending_replies[reply_type]
+
+    def __accept(self, reply_type: MessageType) -> None:
+        """Tell the handshake that the server sent the expected reply.
+
+        :param reply_type: The type of the reply.
+        """
+        reply = self._pending_replies.get(reply_type)
+        if reply is not None and not reply.done():
+            reply.set_result(None)
+
+    def __reject(self, reason: str) -> None:
+        """Fail the handshake because the server rejected the client.
+
+        :param reason: The reason for the rejection.
+        :raises ConnectionRejectedError: If no handshake is waiting for a
+        reply.
+        """
+        error = ConnectionRejectedError(reason)
+        if not self._pending_replies:
+            raise error
+        for reply in self._pending_replies.values():
+            if not reply.done():
+                reply.set_exception(error)
 
     async def __register_streams(self) -> None:
         chat_stream_reg = ChatStreamRegister(
@@ -581,6 +639,7 @@ class RoRConnection:
     async def _(self, packet: HelloPacket) -> None:
         self._server_info = ServerInfo.from_bytes(packet.payload)
         logger.info('Received Server Info: %s', self._server_info)
+        self.__accept(MessageType.HELLO)
 
     @_parse_packet.register
     async def _(
@@ -600,16 +659,17 @@ class RoRConnection:
                 self._user_info = UserInfo.from_bytes(packet.payload)
                 logger.info('Received User Info: %s', self._user_info)
                 self.add_user(self._user_info)
+                self.__accept(MessageType.WELCOME)
             case MessageType.SERVER_FULL:
-                raise ConnectionError('Server is full')
+                self.__reject('Server is full')
             case MessageType.WRONG_PASSWORD:
-                raise ConnectionError('Wrong password')
+                self.__reject('Wrong password')
             case MessageType.WRONG_VERSION | MessageType.WRONG_VERSION_LEGACY:
-                raise ConnectionError('Wrong version')
+                self.__reject('Wrong version')
             case MessageType.BANNED:
-                raise ConnectionError('RoR Client is banned')
+                self.__reject('RoR Client is banned')
             case MessageType.NO_RANK:
-                raise ConnectionError('Server requires a ranked user token')
+                self.__reject('Server requires a ranked user token')
             case _:
                 raise UnexpectedMessageError(
                     f'Unexpected message: {packet.type}'
