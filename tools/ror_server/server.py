@@ -138,6 +138,21 @@ def pick_port() -> int:
     sys.exit('No free port in 12000-12999.')
 
 
+def own_port() -> int | None:
+    """Get the port that this worktree's server was last started on.
+
+    :return: The port, or None if the config doesn't name one.
+    """
+    config = RUN_DIR / 'server.cfg'
+    if not config.exists():
+        return None
+    for line in config.read_text(encoding='utf-8').splitlines():
+        key, _, value = line.partition(' = ')
+        if key == 'port' and value.isdecimal():
+            return int(value)
+    return None
+
+
 def write_config(args: argparse.Namespace, port: int) -> None:
     """Write the server's files to an empty run directory."""
     if RUN_DIR.exists():
@@ -241,8 +256,12 @@ def start(args: argparse.Namespace) -> None:
         if not Path(executable).is_file():
             sys.exit('ROR_SERVER_EXE does not point to a file.')
 
-    stop()
     port = args.port or pick_port()
+    # Check before stopping the server, so that a failed start keeps it.
+    if port != own_port() and not port_is_free(port):
+        sys.exit(f'Port {port} is in use.')
+    stop()
+    # The server's own port may still be taken, if the server wasn't running.
     if not port_is_free(port):
         sys.exit(f'Port {port} is in use.')
     write_config(args, port)
