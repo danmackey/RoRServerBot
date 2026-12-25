@@ -1,12 +1,41 @@
-"""How the reader loop handles the server's handshake rejections"""
+"""How the reader loop reads messages and handles rejections"""
 
 import asyncio
 import struct
 
 import pytest
 
+from ror_server_bot.ror_bot import RoRClientEvents
 from ror_server_bot.ror_bot.enums import MessageType
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
+
+PLAYER_UID = 8
+
+
+@pytest.fixture
+async def connection() -> RoRConnection:
+    """A connection that reads what a test feeds to its reader"""
+    connection = RoRConnection(
+        username='bot',
+        user_token='',
+        password='',
+        host='127.0.0.1',
+        port=12000,
+    )
+    connection._reader = asyncio.StreamReader()
+    return connection
+
+
+def pack_header(message_type: MessageType, size: int) -> bytes:
+    """Pack a header from a player"""
+    return struct.pack('<IiII', message_type, PLAYER_UID, 0, size)
+
+
+async def read_until_error(connection: RoRConnection) -> None:
+    """Run the reader loop on the data that was fed, then end the stream"""
+    connection._reader.feed_eof()
+    async with asyncio.timeout(5):
+        await connection._RoRConnection__reader_loop()  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize(
@@ -24,20 +53,79 @@ from ror_server_bot.ror_bot.ror_connection import RoRConnection
     ],
 )
 async def test_rejection_gives_reason(
+    connection: RoRConnection,
     message_type: MessageType,
     reason: str,
 ) -> None:
-    connection = RoRConnection(
-        username='bot',
-        user_token='',
-        password='',
-        host='127.0.0.1',
-        port=12000,
-    )
-    connection._reader = asyncio.StreamReader()
     # The server sends rejections without a payload.
     connection._reader.feed_data(struct.pack('<IiII', message_type, 0, 0, 0))
-    connection._reader.feed_eof()
 
     with pytest.raises(ConnectionError, match=f'^{reason}$'):
-        await connection._RoRConnection__reader_loop()  # type: ignore[attr-defined]
+        await read_until_error(connection)
+
+
+@pytest.mark.parametrize(
+    'data',
+    [
+        pytest.param(b'', id='between-messages'),
+        pytest.param(pack_header(MessageType.CHAT, 5)[:-2], id='in-header'),
+        pytest.param(
+            pack_header(MessageType.CHAT, 5) + b'hel',
+            id='in-payload'
+        ),
+    ],
+)
+async def test_closed_connection_raises_connection_error(
+    connection: RoRConnection,
+    data: bytes,
+) -> None:
+    connection._reader.feed_data(data)
+
+    with pytest.raises(ConnectionError, match='Server closed the connection'):
+        await read_until_error(connection)
+
+
+async def test_largest_payload_is_accepted(connection: RoRConnection) -> None:
+    messages: list[str] = []
+    connection.on(RoRClientEvents.CHAT, lambda _, text: messages.append(text))
+    connection._reader.feed_data(
+        pack_header(MessageType.CHAT, 8192) + b'a' * 8192
+    )
+
+    with pytest.raises(ConnectionError, match='Server closed the connection'):
+        await read_until_error(connection)
+
+    assert messages == ['a' * 8192]
+
+
+async def test_oversized_payload_is_not_read(
+    connection: RoRConnection
+) -> None:
+    connection._reader.feed_data(
+        pack_header(MessageType.CHAT, 8193) + b'a' * 8193
+    )
+
+    with pytest.raises(ConnectionError, match='size=8193 max=8192'):
+        await read_until_error(connection)
+
+    assert await connection._reader.read() == b'a' * 8193
+
+
+async def test_burst_lets_other_tasks_run(connection: RoRConnection) -> None:
+    order: list[str] = []
+
+    async def on_chat(_: int, text: str) -> None:
+        order.append(f'async {text}')
+
+    connection.on(RoRClientEvents.CHAT, on_chat)
+    connection.on(
+        RoRClientEvents.CHAT,
+        lambda _, text: order.append(f'sync {text}')
+    )
+    for text in (b'1', b'2'):
+        connection._reader.feed_data(pack_header(MessageType.CHAT, 1) + text)
+
+    with pytest.raises(ConnectionError, match='Server closed the connection'):
+        await read_until_error(connection)
+
+    assert order == ['sync 1', 'async 1', 'sync 2', 'async 2']
