@@ -1,4 +1,5 @@
 import asyncio
+import struct
 
 import pytest
 from pydantic import ValidationError
@@ -6,8 +7,12 @@ from pydantic import ValidationError
 from ror_server_bot import RORNET_VERSION
 from ror_server_bot.ror_bot import RoRClientEvents
 from ror_server_bot.ror_bot.enums import MessageType, StreamType
-from ror_server_bot.ror_bot.models import stream_register_factory
-from ror_server_bot.ror_bot.ror_connection import RoRConnection
+from ror_server_bot.ror_bot.models import (
+    CharacterPositionStreamData,
+    stream_register_factory,
+    Vector3,
+)
+from ror_server_bot.ror_bot.ror_connection import RoRConnection, SERVER_UID
 from tests.integration.fake_server import (
     BOT_UID,
     connected,
@@ -109,6 +114,55 @@ async def test_chat_packet_emits_event(
 
         chat = await asyncio.wait_for(chats.get(), timeout=5)
         assert chat == (PLAYER_UID, 'hello')
+
+
+async def test_server_chat_emits_event(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]]
+) -> None:
+    async with connected(connection):
+        await server.send(Frame(MessageType.CHAT, b'hello', source=-1))
+
+        chat = await asyncio.wait_for(chats.get(), timeout=5)
+        assert chat == (SERVER_UID, 'hello')
+
+
+async def test_private_chat_payload(
+    server: FakeRoRServer,
+    connection: RoRConnection
+) -> None:
+    async with connected(connection):
+        await connection.send_private_chat(PLAYER_UID, 'hello')
+
+        frame = await server.receive(MessageType.PRIVATE_CHAT)
+        assert len(frame.payload) == 8004
+        assert frame.payload == struct.pack('<I8000s', PLAYER_UID, b'hello')
+
+
+async def test_heartbeat(server: FakeRoRServer) -> None:
+    connection = RoRConnection(
+        username='bot',
+        user_token='',
+        password='',
+        host=server.host,
+        port=server.port,
+        heartbeat_interval=0.2,
+    )
+    position = Vector3(x=1.5, y=-2.25, z=512.125)
+
+    async with connected(connection):
+        # The heartbeat loop has not run yet, so this fails if it resets
+        # the bot when it starts.
+        connection.position = position
+        connection.rotation = 0.75
+
+        for _ in range(2):
+            frame = await server.receive(MessageType.STREAM_DATA)
+            data = CharacterPositionStreamData.from_bytes(frame.payload)
+            assert data.position == position
+            assert data.rotation == 0.75
+            assert 0.2 <= data.animation_time < 5
 
 
 async def test_leaving_sends_user_leave(

@@ -25,15 +25,20 @@ from .vector import Vector3
 logger = logging.getLogger(__name__)
 
 
-def strip_nulls_after_validator(*fields: str) -> Callable[[str], str]:
-    """A validator that strips null characters from provided fields."""
-    def __strip_null_character(v: str) -> str:
-        return v.strip('\x00')
-    return field_validator(
-        *fields,
-        mode='after',
-        check_fields=False
-    )(__strip_null_character)
+def c_string_validator(*fields: str) -> Callable[[Any], Any]:
+    """A validator that ends the provided fields at the first null
+    character.
+
+    It runs before the bytes are decoded, because the bytes after the
+    null character can be anything.
+    """
+    def __end_at_null(v: Any) -> Any:
+        if isinstance(v, bytes):
+            return v.split(b'\x00', 1)[0]
+        if isinstance(v, str):
+            return v.split('\x00', 1)[0]
+        return v
+    return field_validator(*fields, mode='before')(__end_at_null)
 
 
 class Message(BaseModel):
@@ -79,14 +84,14 @@ class Message(BaseModel):
 
 
 class ServerInfo(Message):
-    STRUCT_FORMAT: ClassVar[str] = '20s128s128s?4096s'
+    STRUCT_FORMAT: ClassVar[str] = '<20s128s128s?4096s'
     """The struct format of the server info data.
     ```
     20s: protocol_version
     128s: terrain_name
     128s: server_name
     ?: has_password
-    4096s: info
+    4096s: motd
     ```
     """
 
@@ -102,11 +107,11 @@ class ServerInfo(Message):
     """Message of the Day (.motd file contents)."""
 
     # validators
-    _strip_null_character = strip_nulls_after_validator(
+    _strip_null_character = c_string_validator(
         'protocol_version',
         'terrain_name',
         'server_name',
-        'info',
+        'motd',
     )
 
     @classmethod
@@ -127,7 +132,7 @@ class ServerInfo(Message):
 
 
 class UserInfo(Message):
-    STRUCT_FORMAT: ClassVar[str] = 'Iiii40s40s40s10s10s25s40s10s128s'
+    STRUCT_FORMAT: ClassVar[str] = '<Iiii40s40s40s10s10s25s40s10s128s'
     """The struct format of the user info data.
     ```
     I: uid
@@ -160,7 +165,7 @@ class UserInfo(Message):
     server_password: str = Field(max_length=40)
     language: str = Field(max_length=10)
     """The language of the user (e.g. "de-DE" or "en-US")."""
-    client_name: str
+    client_name: str = Field(max_length=10)
     """The name and version of the client."""
     client_version: str = Field(max_length=25)
     """The version of the client (e.g. "2022.12")."""
@@ -179,7 +184,7 @@ class UserInfo(Message):
         return Color.WHITE.value
 
     # validators
-    _strip_nulls = strip_nulls_after_validator(
+    _strip_nulls = c_string_validator(
         'username',
         'user_token',
         'server_password',
@@ -209,7 +214,7 @@ class UserInfo(Message):
 
 
 class BaseStreamRegister(BaseModel):
-    STRUCT_FORMAT: ClassVar[str] = 'iiii128s'
+    STRUCT_FORMAT: ClassVar[str] = '<iiii128s'
     """The struct format of the stream register data.
     ```
     i: type
@@ -230,7 +235,7 @@ class BaseStreamRegister(BaseModel):
     @field_validator('name', mode='before')
     def __strip_null_character(cls, v: str | bytes) -> str:
         if isinstance(v, bytes):
-            return v.strip(b'\x00').decode()
+            return v.split(b'\x00', 1)[0].decode()
         return v
 
 
@@ -251,7 +256,7 @@ class GenericStreamRegister(Message, BaseStreamRegister):
     name: Literal['chat', 'default']
     reg_data: str = Field(max_length=128)
 
-    _strip_nulls = strip_nulls_after_validator('reg_data')
+    _strip_nulls = c_string_validator('reg_data')
 
     @classmethod
     def from_bytes(cls, data: bytes) -> Self:
@@ -328,7 +333,7 @@ class ActorStreamRegister(Message, BaseStreamRegister):
     rotation: float = 0.0
     """The rotation of the actor in radians."""
 
-    _strip_nulls = strip_nulls_after_validator('skin', 'section_config')
+    _strip_nulls = c_string_validator('skin', 'section_config')
 
     @classmethod
     def from_bytes(cls, data: bytes) -> Self:
@@ -376,10 +381,7 @@ def stream_register_factory(data: bytes) -> StreamRegister:
     :param data: The bytes to create the stream register from.
     :return: The stream register of the given type.
     """
-    uint = 'I'
-    uint_size = struct.calcsize(uint)
-
-    stream_type = StreamType(struct.unpack(uint, data[:uint_size])[0])
+    stream_type = StreamType(struct.unpack('<i', data[:4])[0])
     if stream_type is StreamType.CHAT:
         return ChatStreamRegister.from_bytes(data)
     elif stream_type is StreamType.CHARACTER:
@@ -390,7 +392,7 @@ def stream_register_factory(data: bytes) -> StreamRegister:
 
 
 class CharacterPositionStreamData(Message):
-    STRUCT_FORMAT: ClassVar[str] = 'i3fff10s'
+    STRUCT_FORMAT: ClassVar[str] = '<i3fff10s'
     """The struct format of the character position stream data.
     ```
     i: command
@@ -411,7 +413,7 @@ class CharacterPositionStreamData(Message):
     @field_validator('animation_mode', mode='before')
     def __strip_null_character(cls, v: Any) -> Any:
         if isinstance(v, bytes):
-            return v.strip(b'\x00').decode()
+            return v.split(b'\x00', 1)[0].decode()
         return v
 
     @classmethod
@@ -449,7 +451,7 @@ class CharacterPositionStreamData(Message):
 
 
 class CharacterAttachStreamData(Message):
-    STRUCT_FORMAT: ClassVar[str] = 'iiii'
+    STRUCT_FORMAT: ClassVar[str] = '<iiii'
     """The struct format of the character attach stream data.
     ```
     i: command
@@ -486,6 +488,7 @@ class CharacterAttachStreamData(Message):
         """
         return struct.pack(
             self.STRUCT_FORMAT,
+            self.command,
             self.source_id,
             self.stream_id,
             self.position,
@@ -493,7 +496,7 @@ class CharacterAttachStreamData(Message):
 
 
 class CharacterDetachStreamData(Message):
-    STRUCT_FORMAT: ClassVar[str] = 'i'
+    STRUCT_FORMAT: ClassVar[str] = '<i'
     """The struct format of the character detach stream data.
     ```
     i: command
@@ -529,7 +532,7 @@ m_net_node_compression. The node_data includes camera nodes.
 
 
 class ActorStreamData(Message):
-    STRUCT_FORMAT: ClassVar[str] = 'ifffifffII3f'
+    STRUCT_FORMAT: ClassVar[str] = '<ifffifffII3f'
     """The struct format of the vehicle state data.
     ```
     i: time
@@ -625,7 +628,7 @@ def stream_data_factory(type: StreamType, data: bytes) -> StreamData:
     """
     stream_data: StreamData | None = None
     if type is StreamType.CHARACTER:
-        command = CharacterCommand(struct.unpack('i', data[:4])[0])
+        command = CharacterCommand(struct.unpack('<i', data[:4])[0])
         if command is CharacterCommand.ATTACH:
             stream_data = CharacterAttachStreamData.from_bytes(data)
         elif command is CharacterCommand.POSITION:

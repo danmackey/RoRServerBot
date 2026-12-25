@@ -5,7 +5,25 @@ import pytest
 
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import RoRClient
-from tests.integration.fake_server import connected, FakeRoRServer
+from ror_server_bot.ror_bot.enums import MessageType
+from tests.integration.fake_server import connected, FakeRoRServer, Frame
+
+
+def make_client(server: FakeRoRServer) -> RoRClient:
+    """A client for the fake server that has not connected"""
+    return RoRClient(RoRClientConfig(
+        id='test',
+        enabled=True,
+        # Skips validation, which rejects ephemeral ports until #54.
+        server=ServerConfig.model_construct(
+            host=server.host,
+            port=server.port,
+        ),
+        user=UserConfig(),
+        discord_channel_id=0,
+        reconnection_interval=0,
+        reconnection_tries=2,
+    ))
 
 
 @pytest.mark.xfail(
@@ -20,19 +38,7 @@ async def test_retry_after_refused_connection(
     stopped_server: FakeRoRServer,
     monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client = RoRClient(RoRClientConfig(
-        id='test',
-        enabled=True,
-        # Skips validation, which rejects ephemeral ports until #54.
-        server=ServerConfig.model_construct(
-            host=stopped_server.host,
-            port=stopped_server.port,
-        ),
-        user=UserConfig(),
-        discord_channel_id=0,
-        reconnection_interval=0,
-        reconnection_tries=2,
-    ))
+    client = make_client(stopped_server)
 
     open_connection = asyncio.open_connection
     refusals = 0
@@ -51,3 +57,13 @@ async def test_retry_after_refused_connection(
     async with connected(client):
         assert client.server.is_connected
         assert refusals == 1
+
+
+async def test_server_cannot_run_commands(server: FakeRoRServer) -> None:
+    async with connected(make_client(server)):
+        await server.send(Frame(MessageType.CHAT, b'>version', source=-1))
+        await server.send(Frame(MessageType.CHAT, b'>ping', source=8))
+
+        # The bot answers in order, so an answer to the server comes first.
+        reply = await server.receive(MessageType.CHAT)
+        assert reply.payload == b'pong'

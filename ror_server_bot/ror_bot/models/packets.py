@@ -10,10 +10,19 @@ from .messages import Message
 
 
 class BasePacket(Message):
-    STRUCT_FORMAT: ClassVar[str] = 'IIII'
+    STRUCT_FORMAT: ClassVar[str] = '<IiII'
+    """The struct format of the packet header.
+    ```
+    I: type
+    i: source
+    I: stream_id
+    I: size
+    ```
+    """
 
     type: MessageType
     source: int
+    """The uid of the sender. The server uses -1 for its own messages."""
     stream_id: int
     size: int = 0
     payload: bytes = Field(default=b'')
