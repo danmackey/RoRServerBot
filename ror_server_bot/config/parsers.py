@@ -19,7 +19,7 @@ def parse_yaml(file_path: Path) -> Config:
     :param file_path: The path to the yaml file.
     :return: The Config object.
     """
-    return Config.model_validate(yaml.safe_load(file_path.read_text()))
+    return Config.model_validate(yaml.safe_load(file_path.read_text('utf-8')))
 
 
 def parse_json(file_path: Path) -> Config:
@@ -28,7 +28,7 @@ def parse_json(file_path: Path) -> Config:
     :param file_path: The path to the json file.
     :return: The Config object.
     """
-    return Config.model_validate_json(file_path.read_text())
+    return Config.model_validate_json(file_path.read_text('utf-8'))
 
 
 def parse_xml(file_path: Path) -> Config:

@@ -67,7 +67,8 @@ ror_clients:
     # required.
     discord_channel_id: 0
 
-    # What a chat line has to start with to be a command, in quotes. It
+    # What a chat line has to start with to be a command. Keep the quotes,
+    # because YAML gives characters such as - and > a meaning. The prefix
     # can't be empty, contain spaces, or start with "!", which the server
     # uses for its own commands.
     command_prefix: '-'
