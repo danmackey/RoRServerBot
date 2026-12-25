@@ -12,7 +12,7 @@ This table lists what the legacy bot does and where the rewrite stands, as of Oc
 | Distance statistics | Ported, but nothing displays them | [P6-5](https://github.com/danmackey/RoRServerBot/issues/74) |
 | Stream recording and playback | Ported with JSON files. Custom filenames and looping are missing | [P5-7](https://github.com/danmackey/RoRServerBot/issues/67) |
 | Legacy `.rec` recordings | Dropped on October 12, 2026 | [P5-9](https://github.com/danmackey/RoRServerBot/issues/69) |
-| `ping`, `brb`, `afk`, `back`, `gtg`, `version`, `countdown`, `record`, `playback`, `help` | Ported, with the prefix `>` instead of `-` | [P2-4](https://github.com/danmackey/RoRServerBot/issues/33) |
+| `ping`, `brb`, `afk`, `back`, `gtg`, `version`, `countdown`, `record`, `playback`, `help` | Ported, with a configurable prefix | None |
 | `getpos` | Ported without the `getpos SID` form | [P2-9](https://github.com/danmackey/RoRServerBot/issues/38) |
 | `police`, `ems`, `fire`, `rip`, `kickme`, `fps`, `pong`, `countdown2`, and wrong-prefix hints | Missing | [P2-9](https://github.com/danmackey/RoRServerBot/issues/38) |
 | `say`, `give`, and `r` | Dropped. They only reply that the command is disabled | None |
@@ -33,7 +33,7 @@ This table lists what the legacy bot does and where the rewrite stands, as of Oc
 | Relay of `game.message(...)` from server scripts | Missing | [P6-8](https://github.com/danmackey/RoRServerBot/issues/77) |
 | Server query without joining (`knockServer`) | Not needed. Nothing in the legacy bot calls it | [P6-10](https://github.com/danmackey/RoRServerBot/issues/79) |
 
-The rewrite also has chat commands that the legacy bot doesn't: `movebot`, `rotatebot`, `getrot`, `recordings`, `prefix`, and help for each command.
+The rewrite also has chat commands that the legacy bot doesn't: `cancelcountdown`, `movebot`, `rotatebot`, `getrot`, `recordings`, `prefix`, and help for each command.
 
 ## Where to look in the legacy code
 

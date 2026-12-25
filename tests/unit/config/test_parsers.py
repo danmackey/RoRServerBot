@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -38,3 +39,28 @@ def test_sample_config_matches_schema(monkeypatch: pytest.MonkeyPatch) -> None:
     # Unknown keys are dropped and missing ones get a default, both silently.
     sample_keys = _key_paths(yaml.safe_load(sample.read_text()))
     assert sample_keys == _key_paths(config.model_dump())
+
+
+@pytest.mark.parametrize('suffix', ['.yaml', '.json'])
+def test_config_is_read_as_utf_8(tmp_path: Path, suffix: str) -> None:
+    (tmp_path / 'blacklist.json').write_text('[]')
+    file = tmp_path / f'config{suffix}'
+    # JSON is also valid YAML.
+    file.write_text(
+        json.dumps({
+            'truck_blacklist': str(tmp_path / 'blacklist.json'),
+            'recordings_folder': str(tmp_path / 'recordings'),
+            'log_folder': str(tmp_path / 'logs'),
+            'ror_clients': [{
+                'id': 'test',
+                'enabled': True,
+                'server': {'host': '127.0.0.1'},
+                'user': {},
+                'discord_channel_id': 0,
+                'command_prefix': '§',
+            }],
+        }, ensure_ascii=False),
+        encoding='utf-8'
+    )
+
+    assert parse_file(file).ror_clients[0].command_prefix == '§'
