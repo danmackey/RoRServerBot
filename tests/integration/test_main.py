@@ -6,8 +6,30 @@ from pathlib import Path
 
 import pytest
 
-from ror_server_bot.ror_bot.enums import MessageType
-from tests.integration.fake_server import BOT_UID, FakeRoRServer, Frame
+from ror_server_bot.config import parse_file
+from ror_server_bot.ror_bot import RoRClient, RoRClientEvents
+from ror_server_bot.ror_bot.enums import (
+    ActorStreamStatus,
+    ActorType,
+    AuthStatus,
+    MessageType,
+    StreamType,
+)
+from ror_server_bot.ror_bot.models import (
+    ActorStreamRegister,
+    load_truck_names,
+    StreamRegister,
+    UserInfo,
+)
+from tests.integration.fake_server import (
+    BOT_UID,
+    connected,
+    FakeRoRServer,
+    Frame,
+)
+
+PLAYER_UID = 8
+ACTOR_SID = 12
 
 
 @pytest.fixture
@@ -25,6 +47,29 @@ async def config_server() -> AsyncIterator[FakeRoRServer]:
     await server.start()
     yield server
     await server.stop()
+
+
+def write_config(folder: Path, server: FakeRoRServer) -> Path:
+    """Write a config for the fake server, with every path in `folder`"""
+    blacklist = folder / 'blacklist.json'
+    blacklist.write_text('[]')
+    path = folder / 'config.yaml'
+    # JSON is also valid YAML.
+    path.write_text(json.dumps({
+        'truck_blacklist': str(blacklist),
+        'recordings_folder': str(folder / 'recordings'),
+        'log_folder': str(folder / 'logs'),
+        'console_style': 'basic',
+        'log_file_type': 'log',
+        'ror_clients': [{
+            'id': 'test',
+            'enabled': True,
+            'server': {'host': server.host, 'port': server.port},
+            'user': {},
+            'discord_channel_id': 0,
+        }],
+    }))
+    return path
 
 
 @pytest.mark.parametrize(('frame', 'has_joined', 'expected'), [
@@ -61,25 +106,7 @@ async def test_reason_is_logged_before_exit(
     if not has_joined:
         config_server.user_info_reply = frame
 
-    (tmp_path / 'blacklist.json').write_text('[]')
-    # JSON is also valid YAML.
-    (tmp_path / 'config.yaml').write_text(json.dumps({
-        'truck_blacklist': 'blacklist.json',
-        'recordings_folder': 'recordings',
-        'log_folder': 'logs',
-        'console_style': 'basic',
-        'log_file_type': 'log',
-        'ror_clients': [{
-            'id': 'test',
-            'enabled': True,
-            'server': {
-                'host': config_server.host,
-                'port': config_server.port,
-            },
-            'user': {},
-            'discord_channel_id': 0,
-        }],
-    }))
+    write_config(tmp_path, config_server)
 
     process = await asyncio.create_subprocess_exec(
         sys.executable, '-m', 'ror_server_bot',
@@ -106,3 +133,62 @@ async def test_reason_is_logged_before_exit(
         (error,) = (line for line in text.splitlines() if '| ERROR |' in line)
         assert error.endswith(expected.format(address=address))
     assert process.returncode == 1
+
+
+async def test_starts_from_another_directory(
+    config_server: FakeRoRServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = write_config(tmp_path, config_server)
+    empty_folder = tmp_path / 'empty'
+    empty_folder.mkdir()
+    monkeypatch.chdir(empty_folder)
+    load_truck_names.cache_clear()
+
+    (client_config,) = parse_file(config_path).ror_clients
+    client = RoRClient(client_config)
+    streams: asyncio.Queue[StreamRegister] = asyncio.Queue()
+    client.server.on(
+        RoRClientEvents.STREAM_REGISTER,
+        lambda _, stream: streams.put_nowait(stream)
+    )
+
+    player = UserInfo(
+        unique_id=PLAYER_UID,
+        auth_status=AuthStatus.NONE,
+        username='player',
+        user_token='',
+        server_password='',
+        language='en-US',
+        client_name='RoR',
+        client_version='2022.12',
+        client_guid='',
+        session_type='normal',
+        session_options='',
+    )
+    vehicle = ActorStreamRegister(
+        type=StreamType.ACTOR,
+        status=ActorStreamStatus.UNKNOWN,
+        origin_source_id=PLAYER_UID,
+        origin_stream_id=ACTOR_SID,
+        name='agorao.truck',
+        buffer_size=0,
+        timestamp=0,
+        skin='',
+        section_config='',
+    )
+    async with connected(client):
+        await config_server.send(
+            Frame(MessageType.USER_INFO, player.pack(), PLAYER_UID)
+        )
+        await config_server.send(Frame(
+            MessageType.STREAM_REGISTER,
+            vehicle.pack(),
+            PLAYER_UID,
+            ACTOR_SID
+        ))
+        # The bot reads the truck list to register a vehicle.
+        stream = await streams.get()
+    assert isinstance(stream, ActorStreamRegister)
+    assert stream.actor_type is ActorType.TRUCK

@@ -385,6 +385,25 @@ def test_rejects_other_format_version(
         Recording.load('other.rec', connection)
 
 
+def test_position_is_stored_as_object(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    path = recordings / 'old.rec'
+    save_recording(path)
+    data = json.loads(path.read_bytes())
+    stored = {'x': 1.5, 'y': -2.25, 'z': 512.125}
+    data['recording']['stream']['position'] = stored
+    path.write_bytes(json.dumps(data).encode())
+
+    recording = Recording.load('old.rec', connection)
+    assert recording.stream.position == Vector3(x=1.5, y=-2.25, z=512.125)
+
+    recording.save()
+    data = json.loads(recording.full_path.read_bytes())
+    assert data['recording']['stream']['position'] == stored
+
+
 @pytest.mark.parametrize(('old', 'new'), [
     # A secret that is too long
     (TOKEN, TOKEN * 5),

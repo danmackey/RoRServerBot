@@ -42,7 +42,7 @@ RECORD_USAGE = 'Usage: >record <start|stop|pause|resume> [sid]'
 PLAYBACK_USAGE = (
     'Usage: >playback <play [filename]|stop [sid]|pause [sid]|resume [sid]>'
 )
-POSITION = f'Your position is: {Vector3(x=1, y=2, z=3):.2f}'
+POSITION = 'Your position is: (1.00, 2.00, 3.00)'
 PONG = (
     "... what are you doing? That's my text! You're supposed to say >ping, "
     'so I can say pong. Not the\n| other way around!!!'
@@ -273,7 +273,7 @@ async def test_movebot(client: RoRClient) -> None:
     assert isinstance(client.server.send_chat, AsyncMock)
     client.server.move_bot.assert_awaited_once_with(Vector3(x=1, y=2.5, z=3))
     client.server.send_chat.assert_awaited_once_with(
-        f'Moved bot to {Vector3(x=1, y=2.5, z=3)}'
+        'Moved bot to (1.0, 2.5, 3.0)'
     )
 
 
@@ -339,7 +339,7 @@ async def test_getpos_of_a_stream(client: RoRClient) -> None:
 
     assert isinstance(client.server.send_chat, AsyncMock)
     assert client.server.send_chat.await_args_list == [
-        call(f'The position of stream 5 is: {position:.2f}'),
+        call('The position of stream 5 is: (1.00, 2.00, 3.00)'),
         call('That stream has no position'),
     ]
 
