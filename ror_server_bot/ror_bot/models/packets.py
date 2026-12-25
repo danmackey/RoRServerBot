@@ -1,4 +1,5 @@
 import struct
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -10,8 +11,7 @@ class Packet:
     """A RoRnet message: a header and its payload."""
 
     HEADER_FORMAT: ClassVar[str] = '<IiII'
-    """The struct format of the header: type, source, stream id, and the
-    size of the payload."""
+    """The type, the source, the stream id, and the payload's size."""
 
     type: int
     """The message type. It can be a number that isn't in `MessageType`."""
@@ -22,8 +22,7 @@ class Packet:
 
     @property
     def has_secrets(self) -> bool:
-        """Whether the payload is a `UserInfo`, which holds a user token
-        and a password hash. Never log it then."""
+        """Whether the payload is a `UserInfo`. Never log its secrets."""
         return self.type in (
             MessageType.WELCOME,
             MessageType.USER_INFO,
@@ -36,6 +35,9 @@ class Packet:
             f'Packet(type={self.type!r}, source={self.source}, '
             f'stream_id={self.stream_id}, payload={payload})'
         )
+
+    def __pretty__(self, **_: object) -> Iterator[str]:
+        yield repr(self)  # `pformat` would show the fields
 
     def pack(self) -> bytes:
         return struct.pack(

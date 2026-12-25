@@ -5,6 +5,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
+from ror_server_bot.logging import pformat
 from ror_server_bot.ror_bot.enums import MessageType
 from ror_server_bot.ror_bot.models import Packet
 
@@ -80,6 +81,7 @@ def test_only_user_info_payloads_are_hidden(
     assert packet.has_secrets is is_hidden
     assert ('SECRET' not in str(packet)) is is_hidden
     assert ('SECRET' not in repr(packet)) is is_hidden
+    assert ('SECRET' not in str(pformat(packet))) is is_hidden
     assert packet.pack().endswith(b'SECRET')
 
 
