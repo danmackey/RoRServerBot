@@ -9,7 +9,7 @@ from collections.abc import Callable
 from datetime import datetime
 from itertools import chain
 from types import TracebackType
-from typing import Any, overload
+from typing import overload
 
 from pyee.asyncio import AsyncIOEventEmitter
 
@@ -27,8 +27,24 @@ from .enums import (
     CharacterAnimation,
     CharacterCommand,
     MessageType,
-    RoRClientEvents,
+    RoRClientEvent,
     StreamType,
+)
+from .events import (
+    ChatEvent,
+    Event,
+    FrameStepEvent,
+    GameCmdEvent,
+    ListenerResult,
+    NetQualityEvent,
+    PrivateChatEvent,
+    StreamDataEvent,
+    StreamRegisterEvent,
+    StreamRegisterResultEvent,
+    StreamUnregisterEvent,
+    UserInfoEvent,
+    UserJoinEvent,
+    UserLeaveEvent,
 )
 from .models import (
     ActorStreamData,
@@ -669,7 +685,7 @@ class RoRConnection:
             delta += curr_time - prev_time
 
             if delta >= (1 / self.STABLE_FPS):
-                self._emit(RoRClientEvents.FRAME_STEP, delta)
+                self._emit(FrameStepEvent(delta))
                 delta = 0
 
             await asyncio.sleep(0.01)
@@ -765,7 +781,7 @@ class RoRConnection:
         self._net_quality = curr_nq
 
         if net_quality_changed:
-            self._emit(RoRClientEvents.NET_QUALITY, curr_nq)
+            self._emit(NetQualityEvent(curr_nq))
 
     @handles(MessageType.USER_JOIN)
     async def _on_user_join(self, packet: Packet) -> None:
@@ -782,7 +798,7 @@ class RoRConnection:
 
         self.add_user(user_info)
 
-        self._emit(RoRClientEvents.USER_JOIN, packet.source, user_info)
+        self._emit(UserJoinEvent(packet.source, user_info))
 
     @handles(MessageType.USER_INFO)
     async def _on_user_info(self, packet: Packet) -> None:
@@ -796,7 +812,7 @@ class RoRConnection:
             packet.source
         )
 
-        self._emit(RoRClientEvents.USER_INFO, packet.source, user_info)
+        self._emit(UserInfoEvent(packet.source, user_info))
 
     @handles(MessageType.USER_LEAVE)
     async def _on_user_leave(self, packet: Packet) -> None:
@@ -820,7 +836,7 @@ class RoRConnection:
 
         self.delete_user(packet.source)
 
-        self._emit(RoRClientEvents.USER_LEAVE, packet.source, user)
+        self._emit(UserLeaveEvent(packet.source, user))
 
     @handles(MessageType.CHAT, MessageType.PRIVATE_CHAT)
     async def _on_chat(self, packet: Packet) -> None:
@@ -835,12 +851,12 @@ class RoRConnection:
             )
 
         if message and packet.source != self.unique_id:
-            event = (
-                RoRClientEvents.CHAT
+            event_type = (
+                ChatEvent
                 if packet.type == MessageType.CHAT
-                else RoRClientEvents.PRIVATE_CHAT
+                else PrivateChatEvent
             )
-            self._emit(event, packet.source, message)
+            self._emit(event_type(packet.source, message))
 
     @handles(MessageType.GAME_CMD)
     async def _on_game_cmd(self, packet: Packet) -> None:
@@ -856,7 +872,7 @@ class RoRConnection:
         )
 
         if game_cmd:
-            self._emit(RoRClientEvents.GAME_CMD, packet.source, game_cmd)
+            self._emit(GameCmdEvent(packet.source, game_cmd))
 
     @handles(MessageType.STREAM_REGISTER)
     async def _on_stream_register(self, packet: Packet) -> None:
@@ -890,7 +906,7 @@ class RoRConnection:
                 status=ActorStreamStatus.SUCCESS
             )
 
-        self._emit(RoRClientEvents.STREAM_REGISTER, packet.source, stream)
+        self._emit(StreamRegisterEvent(packet.source, stream))
 
     @handles(MessageType.STREAM_REGISTER_RESULT)
     async def _on_stream_register_result(self, packet: Packet) -> None:
@@ -904,11 +920,7 @@ class RoRConnection:
             stream.origin_stream_id
         )
 
-        self._emit(
-            RoRClientEvents.STREAM_REGISTER_RESULT,
-            packet.source,
-            stream
-        )
+        self._emit(StreamRegisterResultEvent(packet.source, stream))
 
     @handles(MessageType.STREAM_DATA)
     async def _on_stream_data(self, packet: Packet) -> None:
@@ -961,12 +973,7 @@ class RoRConnection:
         else:
             raise ValueError(f'Unknown stream type: {stream.type!r}')
 
-        self._emit(
-            RoRClientEvents.STREAM_DATA,
-            packet.source,
-            stream,
-            stream_data
-        )
+        self._emit(StreamDataEvent(packet.source, stream, stream_data))
 
     @handles(MessageType.STREAM_UNREGISTER)
     async def _on_stream_unregister(self, packet: Packet) -> None:
@@ -982,11 +989,7 @@ class RoRConnection:
             packet.stream_id
         )
 
-        self._emit(
-            RoRClientEvents.STREAM_UNREGISTER,
-            packet.source,
-            packet.stream_id
-        )
+        self._emit(StreamUnregisterEvent(packet.source, packet.stream_id))
 
     def _new_listener(self, event: str, listener: Callable) -> None:
         """Handles new listener events.
@@ -1004,80 +1007,102 @@ class RoRConnection:
         """
         logger.error('[EVENT] error=%r', error, exc_info=True, stacklevel=2)
 
-    def _emit(self, event: RoRClientEvents, *args: Any, **kwargs: Any) -> None:
+    def _emit(self, event: Event) -> None:
         """Emit an event on the event emitter.
 
         :param event: The event to emit.
-        :param args: The arguments to pass to the event handler.
-        :param kwargs: The keyword arguments to pass to the event handler.
         """
-        if event is not RoRClientEvents.FRAME_STEP:
+        name = event.type.value
+        if event.type is not RoRClientEvent.FRAME_STEP:
             # we do not need to log every frame_step event emit
             logger.debug(
                 '[EMIT] event=%r listeners=%d',
-                event.value,
-                len(self._event_emitter.listeners(event.value))
+                name,
+                len(self._event_emitter.listeners(name))
             )
-        self._event_emitter.emit(event.value, *args, **kwargs)
+        self._event_emitter.emit(name, event)
 
     @overload
-    def on[ListenerT: Callable](
+    def on[EventT: Event, ResultT: ListenerResult](
         self,
-        event: RoRClientEvents,
+        event_type: type[EventT],
         listener: None = None
-    ) -> Callable[[ListenerT], ListenerT]: ...
+    ) -> Callable[
+        [Callable[[EventT], ResultT]],
+        Callable[[EventT], ResultT]
+    ]: ...
 
     @overload
-    def on[ListenerT: Callable](
+    def on[EventT: Event, ResultT: ListenerResult](
         self,
-        event: RoRClientEvents,
-        listener: ListenerT
-    ) -> ListenerT: ...
+        event_type: type[EventT],
+        listener: Callable[[EventT], ResultT]
+    ) -> Callable[[EventT], ResultT]: ...
 
-    def on[ListenerT: Callable](
+    def on(
         self,
-        event: RoRClientEvents,
-        listener: ListenerT | None = None
-    ) -> ListenerT | Callable[[ListenerT], ListenerT]:
+        event_type: type[Event],
+        listener: Callable | None = None
+    ) -> Callable:
         """Decorator to register an event handler on the event emitter.
 
-        :param event: The event to register the handler on.
-        :param listener: The listener to register.
+        :param event_type: The class of the events to listen for.
+        :param listener: The listener to register. It takes the event.
         :return: The listener, or a decorator if no listener was given.
         """
+        name = event_type.type.value
         if listener is None:
-            return self._event_emitter.listens_to(event.value)
-        return self._event_emitter.add_listener(event.value, listener)
+            return self._event_emitter.listens_to(name)
+        return self._event_emitter.add_listener(name, listener)
+
+    @overload
+    def once[EventT: Event, ResultT: ListenerResult](
+        self,
+        event_type: type[EventT],
+        listener: None = None
+    ) -> Callable[
+        [Callable[[EventT], ResultT]],
+        Callable[[EventT], ResultT]
+    ]: ...
+
+    @overload
+    def once[EventT: Event, ResultT: ListenerResult](
+        self,
+        event_type: type[EventT],
+        listener: Callable[[EventT], ResultT]
+    ) -> Callable[[EventT], ResultT]: ...
 
     def once(
         self,
-        event: RoRClientEvents,
+        event_type: type[Event],
         listener: Callable | None = None
     ) -> Callable:
         """Decorator to register a one-time event handler on the event
         emitter.
 
-        :param event: The event to register the handler on.
-        :param listener: The listener to register.
+        :param event_type: The class of the event to listen for.
+        :param listener: The listener to register. It takes the event.
+        :return: The listener, or a decorator if no listener was given.
         """
-        return self._event_emitter.once(event.value, listener)
+        return self._event_emitter.once(event_type.type.value, listener)
 
-    def remove_listener(
+    def remove_listener[EventT: Event](
         self,
-        event: RoRClientEvents,
-        listener: Callable
+        event_type: type[EventT],
+        listener: Callable[[EventT], ListenerResult]
     ) -> None:
         """Removes an event handler from the event emitter.
 
-        :param event: The event to remove the handler from.
+        :param event_type: The class of the events that the handler is for.
         :param listener: The listener to remove.
         """
+        name = event_type.type.value
         logger.debug(
             '[EVENT] event=%r remove_listener=%r',
-            event.value,
+            name,
             listener.__name__
         )
-        self._event_emitter.remove_listener(event.value, listener)
+        self._event_emitter.remove_listener(name, listener)
 
     async def register_stream(self, stream: StreamRegister) -> int:
         """Registers a stream with the server as the client.
