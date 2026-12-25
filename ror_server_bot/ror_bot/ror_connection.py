@@ -848,7 +848,7 @@ class RoRConnection:
 
     @_parse_packet.register
     async def _(self, packet: ChatPacket | PrivateChatPacket) -> None:
-        message = packet.payload.decode().strip('\x00')
+        message = packet.payload.split(b'\x00', 1)[0].decode()
 
         if packet.source != self.unique_id:
             logger.info(
@@ -871,7 +871,7 @@ class RoRConnection:
         if packet.source == self.unique_id:
             return
 
-        game_cmd = packet.payload.decode().strip('\x00')
+        game_cmd = packet.payload.split(b'\x00', 1)[0].decode()
 
         logger.debug(
             '[GCMD] [RECV] from_uid=%d cmd=%r',
