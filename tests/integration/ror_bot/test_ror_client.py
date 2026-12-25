@@ -466,7 +466,11 @@ def interval(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
     sleep = asyncio.sleep
 
     async def wait(delay: float) -> None:
-        if delay == 1:
+        task = asyncio.current_task()
+        assert task is not None
+        # The heartbeat also sleeps for a second. Without a wait, it would
+        # keep the event loop busy.
+        if delay == 1 and task.get_name() != 'heartbeat_loop':
             await event.wait()
         else:
             await sleep(delay)

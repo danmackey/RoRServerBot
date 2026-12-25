@@ -540,7 +540,8 @@ async def test_bot_returns_to_the_spawn_when_it_reconnects(
         password='',
         host=server.host,
         port=server.port,
-        heartbeat_interval=0.1,
+        # Too long for a heartbeat on the first connection.
+        heartbeat_interval=60,
         spawn_position=position,
         spawn_rotation=0.75,
     )
@@ -551,12 +552,12 @@ async def test_bot_returns_to_the_spawn_when_it_reconnects(
 
     moved = Vector3(x=1, y=2, z=3)
     async with connected(connection):
-        await connection.rotate_bot(0)
-        # Nothing follows this on the first connection.
         await connection.move_bot(moved)
-    while (await receive()).position != moved:
-        pass
+        await connection.rotate_bot(0)
+        assert (await receive()).position == moved
+        assert (await receive()).rotation == 0
 
+    connection._heartbeat_interval = 0.1
     async with connected(connection):
         heartbeat = await receive()
         assert heartbeat.position == position
