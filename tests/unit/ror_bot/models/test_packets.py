@@ -92,6 +92,23 @@ def test_packet_factory_accepts_unknown_type() -> None:
     assert packet.pack() == struct.pack('<IiII', 9999, -1, 10, 3)
 
 
+@pytest.mark.parametrize('message_type', MessageType)
+def test_only_user_info_payloads_are_hidden(
+    message_type: MessageType
+) -> None:
+    packet = packet_factory(message_type, source=7, stream_id=10, size=6)
+    packet.payload = b'SECRET'
+
+    is_hidden = message_type in (
+        MessageType.WELCOME,
+        MessageType.USER_INFO,
+        MessageType.USER_JOIN,
+    )
+    assert ('SECRET' not in str(packet)) is is_hidden
+    assert ('SECRET' not in repr(packet)) is is_hidden
+    assert packet.pack().endswith(b'SECRET')
+
+
 def test_payload_follows_header() -> None:
     packet = ChatPacket(
         type=MessageType.CHAT,
