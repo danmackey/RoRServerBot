@@ -111,6 +111,13 @@ def test_from_filename_excludes_bundle_from_filename() -> None:
     assert truck_file.filename == Path('bar.truck')
 
 
+def test_from_filename_keeps_the_case_of_the_stream_name() -> None:
+    truck_file = TruckFile.from_filename(TRUCK_NAMES, 'Foo.zip:AGORAO.Truck')
+    # Paths ignore case on Windows, so compare the text.
+    assert str(truck_file.filename) == 'AGORAO.Truck'
+    assert truck_file.bundle == 'Foo.zip'
+
+
 @pytest.mark.parametrize(('stream_name', 'guid'), [
     (f'{GUID}-peterbilt.truck', GUID),
     (f'{GUID}_peterbilt.truck', GUID),
