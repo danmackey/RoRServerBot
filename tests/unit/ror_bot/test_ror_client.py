@@ -549,7 +549,7 @@ def add_passenger(client: RoRClient) -> None:
 
 @pytest.mark.parametrize(('command', 'reply'), [
     ('getpos', POSITION),
-    ('getrot', 'Your rotation is: 90.00'),
+    ('getrot', 'Your rotation is only available on foot'),
 ])
 async def test_passenger_position(
     client: RoRClient,
@@ -557,9 +557,7 @@ async def test_passenger_position(
     reply: str
 ) -> None:
     add_passenger(client)
-    vehicle = client.server.users[DRIVER_UID].get_stream(12)
-    vehicle.position = Vector3(x=1, y=2, z=3)
-    vehicle.rotation = math.pi / 2
+    client.server.users[DRIVER_UID].set_position(12, Vector3(x=1, y=2, z=3))
 
     await client._on_chat(ChatEvent(UID, f'>{command}'))
 

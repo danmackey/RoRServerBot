@@ -17,7 +17,7 @@ from .commands import (
     InvalidArgumentsError,
 )
 from .dispatcher import CommandDispatcher
-from .enums import AuthStatus, Color
+from .enums import AuthStatus, Color, StreamType
 from .events import ChatEvent, FrameStepEvent, UserLeaveEvent
 from .models import Vector3
 from .ror_connection import ConnectionRejectedError, RoRConnection
@@ -522,16 +522,16 @@ class RoRClient:
     )
     async def _getrot(self, ctx: CommandContext) -> None:
         try:
-            rotation_radians = (
-                self.server.users.get_current_stream(ctx.user).rotation
-            )
-        except StreamNotFoundError:
-            rotation_radians = None
+            stream = self.server.users.get_current_stream(ctx.user)
+        except StreamNotFoundError as exc:
+            raise CommandError('Could not get your rotation') from exc
 
-        if rotation_radians is None:
+        if stream.register.type is StreamType.ACTOR:
+            raise CommandError('Your rotation is only available on foot')
+        if stream.rotation is None:
             raise CommandError('Could not get your rotation')
 
-        rotation_degrees = math.degrees(rotation_radians)
+        rotation_degrees = math.degrees(stream.rotation)
         await ctx.reply(f'Your rotation is: {rotation_degrees:.2f}')
 
     @command(
