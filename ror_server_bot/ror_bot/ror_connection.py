@@ -415,7 +415,32 @@ class RoRConnection:
             finally:
                 # This comes last, because a cancellation at a later await
                 # would replace the errors that it raises.
-                await self._task_group.__aexit__(exc_type, exc_val, exc_tb)
+                try:
+                    await self._task_group.__aexit__(exc_type, exc_val, exc_tb)
+                except BaseExceptionGroup as group:
+                    self.__log_failure(group, exc_val)
+                    raise
+
+    def __log_failure(
+        self,
+        group: BaseExceptionGroup,
+        block_error: BaseException | None
+    ) -> None:
+        """Log why the connection ended, if one of its tasks failed.
+
+        :param group: The errors from the task group.
+        :param block_error: The error that the caller's block raised. It
+        isn't logged, because it didn't come from the connection.
+        """
+        errors = [exc for exc in group.exceptions if exc is not block_error]
+        # A rejection is already in the log.
+        if errors and not any(
+            isinstance(exc, ConnectionRejectedError) for exc in errors
+        ):
+            # Several tasks can notice the same drop. The first is the cause.
+            # It can quote the server, and a log file that isn't UTF-8 would
+            # lose a line with characters that it can't encode.
+            logger.error('Connection to %s ended: %a', self.address, errors[0])
 
     async def __send_hello(self) -> None:
         logger.info('Sending Hello Message')
@@ -849,7 +874,9 @@ class RoRConnection:
 
         if packet.source == self.unique_id:
             logger.info('[USER] Disconnected with reason: %r', reason)
-            raise ConnectionError('Disconnected from the server!')
+            raise ConnectionError(
+                f'Disconnected from the server: {reason!r}'
+            )
 
         user = self.get_user(packet.source)
 
