@@ -365,40 +365,45 @@ class RoRConnection:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        """Disconnects from the server.
+        """Disconnects from the server. This does nothing if the client
+        isn't connected, such as after an attempt that failed.
 
         :param exc_type: The exception type.
-        :param exc: The exception.
-        :param tb: The traceback.
+        :param exc_val: The exception.
+        :param exc_tb: The traceback.
+        :raises ExceptionGroup: If one of the connection's tasks failed,
+        or the exception isn't a cancellation.
         """
+        if not self._is_connected:
+            return
+
         logger.info('Disconnecting from %s', self.address)
 
-        await self._send(
-            UserLeavePacket(
-                type=MessageType.USER_LEAVE,
-                source=self.unique_id,
-                stream_id=self._stream_id,
-                size=0,
-            )
-        )
+        # The server answers USER_LEAVE, and the reader loop would raise that
+        # as an error.
+        self._reader_task.cancel()
+        self._heartbeat_task.cancel()
+        self._frame_step_task.cancel()
+        self._event_emitter.cancel()
 
-        await self._task_group.__aexit__(exc_type, exc_val, exc_tb)
-
-        if self._reader_task is not None:
-            self._reader_task.cancel()
-
-        if self._heartbeat_task is not None:
-            self._heartbeat_task.cancel()
-
-        if self._frame_step_task is not None:
-            self._frame_step_task.cancel()
-
-        async with self._writer_lock:
-            self._reader.feed_eof()
-            self._writer.close()
-            await self._writer.wait_closed()
-
-        self._is_connected = False
+        try:
+            with contextlib.suppress(OSError):
+                await self._send(
+                    UserLeavePacket(
+                        type=MessageType.USER_LEAVE,
+                        source=self.unique_id,
+                        stream_id=self._stream_id,
+                        size=0,
+                    )
+                )
+        finally:
+            self._is_connected = False
+            try:
+                await self._task_group.__aexit__(exc_type, exc_val, exc_tb)
+            finally:
+                self._writer.close()
+                with contextlib.suppress(OSError):
+                    await self._writer.wait_closed()
 
     async def __send_hello(self) -> None:
         logger.info('Sending Hello Message')

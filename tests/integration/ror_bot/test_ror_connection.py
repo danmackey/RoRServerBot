@@ -1,6 +1,8 @@
 import asyncio
+import contextlib
 import struct
 import time
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
@@ -27,6 +29,20 @@ from tests.integration.fake_server import (
 )
 
 PLAYER_UID = 8
+
+
+def bot_tasks() -> set[asyncio.Task]:
+    """The running tasks, without the test and the fake server's own
+
+    On Windows, the event loop has a task for the server's next connection.
+    """
+    return {
+        task for task in asyncio.all_tasks() - {asyncio.current_task()}
+        if not any(
+            name in repr(task.get_coro())
+            for name in ('FakeRoRServer', 'IocpProactor')
+        )
+    }
 
 
 @pytest.fixture
@@ -296,6 +312,135 @@ async def test_leaving_sends_user_leave(
 
     leave = await server.receive(MessageType.USER_LEAVE)
     assert leave.source == BOT_UID
+
+
+async def test_leaving_stops_every_task(
+    server: FakeRoRServer,
+    connection: RoRConnection
+) -> None:
+    is_listening = asyncio.Event()
+
+    async def on_chat(_uid: int, _message: str) -> None:
+        is_listening.set()
+        await asyncio.sleep(60)
+
+    connection.on(RoRClientEvents.CHAT, on_chat)
+    async with connected(connection):
+        await server.send(Frame(MessageType.CHAT, b'hello', PLAYER_UID))
+        await is_listening.wait()
+
+    assert not bot_tasks()
+    assert not connection.is_connected
+    assert connection._writer.is_closing()
+
+
+async def test_dropped_connection_is_cleaned_up(
+    server: FakeRoRServer,
+    connection: RoRConnection
+) -> None:
+    # Windows reports this as a connection reset.
+    with pytest.RaisesGroup(pytest.RaisesExc(ConnectionError)):
+        async with connected(connection):
+            await server.stop()
+            await asyncio.sleep(5)
+
+    assert not bot_tasks()
+    assert not connection.is_connected
+    assert connection._writer.is_closing()
+
+
+async def test_error_in_block_is_the_only_error(
+    server: FakeRoRServer,
+    connection: RoRConnection
+) -> None:
+    with pytest.RaisesGroup(pytest.RaisesExc(ValueError, match='^mine$')):
+        async with connected(connection):
+            raise ValueError('mine')
+
+    await server.receive(MessageType.USER_LEAVE)
+    assert not connection.is_connected
+    assert connection._writer.is_closing()
+
+
+async def test_cancelled_block_leaves_cleanly(
+    server: FakeRoRServer,
+    connection: RoRConnection
+) -> None:
+    async def stay_connected() -> None:
+        async with connected(connection):
+            await asyncio.sleep(60)
+
+    task = asyncio.create_task(stay_connected())
+    for _ in range(2):
+        await server.receive(MessageType.STREAM_REGISTER)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    await server.receive(MessageType.USER_LEAVE)
+    assert not connection.is_connected
+    assert connection._writer.is_closing()
+
+
+@pytest.mark.parametrize('error', [
+    ConnectionResetError('send failed'),
+    asyncio.CancelledError(),
+])
+async def test_failure_to_send_user_leave(
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch,
+    error: BaseException
+) -> None:
+    is_cancelled = isinstance(error, asyncio.CancelledError)
+
+    with (
+        pytest.raises(asyncio.CancelledError) if is_cancelled
+        else contextlib.nullcontext()
+    ):
+        async with connected(connection):
+            monkeypatch.setattr(
+                connection,
+                '_send',
+                AsyncMock(side_effect=error)
+            )
+
+    assert not bot_tasks()
+    assert not connection.is_connected
+    assert connection._writer.is_closing()
+
+
+async def test_failure_to_close_socket(
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with connected(connection):
+        monkeypatch.setattr(
+            connection._writer,
+            'wait_closed',
+            AsyncMock(side_effect=ConnectionResetError)
+        )
+
+    assert not connection.is_connected
+    assert connection._writer.is_closing()
+
+
+async def test_leaving_without_connection_does_nothing(
+    server: FakeRoRServer,
+    connection: RoRConnection
+) -> None:
+    await connection.__aexit__(None, None, None)
+
+    server.user_info_reply = Frame(MessageType.BANNED)
+    with pytest.raises(ConnectionRejectedError, match='banned'):
+        await connection.__aenter__()
+    await connection.__aexit__(None, None, None)
+
+    await server.stop()
+    with pytest.raises(ConnectionRefusedError):
+        await connection.__aenter__()
+    await connection.__aexit__(None, None, None)
+
+    assert server._received[MessageType.USER_LEAVE].empty()
 
 
 async def test_payload_in_two_writes(

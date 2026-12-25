@@ -20,7 +20,7 @@ The fake server is the `server` fixture, a `FakeRoRServer` from `tests/integrati
 - To reject the bot or leave it without an answer, set `hello_reply` or `user_info_reply` before it connects.
 - To refuse connections at first, use the `stopped_server` fixture and call `start()` later.
 
-Enter a `RoRConnection` or `RoRClient` through the `connected()` helper, because leaving one raises an error until [P1-7](https://github.com/danmackey/RoRServerBot/issues/24) is done. The helper also fails the test if the block takes longer than 15 seconds, so that a broken handshake can't hang the run.
+Enter a `RoRConnection` or `RoRClient` through the `connected()` helper. It fails the test if the block takes longer than 15 seconds, so that a broken handshake or exit can't hang the run.
 
 If a test exposes a known defect, mark it `xfail(strict=True)` and name the task that fixes it. The fix then has to remove the marker.
 
