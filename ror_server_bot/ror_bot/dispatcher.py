@@ -77,7 +77,7 @@ class CommandDispatcher:
         try:
             await self._run(user, message)
         except CommandError as exc:
-            logger.info('[CMD] Refused uid=%d %r: %s', uid, message, exc)
+            logger.info('[CMD] Refused uid=%d %r: %r', uid, message, exc)
             await self._client.send_error_reply(uid, str(exc))
 
     async def _run(self, user: User, message: str) -> None:

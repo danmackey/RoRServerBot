@@ -194,6 +194,18 @@ async def test_only_unexpected_errors_log_a_traceback(
     assert record.exc_info[1] is ERRORS['bug']
 
 
+async def test_player_text_cannot_add_log_lines(
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    for line in ('>x\nfake', '>ping x\nfake', '>help x\nfake'):
+        await make_dispatcher(Client()).dispatch(UID, line)
+
+    assert caplog.messages
+    assert not any('\n' in message for message in caplog.messages)
+
+
 async def test_prefix_can_have_several_characters() -> None:
     client = Client()
 
