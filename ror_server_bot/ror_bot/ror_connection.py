@@ -14,7 +14,7 @@ from typing import Any, overload
 
 from pyee.asyncio import AsyncIOEventEmitter
 
-from ror_server_bot import RORNET_VERSION
+from ror_server_bot import RORNET_MAX_MESSAGE_LENGTH, RORNET_VERSION
 from ror_server_bot.logging import pformat
 
 from .enums import (
@@ -428,30 +428,54 @@ class RoRConnection:
         """The main reader loop. Handles packets sent by the server.
 
         This function should not be called directly.
+
+        :raises ConnectionError: If the server closes the connection,
+        rejects the client, or sends an oversized message.
         """
         header_format = BasePacket.STRUCT_FORMAT
         header_size = BasePacket.calc_size()
         while True:
-            header = await self._reader.readexactly(header_size)
+            header = await self.__read(header_size)
 
             logger.debug('[HEAD] %s', header)
 
-            packet = packet_factory(*struct.unpack(header_format, header))
+            message_type, source, stream_id, size = struct.unpack(
+                header_format,
+                header
+            )
 
-            payload = await self._reader.read(packet.size)
+            if size > RORNET_MAX_MESSAGE_LENGTH:
+                raise ConnectionError(
+                    f'Server sent an oversized message: type={message_type} '
+                    f'size={size} max={RORNET_MAX_MESSAGE_LENGTH}'
+                )
+
+            packet = packet_factory(message_type, source, stream_id, size)
+
+            payload = await self.__read(size)
 
             logger.debug('[RECV] %s', payload)
-
-            if len(payload) != packet.size:
-                raise ValueError(
-                    f'Packet size mismatch: data={payload!r} packet={packet}'
-                )
 
             packet.payload = payload
 
             await self._parse_packet(packet)
 
-            await asyncio.sleep(0.01)
+            # Reading buffered data doesn't yield, so a burst of packets
+            # would hold up the heartbeat and the event listeners.
+            await asyncio.sleep(0)
+
+    async def __read(self, size: int) -> bytes:
+        """Read an exact number of bytes from the server.
+
+        :param size: The number of bytes to read.
+        :return: The bytes.
+        :raises ConnectionError: If the server closes the connection
+        first.
+        """
+        try:
+            return await self._reader.readexactly(size)
+        except asyncio.IncompleteReadError as exc:
+            raise ConnectionError('Server closed the connection') from exc
 
     async def __heartbeat_loop(self) -> None:
         """The heartbeat loop. Sends a character position stream packet

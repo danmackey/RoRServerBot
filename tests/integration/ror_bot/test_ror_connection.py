@@ -176,13 +176,6 @@ async def test_leaving_sends_user_leave(
     assert leave.source == BOT_UID
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='P1-3 (#20): the reader loop does not wait for a full payload',
-    raises=pytest.RaisesGroup(
-        pytest.RaisesExc(ValueError, match='Packet size mismatch')
-    ),
-)
 async def test_payload_in_two_writes(
     server: FakeRoRServer,
     connection: RoRConnection,
@@ -198,6 +191,21 @@ async def test_payload_in_two_writes(
 
         chat = await asyncio.wait_for(chats.get(), timeout=5)
         assert chat == (PLAYER_UID, 'hello')
+
+
+async def test_oversized_header_ends_connection(
+    server: FakeRoRServer,
+    connection: RoRConnection
+) -> None:
+    header = struct.pack('<IiII', MessageType.CHAT, PLAYER_UID, 0, 8193)
+
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(ConnectionError, match='size=8193 max=8192')
+    ):
+        async with connected(connection):
+            await server.send_bytes(header)
+            # The connection ends without waiting for the payload.
+            await asyncio.sleep(5)
 
 
 @pytest.mark.xfail(
