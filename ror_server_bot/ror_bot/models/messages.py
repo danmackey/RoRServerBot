@@ -289,7 +289,7 @@ class CharacterStreamRegister(GenericStreamRegister):
     name: Literal['default']
     reg_data: str = Field(max_length=128)
 
-    position: Vector3 = Vector3()
+    position: Vector3 = Field(default_factory=Vector3)
     """The position of the character in meters."""
     rotation: float = 0.0
     """The rotation of the character in radians."""
@@ -323,7 +323,7 @@ class ActorStreamRegister(Message, BaseStreamRegister):
     actor_type: ActorType | None = None
     """The type of the actor (parsed from the actor filename)."""
 
-    position: Vector3 = Vector3()
+    position: Vector3 = Field(default_factory=Vector3)
     """The position of the actor in meters."""
     rotation: float = 0.0
     """The rotation of the actor in radians."""
