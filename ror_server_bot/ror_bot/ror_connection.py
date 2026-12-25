@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 from types import TracebackType
-from typing import overload
+from typing import overload, Self
 
 from pyee.asyncio import AsyncIOEventEmitter
 
@@ -83,6 +83,16 @@ class ConnectionRejectedError(ConnectionError):
 
 
 class RoRConnection:
+    """A connection to a server: the handshake, the packet handlers, and the
+    events that they emit. Use it with the `async with` statement.
+
+    For example:
+    ```
+    >>> async with RoRConnection(...) as conn:
+    >>>     await conn.send_chat('Hello World!')
+    ```
+    """
+
     STABLE_FPS = 20
 
     def __init__(
@@ -98,14 +108,7 @@ class RoRConnection:
         spawn_position: Vector3 | None = None,
         spawn_rotation: float = 0.0
     ) -> None:
-        """Creates a new RoRConnection object. This object should be used
-        with the async with statement.
-
-        For example:
-        ```
-        >>> async with RoRConnection(...) as conn:
-        >>>     await conn.send_chat('Hello World!')
-        ```
+        """Creates a connection, without connecting yet.
 
         :param username: The username to connect with.
         :param user_token: The user token to connect with.
@@ -214,7 +217,7 @@ class RoRConnection:
         """Gets the number of users, without the client."""
         return sum(uid != self.unique_id for uid in self.users)
 
-    async def __aenter__(self) -> 'RoRConnection':
+    async def __aenter__(self) -> Self:
         """Connects to the server. This can be called again after an
         attempt that failed.
 
@@ -232,18 +235,18 @@ class RoRConnection:
         logger.info('Starting reader loop')
 
         self._reader_task = self._task_group.create_task(
-            self.__reader_loop(),
-            name=self.__reader_loop.__name__
+            self._reader_loop(),
+            name=self._reader_loop.__name__
         )
 
         try:
-            await self.__send_hello()
+            await self._send_hello()
 
-            await self.__send_welcome()
+            await self._send_welcome()
 
-            await self.__register_streams()
+            await self._register_streams()
         except BaseException:
-            await self.__abandon_attempt()
+            await self._abandon_attempt()
             raise
 
         self._connect_time = datetime.now()
@@ -260,13 +263,13 @@ class RoRConnection:
         logger.info('Starting frame step loop')
 
         self._frame_step_task = self._task_group.create_task(
-            self.__frame_step_loop(),
-            name=self.__frame_step_loop.__name__
+            self._frame_step_loop(),
+            name=self._frame_step_loop.__name__
         )
 
         return self
 
-    async def __abandon_attempt(self) -> None:
+    async def _abandon_attempt(self) -> None:
         """Stop the reader loop and close the socket after a handshake
         that failed.
 
@@ -332,10 +335,10 @@ class RoRConnection:
                 try:
                     await self._task_group.__aexit__(exc_type, exc_val, exc_tb)
                 except BaseExceptionGroup as group:
-                    self.__log_failure(group, exc_val)
+                    self._log_failure(group, exc_val)
                     raise
 
-    def __log_failure(
+    def _log_failure(
         self,
         group: BaseExceptionGroup,
         block_error: BaseException | None
@@ -356,27 +359,27 @@ class RoRConnection:
             # lose a line with characters that it can't encode.
             logger.error('Connection to %s ended: %a', self.address, errors[0])
 
-    async def __send_hello(self) -> None:
+    async def _send_hello(self) -> None:
         logger.info('Sending Hello Message')
 
         self._server_info = None
 
-        await self.__send_and_wait(
+        await self._send_and_wait(
             MessageType.HELLO,
             RORNET_VERSION.encode(),
             reply_type=MessageType.HELLO
         )
 
-    async def __send_welcome(self) -> None:
+    async def _send_welcome(self) -> None:
         logger.info('Sending User Info: %s', self._user_info)
 
-        await self.__send_and_wait(
+        await self._send_and_wait(
             MessageType.USER_INFO,
             self._user_info.pack(),
             reply_type=MessageType.WELCOME
         )
 
-    async def __send_and_wait(
+    async def _send_and_wait(
         self,
         message_type: MessageType,
         payload: bytes,
@@ -414,7 +417,7 @@ class RoRConnection:
         finally:
             del self._pending_replies[reply_type]
 
-    def __accept(self, reply_type: MessageType) -> None:
+    def _accept(self, reply_type: MessageType) -> None:
         """Tell the handshake that the server sent the expected reply.
 
         :param reply_type: The type of the reply.
@@ -423,7 +426,7 @@ class RoRConnection:
         if reply is not None and not reply.done():
             reply.set_result(None)
 
-    def __reject(self, reason: str) -> None:
+    def _reject(self, reason: str) -> None:
         """Log that the server rejected the client, and fail the handshake.
 
         :param reason: The reason for the rejection.
@@ -444,7 +447,7 @@ class RoRConnection:
         for reply in pending:
             reply.set_exception(error)
 
-    async def __register_streams(self) -> None:
+    async def _register_streams(self) -> None:
         chat_stream_reg = ChatStreamRegister(
             type=StreamType.CHAT,
             status=0,
@@ -481,7 +484,7 @@ class RoRConnection:
             rotation=self._spawn_rotation
         )
 
-    async def __reader_loop(self) -> None:
+    async def _reader_loop(self) -> None:
         """The main reader loop. Handles packets sent by the server.
 
         This function should not be called directly.
@@ -489,9 +492,9 @@ class RoRConnection:
         :raises ConnectionError: If the server closes the connection,
         rejects the client, or sends an oversized message.
         """
-        await self._transport.read_packets(self.__handle_packet)
+        await self._transport.read_packets(self._handle_packet)
 
-    async def __handle_packet(self, packet: Packet) -> None:
+    async def _handle_packet(self, packet: Packet) -> None:
         """Call the handler of a packet, and skip the packet if that fails.
 
         :param packet: The packet to handle.
@@ -535,7 +538,7 @@ class RoRConnection:
                 len(packet.payload)
             )
 
-    async def __frame_step_loop(self) -> None:
+    async def _frame_step_loop(self) -> None:
         """Send frame_step events at a stable rate."""
         prev_time = time.monotonic()
         while True:
@@ -568,34 +571,34 @@ class RoRConnection:
     async def _on_hello(self, packet: Packet) -> None:
         self._server_info = ServerInfo.from_bytes(packet.payload)
         logger.info('Received Server Info: %s', self._server_info)
-        self.__accept(MessageType.HELLO)
+        self._accept(MessageType.HELLO)
 
     @handles(MessageType.WELCOME)
     async def _on_welcome(self, packet: Packet) -> None:
         self._user_info = UserInfo.from_bytes(packet.payload)
         logger.info('Received User Info: %s', self._user_info)
         self.users.add(self._user_info)
-        self.__accept(MessageType.WELCOME)
+        self._accept(MessageType.WELCOME)
 
     @handles(MessageType.SERVER_FULL)
     async def _on_server_full(self, _: Packet) -> None:
-        self.__reject('Server is full')
+        self._reject('Server is full')
 
     @handles(MessageType.WRONG_PASSWORD)
     async def _on_wrong_password(self, _: Packet) -> None:
-        self.__reject('Wrong password')
+        self._reject('Wrong password')
 
     @handles(MessageType.WRONG_VERSION, MessageType.WRONG_VERSION_LEGACY)
     async def _on_wrong_version(self, _: Packet) -> None:
-        self.__reject('Wrong version')
+        self._reject('Wrong version')
 
     @handles(MessageType.BANNED)
     async def _on_banned(self, _: Packet) -> None:
-        self.__reject('RoR Client is banned')
+        self._reject('RoR Client is banned')
 
     @handles(MessageType.NO_RANK)
     async def _on_no_rank(self, _: Packet) -> None:
-        self.__reject('Server requires a ranked user token')
+        self._reject('Server requires a ranked user token')
 
     @handles(MessageType.NET_QUALITY)
     async def _on_net_quality(self, packet: Packet) -> None:

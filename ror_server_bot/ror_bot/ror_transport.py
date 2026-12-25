@@ -69,7 +69,7 @@ class RoRTransport:
         header_format = Packet.HEADER_FORMAT
         header_size = struct.calcsize(header_format)
         while True:
-            header = await self.__read(header_size)
+            header = await self._read(header_size)
 
             logger.debug('[HEAD] %s', header)
 
@@ -84,7 +84,7 @@ class RoRTransport:
                     f'size={size} max={RORNET_MAX_MESSAGE_LENGTH}'
                 )
 
-            payload = await self.__read(size)
+            payload = await self._read(size)
 
             packet = Packet(message_type, source, stream_id, payload)
 
@@ -97,7 +97,7 @@ class RoRTransport:
             # would hold up the heartbeat and the event listeners.
             await asyncio.sleep(0)
 
-    async def __read(self, size: int) -> bytes:
+    async def _read(self, size: int) -> bytes:
         """Read an exact number of bytes from the server.
 
         :param size: The number of bytes to read.

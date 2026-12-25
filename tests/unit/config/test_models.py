@@ -1,7 +1,15 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
-from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
+from ror_server_bot.config import (
+    Announcements,
+    Config,
+    RoRClientConfig,
+    ServerConfig,
+    UserConfig,
+)
 
 
 def make_config(**fields: object) -> RoRClientConfig:
@@ -74,3 +82,68 @@ def test_spawn_is_refused(value: object, reason: str) -> None:
 def test_spawn_position_needs_three_numbers(position: list[int]) -> None:
     with pytest.raises(ValidationError, match='spawn_position'):
         make_config(spawn_position=position)
+
+
+@pytest.mark.parametrize('host', ['127.0.0.1', 'localhost'])
+def test_host_is_accepted(host: str) -> None:
+    assert ServerConfig(host=host).host == host
+
+
+@pytest.mark.parametrize('host', ['example.com', '::1', '256.0.0.1'])
+def test_host_is_refused(host: str) -> None:
+    with pytest.raises(ValidationError, match='to be an IPv4 address'):
+        ServerConfig(host=host)
+
+
+def test_password_without_a_value_is_empty() -> None:
+    assert ServerConfig.model_validate({'password': None}).password == ''
+
+
+@pytest.mark.parametrize(('color', 'expected'), [
+    ('red', '#FF0000'),
+    ('#abc', '#AABBCC'),
+])
+def test_announcement_color_becomes_six_digits(
+    color: str,
+    expected: str
+) -> None:
+    assert Announcements(color=color).color == expected
+
+
+def test_announcements_without_messages_are_disabled() -> None:
+    assert not Announcements(enabled=True).enabled
+    assert Announcements(enabled=True, messages=['Hello']).enabled
+
+
+def test_config_creates_folders(tmp_path: Path) -> None:
+    truck_blacklist = tmp_path / 'trucks.json'
+    truck_blacklist.write_text('[]')
+    Config(
+        truck_blacklist=truck_blacklist,
+        recordings_folder=tmp_path / 'data' / 'recordings',
+        log_folder=tmp_path / 'data' / 'logs',
+        ror_clients=[make_config()],
+    )
+    assert (tmp_path / 'data' / 'recordings').is_dir()
+    assert (tmp_path / 'data' / 'logs').is_dir()
+
+
+@pytest.mark.parametrize(('filename', 'reason'), [
+    ('missing.json', 'File not found'),
+    ('folder.json', 'must be a file'),
+    ('trucks.txt', 'must be a json file'),
+])
+def test_truck_blacklist_is_refused(
+    tmp_path: Path,
+    filename: str,
+    reason: str
+) -> None:
+    (tmp_path / 'folder.json').mkdir()
+    (tmp_path / 'trucks.txt').write_text('[]')
+    with pytest.raises(ValidationError, match=reason):
+        Config(
+            truck_blacklist=tmp_path / filename,
+            recordings_folder=tmp_path,
+            log_folder=tmp_path,
+            ror_clients=[make_config()],
+        )

@@ -22,7 +22,7 @@ These are outside the goal:
 | `RoRConnection` | Handshake, packet handlers, and events. It opens a new `RoRTransport` for each attempt |
 | `UserRegistry` | The users on the server by uid, as `User` objects, the lookup of the stream that a user is using, and the statistics of everyone who joined. A new attempt clears the users and keeps the statistics |
 | `BotCharacter` | The bot's position, rotation, and heartbeat. The values are stored on the bot's own `Stream`. Each connection gets a new one, at the spawn position from the config |
-| `RoRClient` | Chat command handlers and announcements for one server |
+| `RoRClient` | Chat command handlers, announcements, and connection attempts for one server |
 | `CommandRegistry` | Finds the `@command(...)` methods of `RoRClient`, with their usage, permission, and argument limits |
 | `CommandDispatcher` | Checks cooldowns, permissions, and arguments, calls the command's handler, and answers errors |
 | `packet_handlers.py` | Finds the `@handles(MessageType.X)` methods of `RoRConnection`, one for each message type |
@@ -36,14 +36,10 @@ These are outside the goal:
 
 ## Target structure
 
-The event emitter stays. `RoRConnection` splits by responsibility.
+The connection layer has its target structure: `RoRTransport`, `RoRConnection`, `UserRegistry`, `BotCharacter`, and the event emitter stay as they are. These components are still to come:
 
 | Component | Responsibility | Replaces |
 |---|---|---|
-| `RoRTransport` | Socket, framing, `send`, and the reader loop | Part of `RoRConnection` |
-| `UserRegistry` | Users and their streams, exposed as `User` objects | The one-line getters on `RoRConnection` |
-| `RoRConnection` | Handshake, packet handlers, and events | The rest of `RoRConnection` |
-| `BotCharacter` | Position, rotation, and heartbeat | Three copies of the position packet code |
 | `ClientSupervisor` | Reconnecting with backoff, one per server | The retry loop in `RoRClient` |
 | `StreamRecorder` | Recording and playback | The same class, repaired |
 | `DiscordBridge` | Chat relay and Discord commands | `Discord_Layer` and `Main` in the legacy bot |
