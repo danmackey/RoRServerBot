@@ -18,7 +18,8 @@ These are outside the goal:
 
 | Component | Responsibility |
 |---|---|
-| `RoRConnection` | Socket, handshake, reader loop, heartbeat, users, streams, statistics, and the bot's character |
+| `RoRTransport` | The socket, framing, `send`, and the loop that reads packets. It knows nothing about users or streams |
+| `RoRConnection` | Handshake, packet handlers, events, heartbeat, users, streams, statistics, and the bot's character. It opens a new `RoRTransport` for each attempt |
 | `RoRClient` | Chat command handlers and announcements for one server |
 | `CommandRegistry` | Finds the `@command(...)` methods of `RoRClient`, with their usage, permission, and argument limits |
 | `CommandDispatcher` | Checks cooldowns, permissions, and arguments, calls the command's handler, and answers errors |
