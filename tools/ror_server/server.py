@@ -141,14 +141,14 @@ def pick_port() -> int:
 def own_port() -> int | None:
     """Get the port that this worktree's server was last started on.
 
-    :return: The port, or None if there was no start.
+    :return: The port, or None if the config doesn't name one.
     """
     config = RUN_DIR / 'server.cfg'
     if not config.exists():
         return None
     for line in config.read_text(encoding='utf-8').splitlines():
         key, _, value = line.partition(' = ')
-        if key == 'port':
+        if key == 'port' and value.isdecimal():
             return int(value)
     return None
 
