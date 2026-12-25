@@ -23,6 +23,7 @@ from .models import Vector3
 from .ror_connection import ConnectionRejectedError, RoRConnection
 from .stream_recorder import StreamRecorder
 from .user import StreamNotFoundError
+from .user_registry import UserNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -485,7 +486,11 @@ class RoRClient:
             await self._reply_stream_position(ctx, int(ctx.args[0]))
             return
 
-        position = ctx.user.get_position()
+        try:
+            position = self.server.users.get_current_stream(ctx.user).position
+        except StreamNotFoundError:
+            position = None
+
         if position is None:
             raise CommandError('Could not get your position')
 
@@ -511,7 +516,13 @@ class RoRClient:
         description='Gets your current rotation on the map.',
     )
     async def _getrot(self, ctx: CommandContext) -> None:
-        rotation_radians = ctx.user.get_rotation()
+        try:
+            rotation_radians = (
+                self.server.users.get_current_stream(ctx.user).rotation
+            )
+        except StreamNotFoundError:
+            rotation_radians = None
+
         if rotation_radians is None:
             raise CommandError('Could not get your rotation')
 
@@ -520,32 +531,48 @@ class RoRClient:
 
     @command(
         'record',
-        usage='<start|stop|pause|resume> [sid]',
+        usage='<start|stop|pause|resume> [sid] [uid]',
         description=(
             'Manages stream recordings. If a stream ID is not provided, the '
-            'current stream will be used.'
+            'current stream will be used. The user ID is for a stream of '
+            'another user.'
         ),
         requires=STAFF,
         min_args=1,
-        max_args=2,
+        max_args=3,
     )
     async def _record(self, ctx: CommandContext) -> None:
         subcommand = RecordingCommand(ctx.args[0])
-        uid = ctx.user.unique_id
-        sid = (
-            ctx.user.current_stream.stream_id
-            if len(ctx.args) == 1
-            else int(ctx.args[1])
-        )
+        if subcommand is RecordingCommand.PLAY:
+            raise InvalidArgumentsError()
+
+        if len(ctx.args) > 1:
+            sid = int(ctx.args[1])
+            uid = (
+                int(ctx.args[2]) if len(ctx.args) > 2 else ctx.user.unique_id
+            )
+        elif ctx.user.current_stream is not None:
+            # The vehicle can belong to another user.
+            uid = ctx.user.current_stream.unique_id
+            sid = ctx.user.current_stream.stream_id
+        else:
+            raise CommandError('Could not find your current stream')
 
         match subcommand:
             case RecordingCommand.START:
+                # The server doesn't send the bot its own stream data.
+                if uid == self.server.unique_id:
+                    raise CommandError("I can't record my own vehicles")
+
                 filename = None  # TODO: set the filename
-                self.stream_recorder.start_recording(
-                    ctx.user.info,
-                    sid,
-                    filename
-                )
+                try:
+                    self.stream_recorder.start_recording(
+                        self.server.users[uid].info,
+                        sid,
+                        filename
+                    )
+                except (UserNotFoundError, StreamNotFoundError) as exc:
+                    raise CommandError('Could not find that stream') from exc
                 await ctx.reply(f'Started recording uid={uid} sid={sid}')
             case RecordingCommand.STOP:
                 self.stream_recorder.stop_recording(uid, sid)
@@ -556,8 +583,6 @@ class RoRClient:
             case RecordingCommand.RESUME:
                 self.stream_recorder.resume_recording(uid, sid)
                 await ctx.reply(f'Resumed recording uid={uid} sid={sid}')
-            case _:
-                raise InvalidArgumentsError()
 
     @command(
         'playback',

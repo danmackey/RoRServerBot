@@ -3,9 +3,14 @@ from datetime import datetime
 
 import pytest
 
-from ror_server_bot.ror_bot.enums import AuthStatus
-from ror_server_bot.ror_bot.models import GlobalStats, UserInfo
+from ror_server_bot.ror_bot.enums import AuthStatus, StreamType
+from ror_server_bot.ror_bot.models import (
+    CharacterStreamRegister,
+    GlobalStats,
+    UserInfo,
+)
 from ror_server_bot.ror_bot.ror_connection import SERVER_UID
+from ror_server_bot.ror_bot.user import Stream, StreamNotFoundError
 from ror_server_bot.ror_bot.user_registry import (
     UserAlreadyExistsError,
     UserNotFoundError,
@@ -27,6 +32,17 @@ def make_info(uid: int, username: str = 'player') -> UserInfo:
         session_type='normal',
         session_options='',
     )
+
+
+def add_stream(users: UserRegistry, uid: int, sid: int) -> Stream:
+    return users[uid].add_stream(CharacterStreamRegister(
+        type=StreamType.CHARACTER,
+        status=0,
+        origin_source_id=uid,
+        origin_stream_id=sid,
+        name='default',
+        reg_data='',
+    ))
 
 
 def set_distances(users: UserRegistry, uid: int, scale: int) -> None:
@@ -70,6 +86,30 @@ def test_mapping_access(users: UserRegistry) -> None:
     assert users[2].username == 'second'
     assert users.get(2) is users[2]
     assert [user.username for user in users.values()] == ['first', 'second']
+
+
+@pytest.mark.parametrize('owner', [1, 2])
+def test_current_stream(users: UserRegistry, owner: int) -> None:
+    # Both users have a stream with the same id.
+    streams = {uid: add_stream(users, uid, 12) for uid in (1, 2)}
+    users[1].set_current_stream(owner, 12)
+    assert users.get_current_stream(users[1]) is streams[owner]
+
+
+@pytest.mark.parametrize('current', [
+    pytest.param(None, id='unknown'),
+    pytest.param((1, 13), id='no such stream'),
+    pytest.param((3, 12), id='no such owner'),
+])
+def test_missing_current_stream(
+    users: UserRegistry,
+    current: tuple[int, int] | None
+) -> None:
+    add_stream(users, 1, 12)
+    if current is not None:
+        users[1].set_current_stream(*current)
+    with pytest.raises(StreamNotFoundError):
+        users.get_current_stream(users[1])
 
 
 @pytest.mark.parametrize('uid', [SERVER_UID, 3])

@@ -33,6 +33,7 @@ from ror_server_bot.ror_bot.stream_recorder import (
     StreamRecordingError,
 )
 from ror_server_bot.ror_bot.user import Stream, User
+from ror_server_bot.ror_bot.user_registry import UserRegistry
 
 UID = 1
 SID = 10
@@ -442,14 +443,19 @@ def test_stops_recording_of_current_stream(
 ) -> None:
     save_recording(recordings / 'source.rec')
     source = Recording.load('source.rec', connection)
-    user = connection.users[UID]
-    user.get_stream.return_value = Stream(source.stream)
-    user.get_current_stream.return_value = Stream(source.stream)
+    passenger_uid = UID + 1
+    connection.users = UserRegistry()
+    connection.users.add(source.user)
+    connection.users.add(
+        source.user.model_copy(update={'unique_id': passenger_uid})
+    )
+    connection.users[UID].add_stream(source.stream)
+    connection.users[passenger_uid].set_current_stream(UID, SID)
 
     recorder = StreamRecorder(connection)
     recorder.start_recording(source.user, SID)
     recorder.recordings[UID][SID].frames.append(b'frame')
-    recorder.stop_recording(UID)
+    recorder.stop_recording(passenger_uid)
 
     assert not recorder.recordings
 

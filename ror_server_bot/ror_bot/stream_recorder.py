@@ -458,14 +458,17 @@ class StreamRecorder:
         user_recordings.start_recording(self.server, user, stream, filename)
 
     def stop_recording(self, uid: int, sid: int | None = None) -> str:
+        if sid is None:
+            users = self.server.users
+            register = users.get_current_stream(users[uid]).register
+            # The user can be in another user's vehicle.
+            uid = register.origin_source_id
+            sid = register.origin_stream_id
+
         if uid not in self.recordings:
             raise StreamRecordingError(f'ERROR-NO_RECORDINGS_FOR_USER-{uid}')
 
         user_recordings = self.recordings[uid]
-
-        if sid is None:
-            stream = self.server.users[uid].get_current_stream()
-            sid = stream.register.origin_stream_id
 
         if sid not in user_recordings:
             raise StreamRecordingError(
@@ -483,11 +486,21 @@ class StreamRecorder:
         if uid not in self.recordings:
             raise StreamRecordingError(f'ERROR-NO_RECORDINGS_FOR_USER-{uid}')
 
+        if stream_id is not None and stream_id not in self.recordings[uid]:
+            raise StreamRecordingError(
+                f'ERROR-NO_RECORDINGS_FOR_STREAM-{stream_id}'
+            )
+
         self.recordings[uid].pause_recording(stream_id)
 
     def resume_recording(self, uid: int, stream_id: int | None = None) -> None:
         if uid not in self.recordings:
             raise StreamRecordingError(f'ERROR-NO_RECORDINGS_FOR_USER-{uid}')
+
+        if stream_id is not None and stream_id not in self.recordings[uid]:
+            raise StreamRecordingError(
+                f'ERROR-NO_RECORDINGS_FOR_STREAM-{stream_id}'
+            )
 
         self.recordings[uid].resume_recording(stream_id)
 

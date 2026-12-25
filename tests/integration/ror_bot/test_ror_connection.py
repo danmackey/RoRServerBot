@@ -45,7 +45,7 @@ from ror_server_bot.ror_bot.ror_connection import (
     RoRConnection,
     SERVER_UID,
 )
-from ror_server_bot.ror_bot.user import Stream
+from ror_server_bot.ror_bot.user import Stream, StreamNotFoundError
 from tests.integration.fake_server import (
     BOT_UID,
     connected,
@@ -54,6 +54,7 @@ from tests.integration.fake_server import (
 )
 
 PLAYER_UID = 8
+DRIVER_UID = 9
 CHARACTER_SID = 11
 
 
@@ -78,10 +79,13 @@ def pack_stream(
     )
 
 
-async def send_player(server: FakeRoRServer) -> None:
+async def send_player(
+    server: FakeRoRServer,
+    uid: int = PLAYER_UID
+) -> None:
     """Add a player with a character stream"""
     user_info = UserInfo(
-        unique_id=PLAYER_UID,
+        unique_id=uid,
         auth_status=AuthStatus.NONE,
         username='player',
         user_token='',
@@ -94,14 +98,53 @@ async def send_player(server: FakeRoRServer) -> None:
         session_options='',
     )
     await server.send(
-        Frame(MessageType.USER_INFO, user_info.pack(), PLAYER_UID)
+        Frame(MessageType.USER_INFO, user_info.pack(), uid)
     )
     await server.send(Frame(
         MessageType.STREAM_REGISTER,
-        pack_stream(StreamType.CHARACTER, 'default', sid=CHARACTER_SID),
-        PLAYER_UID,
+        pack_stream(StreamType.CHARACTER, 'default', uid, CHARACTER_SID),
+        uid,
         CHARACTER_SID
     ))
+
+
+def make_walk(x: float) -> Frame:
+    """Make the character position of a player on foot"""
+    data = struct.pack('<i3fff10s', 1, x, 0.0, 0.0, 0.75, 0.0, b'Walk')
+    return Frame(MessageType.STREAM_DATA, data, PLAYER_UID, CHARACTER_SID)
+
+
+def make_attach(uid: int, sid: int) -> Frame:
+    """Make the message of a player who gets into a vehicle"""
+    data = struct.pack('<iiii', 2, uid, sid, 0)
+    return Frame(MessageType.STREAM_DATA, data, PLAYER_UID, CHARACTER_SID)
+
+
+DETACH = Frame(
+    MessageType.STREAM_DATA,
+    struct.pack('<i', 3),
+    PLAYER_UID,
+    CHARACTER_SID
+)
+
+
+def make_spawn(uid: int, sid: int) -> Frame:
+    """Make the registration of a truck"""
+    data = pack_stream(StreamType.ACTOR, 'agorao.truck', uid, sid)
+    return Frame(MessageType.STREAM_REGISTER, data, uid, sid)
+
+
+def make_drive(uid: int, sid: int, x: float) -> Frame:
+    """Make the data of a truck"""
+    data = pack_truck(x)
+    return Frame(MessageType.STREAM_DATA, data, uid, sid)
+
+
+def pack_truck(x: float) -> bytes:
+    return struct.pack(
+        '<ifffifffII3f',
+        *(1, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0, 0, x, 0.0, 0.0)
+    )
 
 
 async def expect_chat(
@@ -1238,23 +1281,189 @@ async def test_chat_fits_the_protocol(
     assert ('Cut a message' in caplog.text) == is_cut
 
 
-async def test_passenger_is_in_the_drivers_vehicle(
+OWN_TRUCK = [make_spawn(PLAYER_UID, 12), make_drive(PLAYER_UID, 12, 20)]
+OTHER_TRUCK = [make_spawn(DRIVER_UID, 12), make_drive(DRIVER_UID, 12, 30)]
+
+
+@pytest.mark.parametrize(('frames', 'x'), [
+    pytest.param([], None, id='has not moved'),
+    pytest.param([make_walk(10)], 10, id='walker'),
+    pytest.param(
+        [*OWN_TRUCK, make_walk(10), make_drive(PLAYER_UID, 12, 20)],
+        10,
+        id='walker with a parked vehicle'
+    ),
+    pytest.param(
+        [make_walk(10), *OWN_TRUCK, make_attach(PLAYER_UID, 12)],
+        20,
+        id='driver'
+    ),
+    pytest.param(
+        [
+            *OWN_TRUCK,
+            make_attach(PLAYER_UID, 12),
+            make_spawn(PLAYER_UID, 13),
+            make_drive(PLAYER_UID, 13, 40),
+        ],
+        20,
+        id='driver with a second vehicle'
+    ),
+    pytest.param(OWN_TRUCK, 20, id='driver from before the bot joined'),
+    pytest.param(
+        [
+            *OWN_TRUCK,
+            make_spawn(PLAYER_UID, 13),
+            Frame(MessageType.STREAM_UNREGISTER, b'', PLAYER_UID, 12),
+            make_drive(PLAYER_UID, 13, 40),
+        ],
+        40,
+        id='wrong guess that is removed'
+    ),
+    pytest.param(
+        [make_walk(10), *OTHER_TRUCK, make_attach(DRIVER_UID, 12)],
+        30,
+        id='passenger'
+    ),
+    pytest.param(
+        [
+            *OTHER_TRUCK,
+            make_attach(DRIVER_UID, 12),
+            *OWN_TRUCK,
+        ],
+        30,
+        id='passenger with a parked vehicle'
+    ),
+    pytest.param(
+        [make_attach(DRIVER_UID, 12), *OWN_TRUCK],
+        None,
+        id='attach before the registration'
+    ),
+    pytest.param(
+        [make_attach(DRIVER_UID, 12), *OWN_TRUCK, *OTHER_TRUCK],
+        30,
+        id='registration after the attach'
+    ),
+    pytest.param(
+        [
+            make_walk(10),
+            *OTHER_TRUCK,
+            make_attach(DRIVER_UID, 12),
+            DETACH,
+            make_drive(DRIVER_UID, 12, 35),
+        ],
+        10,
+        id='detach'
+    ),
+    pytest.param(
+        [
+            make_walk(10),
+            *OTHER_TRUCK,
+            make_attach(DRIVER_UID, 12),
+            Frame(MessageType.STREAM_UNREGISTER, b'', DRIVER_UID, 12),
+        ],
+        None,
+        id='vehicle is removed'
+    ),
+    pytest.param(
+        [
+            make_walk(10),
+            *OTHER_TRUCK,
+            make_attach(DRIVER_UID, 12),
+            Frame(MessageType.USER_LEAVE, b'bye', DRIVER_UID),
+        ],
+        None,
+        id='driver leaves'
+    ),
+    pytest.param(
+        [
+            make_walk(10),
+            *OTHER_TRUCK,
+            make_attach(DRIVER_UID, 12),
+            Frame(MessageType.USER_LEAVE, b'bye', DRIVER_UID),
+            DETACH,
+        ],
+        10,
+        id='detach after the driver leaves'
+    ),
+])
+async def test_current_stream(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    frames: list[Frame],
+    x: float | None
+) -> None:
+    async with connected(connection):
+        await send_player(server)
+        await send_player(server, DRIVER_UID)
+        for frame in frames:
+            await server.send(frame)
+        await expect_chat(server, chats)
+
+        user = connection.users[PLAYER_UID]
+        if x is None:
+            with pytest.raises(StreamNotFoundError):
+                connection.users.get_current_stream(user)
+        else:
+            stream = connection.users.get_current_stream(user)
+            assert stream.position == Vector3(x=x)
+
+
+async def test_riding_does_not_count_as_a_distance(
     server: FakeRoRServer,
     connection: RoRConnection,
     chats: asyncio.Queue[tuple[int, str]]
 ) -> None:
-    driver_uid = 9
-    attach = struct.pack('<iiii', 2, driver_uid, 12, 1)
-
     async with connected(connection):
         await send_player(server)
-        await server.send(
-            Frame(MessageType.STREAM_DATA, attach, PLAYER_UID, CHARACTER_SID)
-        )
+        await send_player(server, DRIVER_UID)
+        for frame in (
+            make_walk(10),
+            *OTHER_TRUCK,
+            make_attach(DRIVER_UID, 12),
+            make_drive(DRIVER_UID, 12, 35),
+            DETACH,
+            make_walk(15),
+        ):
+            await server.send(frame)
         await expect_chat(server, chats)
 
-        current = connection.users[PLAYER_UID].current_stream
-        assert (current.unique_id, current.stream_id) == (driver_uid, 12)
+        passenger = connection.users[PLAYER_UID].stats
+        driver = connection.users[DRIVER_UID].stats
+        assert (passenger.meters_walked, passenger.meters_driven) == (15, 0)
+        assert (driver.meters_walked, driver.meters_driven) == (0, 35)
+
+
+async def test_current_stream_of_the_bot(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]]
+) -> None:
+    register = stream_register_factory(
+        pack_stream(StreamType.ACTOR, 'agorao.truck')
+    )
+
+    async with connected(connection):
+        bot = connection.users[BOT_UID]
+        await connection.move_bot(Vector3(x=5))
+        sid = await connection.register_stream(register)
+        await connection.send_actor_stream_data(
+            sid,
+            ActorStreamData.from_bytes(pack_truck(50))
+        )
+        character = connection.users.get_current_stream(bot)
+        assert character is bot.get_stream(connection.character_sid)
+        assert character.position == Vector3(x=5)
+
+        # A player gets into the vehicle that the bot plays back.
+        await send_player(server)
+        await server.send(make_attach(BOT_UID, sid))
+        await expect_chat(server, chats)
+
+        player = connection.users[PLAYER_UID]
+        vehicle = connection.users.get_current_stream(player)
+        assert vehicle.position == Vector3(x=50)
+        assert bot.stats.meters_driven == 0
 
 
 async def test_handlers_emit_events(
@@ -1291,7 +1500,7 @@ async def test_handlers_emit_events(
         user = connection.users[PLAYER_UID]
         character = user.get_stream(CHARACTER_SID)
         vehicle = user.get_stream(12)
-        assert user.get_current_stream() is vehicle
+        assert connection.users.get_current_stream(user) is vehicle
         assert user.get_position(CHARACTER_SID) == Vector3(
             x=1.5,
             y=2.5,

@@ -5,7 +5,7 @@ from datetime import datetime
 from ror_server_bot.logging import pformat
 
 from .models import GlobalStats, UserInfo
-from .user import User
+from .user import Stream, StreamNotFoundError, User
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,26 @@ class UserRegistry(Mapping[int, User]):
             if user.username == username:
                 return user
         return None
+
+    def get_current_stream(self, user: User) -> Stream:
+        """Gets the stream that a user is using: their character, or the
+        vehicle they are in, which can belong to another user.
+
+        :param user: The user.
+        :return: The current stream of the user.
+        :raises StreamNotFoundError: If the current stream isn't known, or
+        is gone or not registered yet.
+        """
+        current = user.current_stream
+        if current is None:
+            raise StreamNotFoundError(
+                f'User uid={user.unique_id} has no current stream'
+            )
+
+        owner = self._users.get(current.unique_id)
+        if owner is None:
+            raise StreamNotFoundError(current)
+        return owner.get_stream(current.stream_id)
 
     def add(self, user_info: UserInfo) -> None:
         """Adds a user.

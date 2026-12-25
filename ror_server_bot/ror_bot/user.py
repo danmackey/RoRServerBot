@@ -57,8 +57,8 @@ class CurrentStream(BaseModel):
     unique_id does not match the user's unique_id, then the user is in
     another user's vehicle."""
 
-    unique_id: int = -1
-    stream_id: int = -1
+    unique_id: int
+    stream_id: int
 
 
 class User(BaseModel):
@@ -67,7 +67,10 @@ class User(BaseModel):
     character_stream_id: int = -1
     chat_stream_id: int = -1
     stats: UserStats = Field(default_factory=UserStats)
-    current_stream: CurrentStream = CurrentStream()
+    current_stream: CurrentStream | None = None
+    """The stream that the user is using, or None while that isn't known. It
+    can be gone already, so use `UserRegistry.get_current_stream` to get the
+    `Stream`."""
     streams: dict[int, Stream] = Field(default={})
     """Streams registered to the user."""
 
@@ -151,6 +154,12 @@ class User(BaseModel):
         elif register.origin_stream_id == self.chat_stream_id:
             self.chat_stream_id = -1
 
+        if self.current_stream == CurrentStream(
+            unique_id=self.unique_id,
+            stream_id=stream_id
+        ):
+            self.current_stream = None
+
     def get_stream(self, stream_id: int) -> Stream:
         """Gets a stream from the user.
 
@@ -162,21 +171,16 @@ class User(BaseModel):
         except KeyError as e:
             raise StreamNotFoundError(stream_id) from e
 
-    def get_current_stream(self) -> Stream:
-        """Gets the current stream of the user.
-
-        :return: The current stream of the user.
-        """
-        return self.streams[self.current_stream.stream_id]
-
     def set_current_stream(self, unique_id: int, stream_id: int) -> None:
         """Sets the current stream of the user.
 
         :param unique_id: The id of the user this stream belongs to.
         :param stream_id: The id of the stream.
         """
-        self.current_stream.unique_id = unique_id
-        self.current_stream.stream_id = stream_id
+        self.current_stream = CurrentStream(
+            unique_id=unique_id,
+            stream_id=stream_id
+        )
 
     def set_position(self, sid: int, position: Vector3) -> None:
         """Sets the position of the user.
@@ -207,20 +211,15 @@ class User(BaseModel):
             elif stream.actor_type is ActorType.AIRPLANE:
                 self.stats.meters_flown += distance_meters
 
-    def get_position(self, sid: int | None = None) -> Vector3 | None:
+    def get_position(self, sid: int) -> Vector3 | None:
         """Gets the position of a stream.
 
-        :param sid: The sid of the stream, defaults to the current stream.
+        :param sid: The sid of the stream.
         :return: The position in meters, or None if the stream can't have
         one.
         :raises StreamNotFoundError: If the user has no stream `sid`.
         """
-        if sid is None:
-            stream = self.get_current_stream()
-        else:
-            stream = self.get_stream(sid)
-
-        return stream.position
+        return self.get_stream(sid).position
 
     def set_rotation(self, sid: int, rotation: float) -> None:
         """Sets the rotation of the user.
@@ -235,17 +234,12 @@ class User(BaseModel):
 
         stream.rotation = rotation
 
-    def get_rotation(self, sid: int | None = None) -> float | None:
+    def get_rotation(self, sid: int) -> float | None:
         """Gets the rotation of a stream.
 
-        :param sid: The sid of the stream, defaults to the current stream.
+        :param sid: The sid of the stream.
         :return: The rotation in radians, or None if the stream can't have
         one.
         :raises StreamNotFoundError: If the user has no stream `sid`.
         """
-        if sid is None:
-            stream = self.get_current_stream()
-        else:
-            stream = self.get_stream(sid)
-
-        return stream.rotation
+        return self.get_stream(sid).rotation

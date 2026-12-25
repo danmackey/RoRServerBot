@@ -43,6 +43,7 @@ from .models import (
     ActorStreamData,
     ActorStreamRegister,
     CharacterAttachStreamData,
+    CharacterDetachStreamData,
     CharacterPositionStreamData,
     CharacterStreamRegister,
     ChatStreamRegister,
@@ -469,8 +470,12 @@ class RoRConnection:
 
         character_sid = await self.register_stream(char_stream_reg)
 
+        user = self.users[self.unique_id]
+        # The bot is never in a vehicle.
+        user.set_current_stream(self.unique_id, character_sid)
+
         self.character = BotCharacter(
-            self.users[self.unique_id].get_stream(character_sid),
+            user.get_stream(character_sid),
             self.send_stream_data,
             position=self._spawn_position,
             rotation=self._spawn_rotation
@@ -787,12 +792,23 @@ class RoRConnection:
                 CharacterPositionStreamData | ActorStreamData
             ):
                 user.set_position(packet.stream_id, stream_data.position)
-                user.set_current_stream(packet.source, packet.stream_id)
-            elif isinstance(stream_data, CharacterAttachStreamData):
+
+            if isinstance(stream_data, CharacterAttachStreamData):
                 user.set_current_stream(
                     stream_data.source_id,
                     stream_data.stream_id
                 )
+            elif (
+                isinstance(
+                    stream_data,
+                    CharacterPositionStreamData | CharacterDetachStreamData
+                )
+                # Players also send the data of vehicles that they aren't
+                # in. It's only a hint about a player who got into one
+                # before the bot joined.
+                or user.current_stream is None
+            ):
+                user.set_current_stream(packet.source, packet.stream_id)
             logger.debug('[STREAM] stream_data=%s', stream_data)
         elif register.type in (StreamType.CHAT, StreamType.AI):
             stream_data = None
@@ -1012,6 +1028,10 @@ class RoRConnection:
             stream_data.time = math.floor(
                 (time.time() - self.connect_time.timestamp()) * 1000
             )
+        # A player can be a passenger in the bot's vehicle.
+        # `User.set_position` would count the distance as the bot's.
+        stream = self.users[self.unique_id].get_stream(sid)
+        stream.position = stream_data.position
         await self.send_stream_data(sid, stream_data)
 
     async def send_chat(self, message: str) -> None:
