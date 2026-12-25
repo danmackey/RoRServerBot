@@ -17,7 +17,6 @@ from pydantic import BaseModel, ValidationError
 from ror_server_bot.logging import pformat
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
-    ActorType,
     AuthStatus,
     CharacterAnimation,
     CharacterCommand,
@@ -531,33 +530,14 @@ def test_text_that_fills_its_field_is_not_cut() -> None:
     assert user_info.pack()[16:56] == '\u00e9'.encode() * 20
 
 
-@pytest.mark.parametrize(
-    ('register', 'state', 'data'),
-    [
-        pytest.param(
-            CHARACTER_REGISTER,
-            {'position': Vector3(x=1.5), 'rotation': 0.5},
-            CHARACTER_REGISTER_BYTES,
-            id='character',
-        ),
-        pytest.param(
-            ACTOR_REGISTER,
-            {
-                'position': Vector3(x=1.5),
-                'rotation': 0.5,
-                'actor_type': ActorType.TRUCK,
-            },
-            ACTOR_REGISTER_BYTES,
-            id='actor',
-        ),
-    ],
-)
-def test_fields_without_wire_type_are_not_packed(
-    register: Message,
-    state: dict[str, object],
-    data: bytes,
-) -> None:
-    assert register.model_copy(update=state).pack() == data
+@pytest.mark.parametrize('model', [
+    ChatStreamRegister,
+    CharacterStreamRegister,
+    AIStreamRegister,
+    ActorStreamRegister,
+])
+def test_register_has_only_wire_fields(model: type[Message]) -> None:
+    assert tuple(model.model_fields) == model.WIRE_FIELDS
 
 
 @pytest.mark.parametrize(

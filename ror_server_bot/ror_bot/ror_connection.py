@@ -33,7 +33,6 @@ from .enums import (
 from .models import (
     ActorStreamData,
     ActorStreamRegister,
-    AIStreamRegister,
     CharacterAttachStreamData,
     CharacterPositionStreamData,
     CharacterStreamRegister,
@@ -50,7 +49,7 @@ from .models import (
 )
 from .models.messages import pack_text_struct
 from .packet_handlers import get_packet_handlers, handles
-from .user import StreamNotFoundError, User
+from .user import Stream, StreamNotFoundError, User
 
 logger = logging.getLogger(__name__)
 
@@ -196,24 +195,6 @@ class RoRConnection:
     def chat_sid(self) -> int:
         """Gets the stream id of the chat stream."""
         return self.get_chat_sid(self.unique_id)
-
-    @property
-    def character_stream_register(self) -> CharacterStreamRegister:
-        """Gets the character stream."""
-        stream = self.get_stream(self.unique_id, self.character_sid)
-        if not isinstance(stream, CharacterStreamRegister):
-            raise TypeError(
-                f'Expected CharacterStreamRegister, got {type(stream)}'
-            )
-        return stream
-
-    @property
-    def chat_stream_register(self) -> ChatStreamRegister:
-        """Gets the chat stream."""
-        stream = self.get_stream(self.unique_id, self.chat_sid)
-        if not isinstance(stream, ChatStreamRegister):
-            raise TypeError(f'Expected ChatStreamRegister, got {type(stream)}')
-        return stream
 
     @property
     def user_count(self) -> int:
@@ -865,28 +846,28 @@ class RoRConnection:
         if packet.source == self.unique_id:
             return
 
-        stream = stream_register_factory(packet.payload)
+        register = stream_register_factory(packet.payload)
 
         # The server doesn't check the origin. Another player could use it
         # to replace the bot's own streams.
-        if stream.origin_source_id != packet.source:
+        if register.origin_source_id != packet.source:
             raise ValueError(
-                f'Stream belongs to another user: {stream.origin_source_id}'
+                f'Stream belongs to another user: {register.origin_source_id}'
             )
 
-        self.add_stream(stream)
+        stream = self.add_stream(register)
 
         logger.info(
             'User %r with uid=%d registered a new %s stream with sid=%d',
             self.get_username(packet.source),
             packet.source,
-            stream.type.name.lower(),
-            stream.origin_stream_id
+            register.type.name.lower(),
+            register.origin_stream_id
         )
 
-        if stream.type is StreamType.ACTOR:
+        if register.type is StreamType.ACTOR:
             await self.reply_to_actor_stream_register(
-                stream,
+                register,
                 status=ActorStreamStatus.SUCCESS
             )
 
@@ -894,20 +875,20 @@ class RoRConnection:
 
     @handles(MessageType.STREAM_REGISTER_RESULT)
     async def _on_stream_register_result(self, packet: Packet) -> None:
-        stream = stream_register_factory(packet.payload)
+        register = stream_register_factory(packet.payload)
 
         logger.info(
             'User %r with uid=%d has registered a %s stream with sid=%d',
             self.get_username(packet.source),
             packet.source,
-            stream.type.name.lower(),
-            stream.origin_stream_id
+            register.type.name.lower(),
+            register.origin_stream_id
         )
 
         self._emit(
             RoRClientEvents.STREAM_REGISTER_RESULT,
             packet.source,
-            stream
+            register
         )
 
     @handles(MessageType.STREAM_DATA)
@@ -916,18 +897,19 @@ class RoRConnection:
             return
 
         stream = self.get_stream(packet.source, packet.stream_id)
+        register = stream.register
 
         logger.debug(
             'User %r with uid=%d sent data for %s stream with sid=%d',
             self.get_username(packet.source),
             packet.source,
-            stream.type.name.lower(),
-            stream.origin_stream_id
+            register.type.name.lower(),
+            register.origin_stream_id
         )
 
         stream_data: StreamData | None = None
-        if stream.type in (StreamType.CHARACTER, StreamType.ACTOR):
-            stream_data = stream_data_factory(stream.type, packet.payload)
+        if register.type in (StreamType.CHARACTER, StreamType.ACTOR):
+            stream_data = stream_data_factory(register.type, packet.payload)
             if isinstance(stream_data, CharacterPositionStreamData):
                 self.set_rotation(
                     packet.source,
@@ -956,10 +938,10 @@ class RoRConnection:
                     stream_data.stream_id
                 )
             logger.debug('[STREAM] stream_data=%s', stream_data)
-        elif stream.type in (StreamType.CHAT, StreamType.AI):
+        elif register.type in (StreamType.CHAT, StreamType.AI):
             stream_data = None
         else:
-            raise ValueError(f'Unknown stream type: {stream.type!r}')
+            raise ValueError(f'Unknown stream type: {register.type!r}')
 
         self._emit(
             RoRClientEvents.STREAM_DATA,
@@ -1210,10 +1192,7 @@ class RoRConnection:
         :param position: The position to move the bot to, in meters.
         :raises ValueError: If a coordinate isn't a finite 32-bit float.
         """
-        await self.__place_bot(
-            position,
-            self.character_stream_register.rotation
-        )
+        await self.__place_bot(position, self.rotation)
 
     async def rotate_bot(self, rotation: float) -> None:
         """Rotates the bot in place.
@@ -1221,10 +1200,7 @@ class RoRConnection:
         :param rotation: The new rotation of the bot, in radians.
         :raises ValueError: If the rotation isn't a finite 32-bit float.
         """
-        await self.__place_bot(
-            self.character_stream_register.position,
-            rotation
-        )
+        await self.__place_bot(self.position, rotation)
 
     async def __place_bot(self, position: Vector3, rotation: float) -> None:
         """Stores and sends the position and rotation of the bot.
@@ -1253,7 +1229,7 @@ class RoRConnection:
             raise ValueError(f'Too large: {position}, {rotation}') from exc
 
         # The `position` setter would count the distance as walked.
-        stream = self.character_stream_register
+        stream = self.get_stream(self.unique_id, self.character_sid)
         stream.position = position
         stream.rotation = rotation
 
@@ -1351,12 +1327,13 @@ class RoRConnection:
             user
         )
 
-    def add_stream(self, stream: StreamRegister) -> None:
+    def add_stream(self, register: StreamRegister) -> Stream:
         """Adds a stream to the stream manager.
 
-        :param stream: The stream to add.
+        :param register: The registration of the stream to add.
+        :return: The added stream.
         """
-        self.get_user(stream.origin_source_id).add_stream(stream)
+        return self.get_user(register.origin_source_id).add_stream(register)
 
     def delete_stream(self, uid: int, sid: int) -> None:
         """Deletes a stream from the stream manager.
@@ -1366,7 +1343,7 @@ class RoRConnection:
         """
         self.get_user(uid).delete_stream(sid)
 
-    def get_stream(self, uid: int, sid: int) -> StreamRegister:
+    def get_stream(self, uid: int, sid: int) -> Stream:
         """Gets a stream from the stream manager.
 
         :param uid: The uid of the stream.
@@ -1375,7 +1352,7 @@ class RoRConnection:
         """
         return self.get_user(uid).get_stream(sid)
 
-    def get_current_stream(self, uid: int) -> StreamRegister:
+    def get_current_stream(self, uid: int) -> Stream:
         """Gets the current stream of the user.
 
         :param uid: The uid of the user.
@@ -1447,9 +1424,6 @@ class RoRConnection:
         else:
             stream = self.get_user(uid).get_stream(sid)
 
-        if isinstance(stream, ChatStreamRegister | AIStreamRegister):
-            return None
-
         return stream.position
 
     def set_rotation(self, uid: int, sid: int, rotation: float) -> None:
@@ -1474,9 +1448,6 @@ class RoRConnection:
             stream = self.get_current_stream(uid)
         else:
             stream = self.get_user(uid).get_stream(sid)
-
-        if isinstance(stream, ChatStreamRegister | AIStreamRegister):
-            return None
 
         return stream.rotation
 

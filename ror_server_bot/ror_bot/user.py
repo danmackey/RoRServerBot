@@ -1,3 +1,6 @@
+from dataclasses import dataclass
+from typing import Self
+
 from pydantic import BaseModel, Field
 
 from .enums import ActorType, AuthStatus, Color, StreamType
@@ -9,11 +12,43 @@ from .models import (
     UserStats,
     Vector3,
 )
-from .models.messages import AIStreamRegister, ChatStreamRegister
 
 
 class StreamNotFoundError(Exception):
     """Raised when a stream is not found."""
+
+
+@dataclass
+class Stream:
+    """A stream of a user: what the user registered, and the state that the
+    bot keeps for it."""
+
+    register: StreamRegister
+    """The registration, as it is on the wire."""
+    position: Vector3 | None = None
+    """The position in meters, or None if the stream can't have one."""
+    rotation: float | None = None
+    """The rotation in radians, or None if the stream can't have one."""
+    actor_type: ActorType | None = None
+    """The type of the actor (parsed from the actor filename)."""
+
+    @classmethod
+    def from_register(cls, register: StreamRegister) -> Self:
+        """Creates a stream that hasn't moved yet. Only characters and
+        actors have a position and a rotation.
+
+        :param register: The registration of the stream.
+        :return: The stream.
+        """
+        if register.type is StreamType.ACTOR:
+            truck_file = TruckFile.from_filename(
+                load_truck_names(),
+                register.name
+            )
+            return cls(register, Vector3(), 0.0, truck_file.type)
+        if register.type is StreamType.CHARACTER:
+            return cls(register, Vector3(), 0.0)
+        return cls(register)
 
 
 class CurrentStream(BaseModel):
@@ -33,7 +68,7 @@ class User(BaseModel):
     chat_stream_id: int = -1
     stats: UserStats = UserStats()
     current_stream: CurrentStream = CurrentStream()
-    streams: dict[int, StreamRegister] = Field(default={})
+    streams: dict[int, Stream] = Field(default={})
     """Streams registered to the user."""
 
     @property
@@ -88,22 +123,19 @@ class User(BaseModel):
         """Get the ids of the streams the user has."""
         return list(self.streams.keys())
 
-    def add_stream(self, stream: StreamRegister) -> None:
+    def add_stream(self, register: StreamRegister) -> Stream:
         """Adds a stream to the user.
 
-        :param stream: The stream to add.
+        :param register: The registration of the stream to add.
+        :return: The added stream.
         """
-        if stream.type is StreamType.ACTOR:
-            truck_file = TruckFile.from_filename(
-                load_truck_names(),
-                stream.name
-            )
-            stream.actor_type = truck_file.type
-        elif stream.type is StreamType.CHARACTER:
-            self.character_stream_id = stream.origin_stream_id
-        elif stream.type is StreamType.CHAT:
-            self.chat_stream_id = stream.origin_stream_id
-        self.streams[stream.origin_stream_id] = stream
+        stream = Stream.from_register(register)
+        if register.type is StreamType.CHARACTER:
+            self.character_stream_id = register.origin_stream_id
+        elif register.type is StreamType.CHAT:
+            self.chat_stream_id = register.origin_stream_id
+        self.streams[register.origin_stream_id] = stream
+        return stream
 
     def delete_stream(self, stream_id: int) -> None:
         """Deletes a stream from the user.
@@ -111,15 +143,15 @@ class User(BaseModel):
         :param stream_id: The stream id of the stream to delete.
         :raises StreamNotFoundError: If the user has no such stream.
         """
-        stream = self.get_stream(stream_id)
+        register = self.get_stream(stream_id).register
         del self.streams[stream_id]
 
-        if stream.origin_stream_id == self.character_stream_id:
+        if register.origin_stream_id == self.character_stream_id:
             self.character_stream_id = -1
-        elif stream.origin_stream_id == self.chat_stream_id:
+        elif register.origin_stream_id == self.chat_stream_id:
             self.chat_stream_id = -1
 
-    def get_stream(self, stream_id: int) -> StreamRegister:
+    def get_stream(self, stream_id: int) -> Stream:
         """Gets a stream from the user.
 
         :param stream_id: The stream id of the stream to get.
@@ -130,7 +162,7 @@ class User(BaseModel):
         except KeyError as e:
             raise StreamNotFoundError(stream_id) from e
 
-    def get_current_stream(self) -> StreamRegister:
+    def get_current_stream(self) -> Stream:
         """Gets the current stream of the user.
 
         :return: The current stream of the user.
@@ -154,16 +186,16 @@ class User(BaseModel):
         """
         stream = self.streams[sid]
 
-        if isinstance(stream, ChatStreamRegister | AIStreamRegister):
+        if stream.position is None:
             return
 
         distance_meters = position.distance(stream.position)
 
         stream.position = position
 
-        if stream.type is StreamType.CHARACTER:
+        if stream.register.type is StreamType.CHARACTER:
             self.stats.meters_walked += distance_meters
-        elif stream.type is StreamType.ACTOR:
+        elif stream.register.type is StreamType.ACTOR:
             if stream.actor_type in (
                 ActorType.CAR,
                 ActorType.TRUCK,
@@ -186,9 +218,6 @@ class User(BaseModel):
         else:
             stream = self.streams[sid]
 
-        if isinstance(stream, ChatStreamRegister | AIStreamRegister):
-            return None
-
         return stream.position
 
     def set_rotation(self, sid: int, rotation: float) -> None:
@@ -199,7 +228,7 @@ class User(BaseModel):
         """
         stream = self.streams[sid]
 
-        if isinstance(stream, ChatStreamRegister | AIStreamRegister):
+        if stream.rotation is None:
             return
 
         stream.rotation = rotation
@@ -214,8 +243,5 @@ class User(BaseModel):
             stream = self.get_current_stream()
         else:
             stream = self.streams[sid]
-
-        if isinstance(stream, ChatStreamRegister | AIStreamRegister):
-            return None
 
         return stream.rotation

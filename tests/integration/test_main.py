@@ -18,9 +18,9 @@ from ror_server_bot.ror_bot.enums import (
 from ror_server_bot.ror_bot.models import (
     ActorStreamRegister,
     load_truck_names,
-    StreamRegister,
     UserInfo,
 )
+from ror_server_bot.ror_bot.user import Stream
 from tests.integration.fake_server import (
     BOT_UID,
     connected,
@@ -148,7 +148,7 @@ async def test_starts_from_another_directory(
 
     (client_config,) = parse_file(config_path).ror_clients
     client = RoRClient(client_config)
-    streams: asyncio.Queue[StreamRegister] = asyncio.Queue()
+    streams: asyncio.Queue[Stream] = asyncio.Queue()
     client.server.on(
         RoRClientEvents.STREAM_REGISTER,
         lambda _, stream: streams.put_nowait(stream)
@@ -190,5 +190,7 @@ async def test_starts_from_another_directory(
         ))
         # The bot reads the truck list to register a vehicle.
         stream = await streams.get()
-    assert isinstance(stream, ActorStreamRegister)
+    assert stream.register == vehicle.model_copy(
+        update={'status': ActorStreamStatus.SUCCESS}
+    )
     assert stream.actor_type is ActorType.TRUCK

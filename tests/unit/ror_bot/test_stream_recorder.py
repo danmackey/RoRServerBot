@@ -14,9 +14,10 @@ from ror_server_bot.ror_bot.enums import (
     StreamType,
 )
 from ror_server_bot.ror_bot.models import (
+    ActorStreamData,
     ActorStreamRegister,
+    ChatStreamRegister,
     UserInfo,
-    Vector3,
 )
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 from ror_server_bot.ror_bot.stream_recorder import (
@@ -25,6 +26,7 @@ from ror_server_bot.ror_bot.stream_recorder import (
     StreamRecorder,
     StreamRecordingError,
 )
+from ror_server_bot.ror_bot.user import Stream
 
 UID = 1
 SID = 10
@@ -296,7 +298,7 @@ async def test_plays_recording_that_just_stopped(
 ) -> None:
     save_recording(recordings / 'source.rec')
     source = Recording.load('source.rec', connection)
-    connection.get_stream.return_value = source.stream
+    connection.get_stream.return_value = Stream(source.stream)
 
     recorder = StreamRecorder(connection)
     recorder.start_recording(source.user, SID)
@@ -315,7 +317,7 @@ def test_saved_file_has_no_secrets(
 ) -> None:
     save_old_recording(recordings / 'old.rec')
     source = Recording.load('old.rec', connection)
-    connection.get_stream.return_value = source.stream
+    connection.get_stream.return_value = Stream(source.stream)
 
     recorder = StreamRecorder(connection)
     recorder.start_recording(source.user, SID)
@@ -360,7 +362,6 @@ def test_loads_previous_format_version(
     recording = Recording.load('old.rec', connection)
     assert recording.user.username == 'user'
     assert recording.stream.name == 'truck.truck'
-    assert recording.stream.position == Vector3(x=1.5, y=-2.25, z=512.125)
     assert recording.frames == [b'frame']
 
 
@@ -385,23 +386,73 @@ def test_rejects_other_format_version(
         Recording.load('other.rec', connection)
 
 
-def test_position_is_stored_as_object(
+@pytest.mark.parametrize('version', ['0.1.0', '0.2.0'])
+async def test_drops_stream_state_of_older_file(
+    recordings: Path,
+    connection: Mock,
+    version: str
+) -> None:
+    path = recordings / 'old.rec'
+    path.write_text(json.dumps(RECORDING_0_1_0 | {'version': version}))
+
+    recorder = StreamRecorder(connection)
+    await recorder.play_recording('old.rec')
+    [recording] = recorder.playlist
+    connection.register_stream.assert_awaited_once_with(recording.stream)
+
+    recording.save()
+    stream = json.loads(path.read_bytes())['recording']['stream']
+    assert stream == recording.stream.model_dump(mode='json')
+    assert not {'actor_type', 'position', 'rotation'} & stream.keys()
+
+
+def test_records_only_the_vehicle(
     recordings: Path,
     connection: Mock
 ) -> None:
-    path = recordings / 'old.rec'
-    save_recording(path)
-    data = json.loads(path.read_bytes())
-    stored = {'x': 1.5, 'y': -2.25, 'z': 512.125}
-    data['recording']['stream']['position'] = stored
-    path.write_bytes(json.dumps(data).encode())
+    save_recording(recordings / 'source.rec')
+    source = Recording.load('source.rec', connection)
+    other = source.stream.model_copy(update={'origin_stream_id': SID + 1})
+    chat = ChatStreamRegister(
+        type=StreamType.CHAT,
+        status=0,
+        origin_source_id=UID,
+        origin_stream_id=SID,
+        name='chat',
+        reg_data='',
+    )
+    data = ActorStreamData.from_bytes(bytes(ActorStreamData.calc_size()))
+    connection.get_stream.return_value = Stream(source.stream)
 
-    recording = Recording.load('old.rec', connection)
-    assert recording.stream.position == Vector3(x=1.5, y=-2.25, z=512.125)
+    recorder = StreamRecorder(connection)
+    recorder.start_recording(source.user, SID)
+    recording = recorder.recordings[UID][SID]
+    recording._on_stream_data(UID, Stream(source.stream), data)
+    recording._on_stream_data(UID, Stream(other), data)
+    recording._on_stream_data(UID, Stream(chat), data)
+    recording._on_stream_data(UID + 1, Stream(source.stream), data)
+    assert recording.frames == [data.pack()]
 
-    recording.save()
-    data = json.loads(recording.full_path.read_bytes())
-    assert data['recording']['stream']['position'] == stored
+    connection.get_stream.return_value = Stream(chat)
+    with pytest.raises(StreamRecordingError, match='only record actor'):
+        recorder.start_recording(source.user, SID)
+
+
+def test_stops_recording_of_current_stream(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    source = Recording.load('source.rec', connection)
+    connection.get_stream.return_value = Stream(source.stream)
+    connection.get_current_stream.return_value = Stream(source.stream)
+
+    recorder = StreamRecorder(connection)
+    recorder.start_recording(source.user, SID)
+    recorder.recordings[UID][SID].frames.append(b'frame')
+    recorder.stop_recording(UID)
+
+    assert not recorder.recordings
 
 
 @pytest.mark.parametrize(('old', 'new'), [

@@ -15,21 +15,19 @@ from ror_server_bot.logging import pformat
 
 from .commands import CommandError
 from .enums import RoRClientEvents
-from .models import (
-    ActorStreamData,
-    ActorStreamRegister,
-    StreamData,
-    StreamRegister,
-    UserInfo,
-)
+from .models import ActorStreamData, ActorStreamRegister, StreamData, UserInfo
 from .ror_connection import RoRConnection
+from .user import Stream
 
 __version__ = '0.2.0'
 
 READABLE_VERSIONS = ('0.1.0', __version__)
 """The format versions that can be loaded. 0.2.0 renamed two fields of
 `ActorStreamData`, which recordings only store as packed bytes, so files in
-the 0.1.0 format have the same layout."""
+the 0.1.0 format have the same layout.
+
+In both versions, the stream of an older file can also have a position, a
+rotation and an actor type. Nothing needs them, so they're ignored."""
 
 logger = logging.getLogger(__name__)
 
@@ -191,7 +189,7 @@ class Recording(BaseModel):
     def _on_stream_data(
         self,
         uid: int,
-        stream: StreamRegister,
+        stream: Stream,
         stream_data: StreamData
     ) -> None:
         """Record a stream. This is a callback for the RoRConnection. It is
@@ -205,12 +203,12 @@ class Recording(BaseModel):
             return  # not our user
 
         if not (
-            isinstance(stream, ActorStreamRegister)
+            isinstance(stream.register, ActorStreamRegister)
             and isinstance(stream_data, ActorStreamData)
         ):
             return
 
-        if stream.origin_stream_id != self.stream.origin_stream_id:
+        if stream.register.origin_stream_id != self.stream.origin_stream_id:
             return
 
         if not self.is_recording:
@@ -449,7 +447,7 @@ class StreamRecorder:
         stream_id: int,
         filename: Path | None = None,
     ) -> None:
-        stream = self.server.get_stream(user.unique_id, stream_id)
+        stream = self.server.get_stream(user.unique_id, stream_id).register
 
         if not isinstance(stream, ActorStreamRegister):
             raise StreamRecordingError(
@@ -480,7 +478,8 @@ class StreamRecorder:
         user_recordings = self.recordings[uid]
 
         if sid is None:
-            sid = self.server.get_current_stream(uid).origin_stream_id
+            stream = self.server.get_current_stream(uid)
+            sid = stream.register.origin_stream_id
 
         if sid not in user_recordings:
             raise StreamRecordingError(
