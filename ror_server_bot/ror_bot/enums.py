@@ -77,21 +77,33 @@ class AuthStatus(IntFlag):
     BANNED = auto()
     """banned"""
 
+    def has_any(self, required: Self) -> bool:
+        """Check whether at least one of the required flags is set.
+
+        :param required: The flags to look for. With `NONE`, the result is
+        always `False`.
+        :return: Whether any of the flags is set.
+        """
+        return bool(self & required)
+
     @classmethod
     def get_auth_str(cls, auth: Self) -> str:
+        """Get one letter for each flag that is set.
+
+        :param auth: The authentication status.
+        :return: The letters, or an empty string for `NONE`.
+        """
         auth_str = ''
-        if auth is AuthStatus.NONE:
-            auth_str = ''
-        if auth is AuthStatus.ADMIN:
-            auth_str = 'A'
-        if auth is AuthStatus.MOD:
-            auth_str = 'M'
-        if auth is AuthStatus.RANKED:
-            auth_str = 'R'
-        if auth is AuthStatus.BOT:
-            auth_str = 'B'
-        if auth is AuthStatus.BANNED:
-            auth_str = 'X'
+        if auth & AuthStatus.ADMIN:
+            auth_str += 'A'
+        if auth & AuthStatus.MOD:
+            auth_str += 'M'
+        if auth & AuthStatus.RANKED:
+            auth_str += 'R'
+        if auth & AuthStatus.BOT:
+            auth_str += 'B'
+        if auth & AuthStatus.BANNED:
+            auth_str += 'X'
         return auth_str
 
     @property

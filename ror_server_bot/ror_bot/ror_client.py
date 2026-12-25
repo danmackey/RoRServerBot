@@ -528,7 +528,7 @@ class RoRClient:
             return
 
         user = self.server.get_user(uid)
-        if user.auth_status not in AuthStatus.MOD | AuthStatus.ADMIN:
+        if not user.auth_status.has_any(AuthStatus.MOD | AuthStatus.ADMIN):
             await self.send_chat('You do not have permission to do that')
             return
 
@@ -584,7 +584,7 @@ class RoRClient:
             return
 
         user = self.server.get_user(uid)
-        if user.auth_status not in AuthStatus.MOD | AuthStatus.ADMIN:
+        if not user.auth_status.has_any(AuthStatus.MOD | AuthStatus.ADMIN):
             await self.send_chat('You do not have permission to do that')
             return
 
@@ -628,7 +628,7 @@ class RoRClient:
             return
 
         user = self.server.get_user(uid)
-        if user.auth_status not in AuthStatus.MOD | AuthStatus.ADMIN:
+        if not user.auth_status.has_any(AuthStatus.MOD | AuthStatus.ADMIN):
             await self.send_chat('You do not have permission to do that')
             return
 
