@@ -1,11 +1,13 @@
 import contextlib
 import json
 import logging
+import ntpath
 from datetime import datetime
 from enum import auto, Enum
 from pathlib import Path
 from typing import Self
 
+from pathvalidate import sanitize_filename
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ror_server_bot import PROJECT_DIRECTORY, RORNET_VERSION
@@ -34,6 +36,29 @@ class StreamRecordingError(Exception):
 
     def __init__(self, *args: object) -> None:
         super().__init__(*args)
+
+
+def resolve_recording(filename: str) -> Path:
+    """Find the path of a recording. The filename can come from chat, so
+    only a bare name that is safe on every platform is accepted.
+
+    :param filename: The filename of the recording.
+    :return: The path of the recording, which might not exist.
+    """
+    if (
+        not filename.isprintable()
+        or sanitize_filename(filename, platform='universal') != filename
+        # pathvalidate misses some reserved names, such as CONIN$.
+        or ntpath.isreserved(filename)
+    ):
+        raise StreamRecordingError('ERROR-INVALID_FILENAME')
+
+    # The checks above accept '', '.', '..' and symlinks.
+    path = (RECORDINGS_PATH / filename).resolve()
+    if path.parent != RECORDINGS_PATH.resolve():
+        raise StreamRecordingError('ERROR-INVALID_FILENAME')
+
+    return path
 
 
 class RecordingStatus(Enum):
@@ -107,15 +132,16 @@ class Recording(BaseModel):
         return ActorStreamData.from_bytes(self.frames[self._last_frame_idx])
 
     @classmethod
-    def load(cls, filename: Path, server: RoRConnection) -> Self:
+    def load(cls, filename: str, server: RoRConnection) -> Self:
         """Load a recording from a file.
 
         :param filename: The filename of the recording to load.
         :return: The loaded recording.
         """
+        recording_path = resolve_recording(filename)
+
         logger.info('[REC] Loading recording %s', filename)
 
-        recording_path = RECORDINGS_PATH / filename
         if not recording_path.exists():
             raise StreamRecordingError('ERROR-NO_RECORDING_FOUND')
 
@@ -380,11 +406,11 @@ class StreamRecorder:
             last_recording = max(
                 RECORDINGS_PATH.glob('*.rec'),
                 key=lambda f: f.stat().st_mtime
-            )
+            ).name
         except ValueError:
             last_recording = None
 
-        self.last_recording = last_recording
+        self.last_recording: str | None = last_recording
 
         self.server = server
         self.playlist: list[Recording] = []
@@ -443,12 +469,12 @@ class StreamRecorder:
                 f'ERROR-NO_RECORDINGS_FOR_STREAM-{sid}'
             )
 
-        self.last_recording = user_recordings.stop_recording(sid).filename
+        self.last_recording = user_recordings.stop_recording(sid).filename.name
 
         if not user_recordings:
             self.recordings.pop(uid)
 
-        return self.last_recording.name
+        return self.last_recording
 
     def pause_recording(self, uid: int, stream_id: int | None = None) -> None:
         if uid not in self.recordings:
@@ -462,7 +488,7 @@ class StreamRecorder:
 
         self.recordings[uid].resume_recording(stream_id)
 
-    async def play_recording(self, filename: Path | None) -> None:
+    async def play_recording(self, filename: str | None) -> None:
         if filename is None:
             if self.last_recording is None:
                 raise StreamRecordingError('ERROR-NO_RECORDING_FOUND')
