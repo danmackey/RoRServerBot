@@ -337,6 +337,16 @@ async def test_unknown_message_type_is_skipped(
                 12
             )
         ),
+        # A stream in the bot's name, with the id of its character stream.
+        (
+            'forged-origin',
+            Frame(
+                MessageType.STREAM_REGISTER,
+                pack_stream(StreamType.CHAT, 'chat', BOT_UID, CHARACTER_SID),
+                PLAYER_UID,
+                CHARACTER_SID
+            )
+        ),
     )
 ])
 async def test_bad_packet_is_logged_and_skipped(
@@ -428,6 +438,7 @@ async def test_unknown_user_or_stream_is_skipped(
             if record.message.startswith(f'[PCKT] Skipped type={frame.type}')
         ]
         assert [record.levelno for record in skipped] == [logging.DEBUG]
+        assert 'unregistered a stream' not in caplog.text
 
 
 @pytest.mark.parametrize('reason', [b'', b'cut \xf0\x9f'])

@@ -737,7 +737,7 @@ class RoRConnection:
         reason = packet.payload.decode(errors='replace')
 
         if packet.source == self.unique_id:
-            logger.info('Disconnected with reason: %r', reason)
+            logger.info('[USER] Disconnected with reason: %r', reason)
             raise ConnectionError('Disconnected from the server!')
 
         user = self.get_user(packet.source)
@@ -792,6 +792,13 @@ class RoRConnection:
     @_parse_packet.register
     async def _(self, packet: StreamRegisterPacket) -> None:
         stream = stream_register_factory(packet.payload)
+
+        # The server doesn't check the origin. Another player could use it
+        # to replace the bot's own streams.
+        if stream.origin_source_id != packet.source:
+            raise ValueError(
+                f'Stream belongs to another user: {stream.origin_source_id}'
+            )
 
         self.add_stream(stream)
 
@@ -892,14 +899,14 @@ class RoRConnection:
         if len(packet.payload) != 0:
             raise ValueError('Stream unregister packet has data')
 
+        self.delete_stream(packet.source, packet.stream_id)
+
         logger.info(
             'User %r with uid=%d unregistered a stream with sid=%d',
             self.get_username(packet.source),
             packet.source,
             packet.stream_id
         )
-
-        self.delete_stream(packet.source, packet.stream_id)
 
         self._emit(
             RoRClientEvents.STREAM_UNREGISTER,
