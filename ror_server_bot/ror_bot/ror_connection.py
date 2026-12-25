@@ -884,6 +884,11 @@ class RoRConnection:
 
     @_parse_packet.register
     async def _(self, packet: StreamRegisterPacket) -> None:
+        # The server sends the bot's own registrations back. The bot already
+        # has these streams, and their position and rotation.
+        if packet.source == self.unique_id:
+            return
+
         stream = stream_register_factory(packet.payload)
 
         # The server doesn't check the origin. Another player could use it
