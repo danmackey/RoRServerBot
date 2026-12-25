@@ -101,7 +101,7 @@ class Recording(BaseModel):
     _stream_id: int | None = None
 
     @model_validator(mode='after')
-    def __default_filename(self) -> Self:
+    def _default_filename(self) -> Self:
         if self.filename == Path():
             time = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
             uid = self.user.unique_id
@@ -141,6 +141,7 @@ class Recording(BaseModel):
         """Load a recording from a file.
 
         :param filename: The filename of the recording to load.
+        :param server: The connection to play the recording on.
         :return: The loaded recording.
         """
         recording_path = resolve_recording(filename)
@@ -334,6 +335,7 @@ class UserRecordings(dict[int, Recording]):
     ) -> None:
         """Start recording for the given user and stream.
 
+        :param server: The connection that receives the stream.
         :param user: The user info for the user to record.
         :param stream: The stream to record.
         :param filename: The filename to save the recording to.

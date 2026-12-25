@@ -126,10 +126,3 @@ ignore = [
 
 [tool.ruff.lint.flake8-quotes]
 inline-quotes = "single"
-
-[tool.ruff.lint.pep8-naming]
-classmethod-decorators = [
-    "classmethod",
-    "pydantic.validator",
-    "pydantic.field_validator",
-]

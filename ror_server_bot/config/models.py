@@ -55,7 +55,8 @@ class ServerConfig(BaseModel):
     password: str = ''
 
     @field_validator('host', mode='after')
-    def __check_ipv4(cls, v: str) -> str:
+    @classmethod
+    def _check_ipv4(cls, v: str) -> str:
         if v == 'localhost':
             return v
 
@@ -67,7 +68,8 @@ class ServerConfig(BaseModel):
         return v
 
     @field_validator('password', mode='before')
-    def __set_empty_password(cls, v: Any) -> Any:
+    @classmethod
+    def _set_empty_password(cls, v: Any) -> Any:
         if v is None:
             return ''
         return v
@@ -93,7 +95,8 @@ class Announcements(BaseModel):
     to a hex string."""
 
     @field_validator('color', mode='before')
-    def __check_color(cls, v: Any) -> Any:
+    @classmethod
+    def _check_color(cls, v: Any) -> Any:
         # we do this because Color does not
         # always output 6 digit hex strings
         if isinstance(v, str | Color):
@@ -101,7 +104,7 @@ class Announcements(BaseModel):
         return v
 
     @model_validator(mode='after')
-    def __set_disabled(self) -> Self:
+    def _set_disabled(self) -> Self:
         if not self.messages:
             self.enabled = False
         return self
@@ -150,7 +153,8 @@ class RoRClientConfig(BaseModel):
     """Number of reconnection attempts before giving up."""
 
     @field_validator('command_prefix', mode='after')
-    def __check_command_prefix(cls, v: str) -> str:
+    @classmethod
+    def _check_command_prefix(cls, v: str) -> str:
         if not v:
             raise ValueError('The prefix must not be empty')
         if ' ' in v or not v.isprintable():
@@ -207,7 +211,8 @@ class Config(BaseModel):
     ror_clients: list[RoRClientConfig] = Field(min_length=1)
 
     @field_validator('truck_blacklist', mode='after')
-    def __check_truck_blacklist(cls, v: Path) -> Path:
+    @classmethod
+    def _check_truck_blacklist(cls, v: Path) -> Path:
         if not v.exists():
             raise ValueError(f'File not found: {v}')
         if not v.is_file():
@@ -217,7 +222,8 @@ class Config(BaseModel):
         return v
 
     @field_validator('recordings_folder', 'log_folder', mode='after')
-    def __make_folder(cls, v: Path) -> Path:
+    @classmethod
+    def _make_folder(cls, v: Path) -> Path:
         v.mkdir(parents=True, exist_ok=True)
         return v
 

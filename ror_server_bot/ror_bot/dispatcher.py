@@ -58,6 +58,9 @@ def _accepts_count(spec: CommandSpec, count: int) -> bool:
 
 
 class CommandDispatcher:
+    """Runs the commands that players send, and answers their errors. It's
+    the only caller of command handlers."""
+
     def __init__(
         self,
         client: 'RoRClient',
@@ -65,7 +68,7 @@ class CommandDispatcher:
         prefix: str,
         clock: Callable[[], float] = time.monotonic
     ) -> None:
-        """Create a dispatcher, the only caller of command handlers.
+        """Create a dispatcher.
 
         :param client: The client that runs the commands and sends the
         replies.

@@ -97,6 +97,8 @@ class RecordingCommand(StrEnum):
 
 
 class AnnouncementsHandler:
+    """Picks the next announcement each time the delay is over."""
+
     def __init__(
         self,
         delay: int,
@@ -155,6 +157,9 @@ class AnnouncementsHandler:
 
 
 class RoRClient:
+    """The bot on one server: the chat commands, the announcements and the
+    stream recorder."""
+
     def __init__(self, client_config: RoRClientConfig) -> None:
         """Create a new RoRClient.
 

@@ -62,6 +62,8 @@ class CurrentStream(BaseModel):
 
 
 class User(BaseModel):
+    """A user on the server, with their streams and statistics."""
+
     info: UserInfo
 
     character_stream_id: int = -1

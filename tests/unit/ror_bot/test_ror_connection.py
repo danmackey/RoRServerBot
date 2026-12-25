@@ -40,7 +40,7 @@ async def read_until_error(connection: RoRConnection) -> None:
     """Run the reader loop on the data that was fed, then end the stream"""
     connection._transport._reader.feed_eof()
     async with asyncio.timeout(5):
-        await connection._RoRConnection__reader_loop()  # type: ignore[attr-defined]
+        await connection._reader_loop()
 
 
 @pytest.mark.parametrize(

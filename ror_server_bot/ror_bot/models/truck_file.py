@@ -69,7 +69,7 @@ class TruckFile(BaseModel):
 
         :param truck_names: The display names by case-folded filename.
         :param stream_name: The stream name, in the form `file.truck` or
-            `bundle:file.truck`.
+        `bundle:file.truck`.
         :return: The truck file created from the stream name.
         """
         bundle, separator, filename = stream_name.partition(':')

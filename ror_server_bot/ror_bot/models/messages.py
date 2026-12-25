@@ -54,7 +54,7 @@ class CString(WireType):
         characters than that.
         """
         super().__init__(f'{size}s')
-        self.__size = size
+        self._size = size
 
     def __get_pydantic_core_schema__(
         self,
@@ -62,13 +62,13 @@ class CString(WireType):
         handler: GetCoreSchemaHandler
     ) -> core_schema.CoreSchema:
         return core_schema.no_info_before_validator_function(
-            self.__end_at_null,
-            core_schema.str_schema(max_length=self.__size)
+            self._end_at_null,
+            core_schema.str_schema(max_length=self._size)
             if source is str else handler(source)
         )
 
     @staticmethod
-    def __end_at_null(v: Any) -> Any:
+    def _end_at_null(v: Any) -> Any:
         if isinstance(v, bytes):
             return v.split(b'\x00', 1)[0].decode(errors='replace')
         if isinstance(v, str):

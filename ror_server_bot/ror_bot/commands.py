@@ -150,6 +150,8 @@ def command[THandler: CommandHandler](
 
 
 class CommandRegistry:
+    """The commands of a class, by name and alias."""
+
     def __init__(self, owner: type) -> None:
         """Collect the commands that a class declares or inherits.
 
