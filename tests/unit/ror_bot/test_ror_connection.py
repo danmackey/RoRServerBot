@@ -131,3 +131,25 @@ async def test_packet_without_handler_is_logged(
         level,
         f'[PCKT] Skipped {reason} type={int(message_type)} uid=8 sid=3 size=2'
     )]
+
+
+async def test_join_logs_username(
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, 'ror_server_bot')
+    payload = connection._user_info.model_copy(update={
+        'unique_id': PLAYER_UID,
+        'username': 'Player\nfake line',
+        'client_name': 'RoR',
+    }).pack()
+    connection._transport._reader.feed_data(
+        pack_header(MessageType.USER_JOIN, len(payload)) + payload
+    )
+
+    with pytest.raises(ConnectionError, match='Server closed the connection'):
+        await read_until_error(connection)
+
+    assert (
+        r"User 'Player\nfake line' with uid 8 joined the server"
+    ) in caplog.messages
