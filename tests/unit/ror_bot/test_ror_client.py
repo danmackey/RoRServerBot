@@ -45,7 +45,7 @@ STAFF_HELP_LIST = (
 )
 COUNTDOWN_RANGE = 'The countdown must be 1 to 10 seconds'
 HELP_HINT = 'Use >help <command> for more info'
-RECORD_USAGE = 'Usage: >record <start|stop|pause|resume> [sid]'
+RECORD_USAGE = 'Usage: >record <start|stop|pause|resume> [sid] [uid]'
 PLAYBACK_USAGE = (
     'Usage: >playback <play [filename]|stop [sid]|pause [sid]|resume [sid]>'
 )
@@ -196,6 +196,7 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
     ('>record play', 'MOD', RECORD_USAGE),
     ('>record stop 12', 'MOD', 'ERROR-NO_RECORDINGS_FOR_USER-8'),
     ('>record stop x', 'MOD', RECORD_USAGE),
+    ('>record stop 12 x', 'MOD', RECORD_USAGE),
     ('>record start 99', 'MOD', 'Could not find that stream'),
     ('>playback play', 'NONE', NO_PERMISSION),
     ('>playback play', 'ADMIN', 'ERROR-NO_RECORDING_FOUND'),
@@ -599,6 +600,20 @@ async def test_playback(
     assert recorder.mock_calls == [expected]
     assert isinstance(client.server.send_chat, AsyncMock)
     client.server.send_chat.assert_not_awaited()
+
+
+async def test_passenger_stops_recording_after_getting_out(
+    client: RoRClient,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_player(client, AuthStatus.MOD)
+    client.server.users[UID].set_current_stream(UID, 11)
+    recorder = Mock(spec=client.stream_recorder)
+    monkeypatch.setattr(client, 'stream_recorder', recorder)
+
+    await client._on_chat(ChatEvent(UID, '>record stop 12 9'))
+
+    assert recorder.mock_calls == [call.stop_recording(9, 12)]
 
 
 async def test_recordings(client: RoRClient, tmp_path: Path) -> None:

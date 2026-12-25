@@ -531,22 +531,26 @@ class RoRClient:
 
     @command(
         'record',
-        usage='<start|stop|pause|resume> [sid]',
+        usage='<start|stop|pause|resume> [sid] [uid]',
         description=(
             'Manages stream recordings. If a stream ID is not provided, the '
-            'current stream will be used.'
+            'current stream will be used. The user ID is for a stream of '
+            'another user.'
         ),
         requires=STAFF,
         min_args=1,
-        max_args=2,
+        max_args=3,
     )
     async def _record(self, ctx: CommandContext) -> None:
         subcommand = RecordingCommand(ctx.args[0])
         if subcommand is RecordingCommand.PLAY:
             raise InvalidArgumentsError()
 
-        if len(ctx.args) == 2:
-            uid, sid = ctx.user.unique_id, int(ctx.args[1])
+        if len(ctx.args) > 1:
+            sid = int(ctx.args[1])
+            uid = (
+                int(ctx.args[2]) if len(ctx.args) > 2 else ctx.user.unique_id
+            )
         elif ctx.user.current_stream is not None:
             # The vehicle can belong to another user.
             uid = ctx.user.current_stream.unique_id
