@@ -322,7 +322,10 @@ async def test_leaving_stops_every_task(
 
     async def on_chat(_uid: int, _message: str) -> None:
         is_listening.set()
-        await asyncio.sleep(60)
+        try:
+            await asyncio.sleep(60)
+        finally:
+            await asyncio.sleep(0.05)
 
     connection.on(RoRClientEvents.CHAT, on_chat)
     async with connected(connection):
@@ -382,6 +385,53 @@ async def test_cancelled_block_leaves_cleanly(
     assert connection._writer.is_closing()
 
 
+async def test_error_while_cancelled_reaches_caller(
+    connection: RoRConnection
+) -> None:
+    is_connected = asyncio.Event()
+
+    async def fail_when_cancelled() -> None:
+        async with connection:
+            is_connected.set()
+            try:
+                await asyncio.sleep(60)
+            finally:
+                raise ValueError('mine')
+
+    task = asyncio.create_task(fail_when_cancelled())
+    await is_connected.wait()
+    task.cancel()
+    with pytest.RaisesGroup(pytest.RaisesExc(ValueError, match='^mine$')):
+        await task
+
+    assert not bot_tasks()
+    assert not connection.is_connected
+    assert connection._writer.is_closing()
+
+
+async def test_drop_while_cancelled_reaches_caller(
+    connection: RoRConnection
+) -> None:
+    is_connected = asyncio.Event()
+
+    async def stay_connected() -> None:
+        async with connection:
+            is_connected.set()
+            await asyncio.sleep(60)
+
+    task = asyncio.create_task(stay_connected())
+    await is_connected.wait()
+    connection._reader.feed_eof()
+    connection._reader_task.add_done_callback(lambda _: task.cancel())
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(ConnectionError, match='Server closed the connection')
+    ):
+        await task
+
+    assert not bot_tasks()
+    assert not connection.is_connected
+
+
 @pytest.mark.parametrize('error', [
     ConnectionResetError('send failed'),
     asyncio.CancelledError(),
@@ -413,13 +463,12 @@ async def test_failure_to_close_socket(
     connection: RoRConnection,
     monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async with connected(connection):
-        monkeypatch.setattr(
-            connection._writer,
-            'wait_closed',
-            AsyncMock(side_effect=ConnectionResetError)
-        )
+    wait_closed = AsyncMock(side_effect=ConnectionResetError)
 
+    async with connected(connection):
+        monkeypatch.setattr(connection._writer, 'wait_closed', wait_closed)
+
+    wait_closed.assert_awaited_once()
     assert not connection.is_connected
     assert connection._writer.is_closing()
 

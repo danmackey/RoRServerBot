@@ -384,7 +384,10 @@ class RoRConnection:
         self._reader_task.cancel()
         self._heartbeat_task.cancel()
         self._frame_step_task.cancel()
-        self._event_emitter.cancel()
+        # The emitter's own cancel() forgets the listeners, so that nothing
+        # could wait for them.
+        for listener in self._event_emitter._waiting:
+            listener.cancel()
 
         try:
             with contextlib.suppress(OSError):
@@ -398,12 +401,15 @@ class RoRConnection:
                 )
         finally:
             self._is_connected = False
+            self._writer.close()
             try:
-                await self._task_group.__aexit__(exc_type, exc_val, exc_tb)
-            finally:
-                self._writer.close()
+                await self._event_emitter.wait_for_complete()
                 with contextlib.suppress(OSError):
                     await self._writer.wait_closed()
+            finally:
+                # This comes last, because a cancellation at a later await
+                # would replace the errors that it raises.
+                await self._task_group.__aexit__(exc_type, exc_val, exc_tb)
 
     async def __send_hello(self) -> None:
         logger.info('Sending Hello Message')
