@@ -28,7 +28,7 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 
 ## Scope
 
-- All work happens in the `ror_server_bot/` package and `tests/`. The `check:` tasks only cover the package.
+- All work happens in the `ror_server_bot/` package and `tests/`. The `check:` tasks cover both.
 - The root-level scripts (`RoR_client.py`, `RoRnet.py`, `services_start.py`, `TruckToName.py`, `cr_dict.py`) are the legacy bot from the upstream fork. Read them as a reference when porting behaviour; never edit them.
 - The Discord bridge is not implemented in the new package yet; the legacy scripts are the reference for it.
 

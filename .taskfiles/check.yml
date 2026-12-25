@@ -2,21 +2,24 @@
 
 version: "3"
 
-# Checks cover the `ror_server_bot` package only. The legacy scripts at the
-# repo root predate these tools and are not held to them.
+# `tools/` is left out because it fails the type check on Linux. The legacy
+# scripts at the repo root predate these checks and are not held to them.
+vars:
+  PATHS: ror_server_bot tests
+
 tasks:
   ruff:
     desc: Run ruff for linting.
-    cmd: uv run ruff check ror_server_bot
+    cmd: uv run ruff check {{.PATHS}}
 
   isort:
     desc: Check import sorting.
-    cmd: uv run isort --check-only --diff ror_server_bot
+    cmd: uv run isort --check-only --diff {{.PATHS}}
 
   types:
     aliases: [mypy]
-    desc: Type check the application.
-    cmd: uv run mypy --package ror_server_bot
+    desc: Check types.
+    cmd: uv run mypy {{.PATHS}}
 
   lint:
     desc: Run various typing, linting, and styling tests.
