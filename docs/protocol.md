@@ -53,6 +53,8 @@ A payload of zero bytes is valid. Handshake rejections have none, and `USER_LEAV
 
 TCP can split a payload across segments, which is common for vehicle data. Read it with `readexactly()`, not `read()`.
 
+The bot ends the connection if a header's size is above `RORNET_MAX_MESSAGE_LENGTH`, because the header can't be right and the start of the next message is unknown.
+
 ## Authentication status
 
 `AuthStatus` is a set of flags. A ranked admin has `ADMIN | RANKED`. Test for a permission with `&`, never with `==`, `is`, or `in`.
