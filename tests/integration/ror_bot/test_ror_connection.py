@@ -489,10 +489,11 @@ async def test_leaving_stops_every_task(
 
 async def test_dropped_connection_is_cleaned_up(
     server: FakeRoRServer,
-    connection: RoRConnection
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
 ) -> None:
     # Windows reports this as a connection reset.
-    with pytest.RaisesGroup(pytest.RaisesExc(ConnectionError)):
+    with pytest.RaisesGroup(pytest.RaisesExc(ConnectionError)) as exc_info:
         async with connected(connection):
             await server.stop()
             await asyncio.sleep(5)
@@ -500,11 +501,50 @@ async def test_dropped_connection_is_cleaned_up(
     assert not bot_tasks()
     assert not connection.is_connected
     assert connection._writer.is_closing()
+    (error,) = get_errors(caplog)
+    assert error == (
+        f'Connection to {connection.address} ended: '
+        f'{exc_info.value.exceptions[0]!r}'
+    )
+
+
+@pytest.mark.parametrize(('reader_error', 'expected'), [
+    (ConnectionError('first'), "ended: ConnectionError('first')"),
+    (ConnectionRejectedError('first'), None),
+])
+async def test_drop_that_two_tasks_notice_is_logged_once(
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    reader_error: ConnectionError,
+    expected: str | None
+) -> None:
+    async def fail_to_send(_: object) -> None:
+        if connection._reader.exception() is None:
+            # The reader fails first, which cancels the heartbeat here.
+            connection._reader.set_exception(reader_error)
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(5)
+        raise ConnectionResetError('second')
+
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(type(reader_error), match='first'),
+        pytest.RaisesExc(ConnectionResetError, match='second')
+    ):
+        async with connected(connection):
+            monkeypatch.setattr(connection, '_send', fail_to_send)
+            await asyncio.sleep(5)
+
+    assert get_errors(caplog) == (
+        [] if expected is None
+        else [f'Connection to {connection.address} {expected}']
+    )
 
 
 async def test_error_in_block_is_the_only_error(
     server: FakeRoRServer,
-    connection: RoRConnection
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
 ) -> None:
     with pytest.RaisesGroup(pytest.RaisesExc(ValueError, match='^mine$')):
         async with connected(connection):
@@ -513,11 +553,13 @@ async def test_error_in_block_is_the_only_error(
     await server.receive(MessageType.USER_LEAVE)
     assert not connection.is_connected
     assert connection._writer.is_closing()
+    assert get_problems(caplog) == []
 
 
 async def test_cancelled_block_leaves_cleanly(
     server: FakeRoRServer,
-    connection: RoRConnection
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
 ) -> None:
     async def stay_connected() -> None:
         async with connected(connection):
@@ -533,6 +575,7 @@ async def test_cancelled_block_leaves_cleanly(
     await server.receive(MessageType.USER_LEAVE)
     assert not connection.is_connected
     assert connection._writer.is_closing()
+    assert get_problems(caplog) == []
 
 
 async def test_error_while_cancelled_reaches_caller(
@@ -560,7 +603,8 @@ async def test_error_while_cancelled_reaches_caller(
 
 
 async def test_drop_while_cancelled_reaches_caller(
-    connection: RoRConnection
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
 ) -> None:
     is_connected = asyncio.Event()
 
@@ -580,6 +624,11 @@ async def test_drop_while_cancelled_reaches_caller(
 
     assert not bot_tasks()
     assert not connection.is_connected
+    (error,) = get_errors(caplog)
+    assert error == (
+        f'Connection to {connection.address} ended: '
+        "ConnectionError('Server closed the connection')"
+    )
 
 
 @pytest.mark.parametrize('error', [
@@ -839,7 +888,8 @@ async def test_user_leave_removes_user(
 
 async def test_own_user_leave_ends_connection(
     server: FakeRoRServer,
-    connection: RoRConnection
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
 ) -> None:
     with pytest.RaisesGroup(
         pytest.RaisesExc(ConnectionError, match='Disconnected from the server')
@@ -849,6 +899,10 @@ async def test_own_user_leave_ends_connection(
             frame = Frame(MessageType.USER_LEAVE, b'cut \xf0\x9f', BOT_UID)
             await server.send(frame)
             await asyncio.sleep(5)
+
+    (error,) = get_errors(caplog)
+    assert error.startswith(f'Connection to {connection.address} ended: ')
+    assert "Disconnected from the server: 'cut \ufffd'" in error
 
 
 @pytest.mark.parametrize(('stream_type', 'name'), [

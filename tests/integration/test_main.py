@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ror_server_bot.ror_bot.enums import MessageType
-from tests.integration.fake_server import FakeRoRServer, Frame
+from tests.integration.fake_server import BOT_UID, FakeRoRServer, Frame
 
 
 @pytest.fixture
@@ -27,15 +27,33 @@ async def config_server() -> AsyncIterator[FakeRoRServer]:
     await server.stop()
 
 
-@pytest.mark.parametrize('has_joined', [False, True])
-async def test_rejection_exits_with_error(
+@pytest.mark.parametrize(('frame', 'has_joined', 'expected'), [
+    pytest.param(
+        Frame(MessageType.NO_RANK),
+        has_joined,
+        'Rejected by {address}: Server requires a ranked user token',
+        id=f'rejected-{case}'
+    )
+    for case, has_joined in (('joining', False), ('joined', True))
+] + [
+    pytest.param(
+        Frame(MessageType.USER_LEAVE, b'bye', BOT_UID),
+        True,
+        'Connection to {address} ended: '
+        'ConnectionError("Disconnected from the server: \'bye\'")',
+        id='kicked'
+    ),
+])
+async def test_reason_is_logged_before_exit(
     config_server: FakeRoRServer,
     tmp_path: Path,
-    has_joined: bool
+    *,
+    frame: Frame,
+    has_joined: bool,
+    expected: str
 ) -> None:
-    rejection = Frame(MessageType.NO_RANK)
     if not has_joined:
-        config_server.user_info_reply = rejection
+        config_server.user_info_reply = frame
 
     (tmp_path / 'blacklist.json').write_text('[]')
     # JSON is also valid YAML.
@@ -68,7 +86,7 @@ async def test_rejection_exits_with_error(
             if has_joined:
                 # The bot sends this only after the handshake.
                 await config_server.receive(MessageType.STREAM_DATA)
-                await config_server.send(rejection)
+                await config_server.send(frame)
             output, _ = await process.communicate()
     finally:
         if process.returncode is None:
@@ -76,8 +94,9 @@ async def test_rejection_exits_with_error(
             await process.wait()
 
     # Any other crash would exit with an error too, so check the reason.
+    address = f'{config_server.host}:{config_server.port}'
     (log_file,) = (tmp_path / 'logs').iterdir()
     for text in (output.decode(), log_file.read_text()):
         (error,) = (line for line in text.splitlines() if '| ERROR |' in line)
-        assert error.endswith(': Server requires a ranked user token')
+        assert error.endswith(expected.format(address=address))
     assert process.returncode == 1

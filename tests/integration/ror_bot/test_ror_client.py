@@ -1,5 +1,6 @@
 import asyncio
 import errno
+import logging
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -11,6 +12,14 @@ from ror_server_bot.ror_bot.enums import AuthStatus, MessageType
 from ror_server_bot.ror_bot.models import UserInfo
 from ror_server_bot.ror_bot.ror_connection import ConnectionRejectedError
 from tests.integration.fake_server import connected, FakeRoRServer, Frame
+
+
+def get_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Get what the bot logged at `ERROR`"""
+    return [
+        record.message for record in caplog.records
+        if record.levelno == logging.ERROR
+    ]
 
 
 def make_client(server: FakeRoRServer, tries: int = 2) -> RoRClient:
@@ -32,7 +41,8 @@ def make_client(server: FakeRoRServer, tries: int = 2) -> RoRClient:
 
 async def test_retry_after_refused_connection(
     stopped_server: FakeRoRServer,
-    monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture
 ) -> None:
     client = make_client(stopped_server)
 
@@ -53,12 +63,14 @@ async def test_retry_after_refused_connection(
     async with connected(client):
         assert client.server.is_connected
         assert refusals == 1
+    assert get_errors(caplog) == []
 
 
 @pytest.mark.parametrize('tries', [1, 3])
 async def test_gives_up_after_every_try(
     stopped_server: FakeRoRServer,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
     tries: int
 ) -> None:
     open_connection = AsyncMock(wraps=asyncio.open_connection)
@@ -66,13 +78,19 @@ async def test_gives_up_after_every_try(
     sleep = AsyncMock()
     monkeypatch.setattr(asyncio, 'sleep', sleep)
 
+    client = make_client(stopped_server, tries)
     with pytest.raises(ConnectionError, match=f'after {tries} attempts') as e:
-        await make_client(stopped_server, tries).__aenter__()
+        await client.__aenter__()
 
     assert open_connection.await_count == tries
     # It doesn't wait after the last try.
     assert sleep.await_count == tries - 1
     assert isinstance(e.value.__cause__, ConnectionRefusedError)
+    (error,) = get_errors(caplog)
+    assert error == (
+        f'Could not connect to {client.server.address} '
+        f'after {tries} attempts: {e.value.__cause__!r}'
+    )
 
 
 @pytest.mark.parametrize('error', [
@@ -128,7 +146,10 @@ async def test_retry_after_failed_handshake(
         assert failures == 1
 
 
-async def test_rejection_is_not_retried(server: FakeRoRServer) -> None:
+async def test_rejection_is_not_retried(
+    server: FakeRoRServer,
+    caplog: pytest.LogCaptureFixture
+) -> None:
     server.hello_reply = Frame(MessageType.WRONG_VERSION)
 
     with pytest.raises(ConnectionRejectedError, match='Wrong version'):
@@ -138,6 +159,9 @@ async def test_rejection_is_not_retried(server: FakeRoRServer) -> None:
     with pytest.raises(TimeoutError):
         async with asyncio.timeout(0.2):
             await server.receive(MessageType.HELLO)
+
+    (error,) = get_errors(caplog)
+    assert error.endswith(': Wrong version')
 
 
 async def test_server_cannot_run_commands(server: FakeRoRServer) -> None:
