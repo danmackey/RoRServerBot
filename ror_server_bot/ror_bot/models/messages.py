@@ -1,4 +1,5 @@
 import logging
+import re
 import struct
 from collections.abc import Callable
 from typing import Annotated, Any, ClassVar, Literal, Self
@@ -42,6 +43,25 @@ def c_string_validator(*fields: str) -> Callable[[Any], Any]:
     return field_validator(*fields, mode='before')(__end_at_null)
 
 
+def pack_text_struct(struct_format: str, *values: Any) -> bytes:
+    """Packs the values into bytes, with strings as UTF-8.
+
+    `struct.pack` cuts by bytes, so a string that is too long for its
+    field is first cut after the last whole character that fits.
+
+    :param struct_format: The struct format. Every `s` field in it must
+    have a string value.
+    :param values: The values to pack.
+    :return: The values packed into bytes.
+    """
+    sizes = (int(size) for size in re.findall(r'(\d+)s', struct_format))
+    return struct.pack(struct_format, *(
+        value.encode()[:next(sizes)].decode(errors='ignore').encode()
+        if isinstance(value, str) else value
+        for value in values
+    ))
+
+
 class Message(BaseModel):
     STRUCT_FORMAT: ClassVar[str]
     """The struct format of the object."""
@@ -77,11 +97,10 @@ class Message(BaseModel):
 
         :return: The object packed into bytes.
         """
-        values = [
-            value.encode() if isinstance(value, str) else value
-            for value in self.model_dump().values()
-        ]
-        return struct.pack(self.STRUCT_FORMAT, *values)
+        return pack_text_struct(
+            self.STRUCT_FORMAT,
+            *self.model_dump().values(),
+        )
 
 
 class ServerInfo(Message):
@@ -268,14 +287,14 @@ class GenericStreamRegister(Message, BaseStreamRegister):
 
         :return: The stream register packed into bytes.
         """
-        return struct.pack(
+        return pack_text_struct(
             self.STRUCT_FORMAT,
             self.type,
             self.status,
             self.origin_source_id,
             self.origin_stream_id,
-            self.name.encode(),
-            self.reg_data.encode(),
+            self.name,
+            self.reg_data,
         )
 
 
@@ -351,17 +370,17 @@ class ActorStreamRegister(Message, BaseStreamRegister):
 
         :return: The stream register packed into bytes.
         """
-        return struct.pack(
+        return pack_text_struct(
             self.STRUCT_FORMAT,
             self.type,
             self.status,
             self.origin_source_id,
             self.origin_stream_id,
-            self.name.encode(),
+            self.name,
             self.buffer_size,
             self.timestamp,
-            self.skin.encode(),
-            self.section_config.encode(),
+            self.skin,
+            self.section_config,
         )
 
 
