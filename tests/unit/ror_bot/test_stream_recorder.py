@@ -3,7 +3,7 @@ import os
 import struct
 import traceback
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, call, Mock
 
 import pytest
 
@@ -476,7 +476,16 @@ async def test_play_command(
     assert bool(client.stream_recorder.playlist) is plays
 
 
-async def test_recording_listens_to_events() -> None:
+def make_actor_data(time: int) -> ActorStreamData:
+    """Make the data of a vehicle that is parked"""
+    return ActorStreamData.from_bytes(
+        struct.pack('<ifffifffII3f', time, *[0] * 9, 4, 5, 6)
+    )
+
+
+async def test_recording_listens_to_events(
+    caplog: pytest.LogCaptureFixture
+) -> None:
     connection = RoRConnection(
         username='bot',
         user_token='',
@@ -488,9 +497,7 @@ async def test_recording_listens_to_events() -> None:
     recording = Recording.load('source.rec', connection)
     stream = recording.stream
     other_stream = stream.model_copy(update={'origin_stream_id': SID + 1})
-    data = ActorStreamData.from_bytes(
-        struct.pack('<ifffifffII3f', *[0] * 10, 4, 5, 6)
-    )
+    data = make_actor_data(0)
     event = StreamDataEvent(UID, stream, data)
     recording.frames.clear()
 
@@ -503,6 +510,8 @@ async def test_recording_listens_to_events() -> None:
     ):
         connection._emit(emitted)
     assert recording.frames == [data.pack()]
+    # The emitter only logs a listener's error.
+    assert '[EVENT] error' not in caplog.text
 
     recording.stop_recording()
     connection._emit(event)
@@ -526,3 +535,20 @@ async def test_playback_listens_to_frame_steps(
         FrameStepEvent,
         recording._on_frame_step
     )
+
+
+async def test_playback_sends_frames_when_they_are_due(
+    connection: Mock
+) -> None:
+    save_recording(Path('source.rec'))
+    recording = Recording.load('source.rec', connection)
+    frames = [make_actor_data(0), make_actor_data(100)]
+    recording.frames[:] = [frame.pack() for frame in frames]
+    await recording.play()
+
+    # The first frame is due at once, and the second one after 0.1 seconds.
+    for sent in (1, 1, 2):
+        await recording._on_frame_step(FrameStepEvent(0.0625))
+        assert connection.send_actor_stream_data.await_args_list == [
+            call(SID, frame) for frame in frames[:sent]
+        ]
