@@ -44,6 +44,7 @@ RIP = (
     f'RiP {Color.CYAN}{{}}{Color.WHITE} you have been our greatest source of '
     'inspiration and courage!'
 )
+TOO_LONG = 'Please use at most 100 characters'
 KICK_REFUSED = "I can't kick you, because I'm not a moderator or admin here"
 WRONG_PREFIX = 'Wrong prefix. Correct form is: '
 MOVEBOT_HELP = (
@@ -129,6 +130,9 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
     ('>fire', 'NONE', 'Usage: >fire <location>'),
     ('>rip !kick 5 x', 'NONE', RIP.format('!kick 5 x')),
     ('>rip', 'NONE', 'Usage: >rip <name>'),
+    (f'>rip {'é' * 100}', 'NONE', RIP.format('é' * 100)),
+    (f'>rip {'é' * 101}', 'NONE', TOO_LONG),
+    (f'>police {'a ' * 51}', 'NONE', TOO_LONG),
     ('>kickme', 'NONE', KICK_REFUSED),
     ('>kickme x', 'NONE', 'Usage: >kickme'),
     ('>rules', 'NONE', f'{WRONG_PREFIX}!rules'),

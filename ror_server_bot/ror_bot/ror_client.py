@@ -54,6 +54,9 @@ EMERGENCY_SERVICES = {
 }
 """What the player requests, by the name of the command."""
 
+ROLEPLAY_MAX_CHARS = 100
+"""The longest location or name that the bot repeats to everyone."""
+
 SERVER_COMMANDS = (
     'rules',
     'motd',
@@ -65,6 +68,19 @@ SERVER_COMMANDS = (
 )
 """Commands of the server or its scripts, which players call with `!`. The
 bot points out the right prefix to players who use its own."""
+
+
+def _join_roleplay_text(args: list[str]) -> str:
+    """Join the words of a location or name.
+
+    :raises CommandError: If the text is too long to repeat.
+    """
+    text = ' '.join(args)
+    if len(text) > ROLEPLAY_MAX_CHARS:
+        raise CommandError(
+            f'Please use at most {ROLEPLAY_MAX_CHARS} characters'
+        )
+    return text
 
 
 class RecordingCommand(StrEnum):
@@ -303,10 +319,11 @@ class RoRClient:
         max_args=None,
     )
     async def _emergency(self, ctx: CommandContext) -> None:
+        location = _join_roleplay_text(ctx.args)
         username = self.server.get_username_colored(ctx.user.unique_id)
         await ctx.reply(
             f'{username} is requesting {EMERGENCY_SERVICES[ctx.name]} at '
-            f'{' '.join(ctx.args)}'
+            f'{location}'
         )
 
     @command(
@@ -317,9 +334,10 @@ class RoRClient:
         max_args=None,
     )
     async def _rip(self, ctx: CommandContext) -> None:
+        name = _join_roleplay_text(ctx.args)
         await ctx.reply(
-            f'RiP {Color.CYAN}{' '.join(ctx.args)}{Color.WHITE} you have '
-            'been our greatest source of inspiration and courage!'
+            f'RiP {Color.CYAN}{name}{Color.WHITE} you have been our greatest '
+            'source of inspiration and courage!'
         )
 
     @command('kickme', description='Kicks you from the server.')
