@@ -1,16 +1,18 @@
 import asyncio
+import logging
 import struct
 import time
 
 import pytest
-from pydantic import ValidationError
 
 from ror_server_bot import RORNET_VERSION
 from ror_server_bot.ror_bot import RoRClientEvents
-from ror_server_bot.ror_bot.enums import MessageType, StreamType
+from ror_server_bot.ror_bot.enums import AuthStatus, MessageType, StreamType
 from ror_server_bot.ror_bot.models import (
     CharacterPositionStreamData,
     stream_register_factory,
+    StreamRegister,
+    UserInfo,
     Vector3,
 )
 from ror_server_bot.ror_bot.ror_connection import RoRConnection, SERVER_UID
@@ -22,6 +24,69 @@ from tests.integration.fake_server import (
 )
 
 PLAYER_UID = 8
+CHARACTER_SID = 11
+
+
+def pack_stream(
+    stream_type: int,
+    name: str,
+    uid: int = PLAYER_UID,
+    sid: int = 12
+) -> bytes:
+    """Pack a stream registration with an empty data buffer"""
+    return struct.pack(
+        '<iiii128s128s',
+        stream_type,
+        1,
+        uid,
+        sid,
+        name.encode(),
+        b''
+    )
+
+
+async def send_player(server: FakeRoRServer) -> None:
+    """Add a player with a character stream"""
+    user_info = UserInfo(
+        unique_id=PLAYER_UID,
+        auth_status=AuthStatus.NONE,
+        username='player',
+        user_token='',
+        server_password='',
+        language='en-US',
+        client_name='RoR',
+        client_version='2022.12',
+        client_guid='',
+        session_type='normal',
+        session_options='',
+    )
+    await server.send(
+        Frame(MessageType.USER_INFO, user_info.pack(), PLAYER_UID)
+    )
+    await server.send(Frame(
+        MessageType.STREAM_REGISTER,
+        pack_stream(StreamType.CHARACTER, 'default', sid=CHARACTER_SID),
+        PLAYER_UID,
+        CHARACTER_SID
+    ))
+
+
+async def expect_chat(
+    server: FakeRoRServer,
+    chats: asyncio.Queue[tuple[int, str]]
+) -> None:
+    """Check that the bot still handles a chat message"""
+    await server.send(Frame(MessageType.CHAT, b'hello', PLAYER_UID))
+    chat = await asyncio.wait_for(chats.get(), timeout=5)
+    assert chat == (PLAYER_UID, 'hello')
+
+
+def get_problems(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Get the warnings and errors that the bot logged"""
+    return [
+        record.message for record in caplog.records
+        if record.levelno >= logging.WARNING
+    ]
 
 
 @pytest.fixture
@@ -230,13 +295,6 @@ async def test_oversized_header_ends_connection(
             await asyncio.sleep(5)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='P1-4 (#21): an unknown message type stops the reader loop',
-    raises=pytest.RaisesGroup(
-        pytest.RaisesExc(ValidationError, match='union_tag_invalid')
-    ),
-)
 async def test_unknown_message_type_is_skipped(
     server: FakeRoRServer,
     connection: RoRConnection,
@@ -248,3 +306,215 @@ async def test_unknown_message_type_is_skipped(
 
         chat = await asyncio.wait_for(chats.get(), timeout=5)
         assert chat == (PLAYER_UID, 'hello')
+
+
+@pytest.mark.parametrize('frame', [
+    pytest.param(frame, id=f'{MessageType(frame.type).name}-{case}')
+    for case, frame in (
+        # Messages that need a payload.
+        ('empty', Frame(MessageType.HELLO)),
+        ('empty', Frame(MessageType.WELCOME, source=BOT_UID)),
+        ('empty', Frame(MessageType.NET_QUALITY, source=-1)),
+        ('empty', Frame(MessageType.USER_JOIN, source=9)),
+        ('empty', Frame(MessageType.USER_INFO, source=PLAYER_UID)),
+        ('empty', Frame(MessageType.STREAM_REGISTER, source=PLAYER_UID)),
+        (
+            'empty',
+            Frame(MessageType.STREAM_REGISTER_RESULT, source=PLAYER_UID)
+        ),
+        (
+            'empty',
+            Frame(MessageType.STREAM_DATA, b'', PLAYER_UID, CHARACTER_SID)
+        ),
+        # Messages with a payload that the bot can't read.
+        ('not-utf-8', Frame(MessageType.CHAT, b'\xff', PLAYER_UID)),
+        (
+            'unknown-stream-type',
+            Frame(
+                MessageType.STREAM_REGISTER,
+                pack_stream(4, 'default'),
+                PLAYER_UID,
+                12
+            )
+        ),
+    )
+])
+async def test_bad_packet_is_logged_and_skipped(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    caplog: pytest.LogCaptureFixture,
+    frame: Frame
+) -> None:
+    async with connected(connection):
+        await send_player(server)
+        await server.send(frame)
+        await expect_chat(server, chats)
+
+        (problem,) = get_problems(caplog)
+        assert problem == (
+            f'[PCKT] Skipped type={frame.type} uid={frame.source} '
+            f'sid={frame.stream_id} size={len(frame.payload)}'
+        )
+
+
+@pytest.mark.parametrize('frame', [
+    pytest.param(frame, id=f'{MessageType(frame.type).name}-{case}')
+    for case, frame in (
+        ('ignored', Frame(MessageType.SERVER_VERSION, b'1')),
+        ('ignored', Frame(MessageType.SERVER_SETTINGS, b'1')),
+        ('ignored', Frame(MessageType.MASTER_SERVER_INFO, b'1')),
+        (
+            'ignored',
+            Frame(MessageType.STREAM_DATA_DISCARDABLE, b'1', PLAYER_UID, 10)
+        ),
+        # Messages that can be empty.
+        ('empty', Frame(MessageType.CHAT, b'', PLAYER_UID)),
+        ('empty', Frame(MessageType.PRIVATE_CHAT, b'', PLAYER_UID)),
+        ('empty', Frame(MessageType.GAME_CMD, b'', source=-1)),
+    )
+])
+async def test_harmless_packet_is_skipped(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    caplog: pytest.LogCaptureFixture,
+    frame: Frame
+) -> None:
+    async with connected(connection):
+        await send_player(server)
+        await server.send(frame)
+        await expect_chat(server, chats)
+
+        assert get_problems(caplog) == []
+
+
+@pytest.mark.parametrize('frame', [
+    pytest.param(frame, id=f'{MessageType(frame.type).name}-{case}')
+    for case, frame in (
+        (
+            'user',
+            Frame(
+                MessageType.STREAM_REGISTER,
+                pack_stream(StreamType.CHARACTER, 'default', uid=99),
+                99,
+                12
+            )
+        ),
+        ('user', Frame(MessageType.STREAM_DATA, b'data', 99, 12)),
+        ('stream', Frame(MessageType.STREAM_DATA, b'data', PLAYER_UID, 12)),
+        ('user', Frame(MessageType.STREAM_UNREGISTER, b'', 99, 12)),
+        ('stream', Frame(MessageType.STREAM_UNREGISTER, b'', PLAYER_UID, 12)),
+        ('user', Frame(MessageType.USER_LEAVE, b'bye', 99)),
+    )
+])
+async def test_unknown_user_or_stream_is_skipped(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    caplog: pytest.LogCaptureFixture,
+    frame: Frame
+) -> None:
+    caplog.set_level(logging.DEBUG, 'ror_server_bot')
+
+    async with connected(connection):
+        await send_player(server)
+        await server.send(frame)
+        await expect_chat(server, chats)
+
+        assert get_problems(caplog) == []
+        skipped = [
+            record for record in caplog.records
+            if record.message.startswith(f'[PCKT] Skipped type={frame.type}')
+        ]
+        assert [record.levelno for record in skipped] == [logging.DEBUG]
+
+
+@pytest.mark.parametrize('reason', [b'', b'cut \xf0\x9f'])
+async def test_user_leave_removes_user(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    reason: bytes
+) -> None:
+    async with connected(connection):
+        await send_player(server)
+        await server.send(Frame(MessageType.USER_LEAVE, reason, PLAYER_UID))
+        await expect_chat(server, chats)
+
+        assert connection.user_ids == [BOT_UID]
+
+
+async def test_own_user_leave_ends_connection(
+    server: FakeRoRServer,
+    connection: RoRConnection
+) -> None:
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(ConnectionError, match='Disconnected from the server')
+    ):
+        async with connected(connection):
+            # A long kick message can end in the middle of a character.
+            frame = Frame(MessageType.USER_LEAVE, b'cut \xf0\x9f', BOT_UID)
+            await server.send(frame)
+            await asyncio.sleep(5)
+
+
+@pytest.mark.parametrize(('stream_type', 'name'), [
+    (StreamType.CHAT, 'other'),
+    (StreamType.CHARACTER, 'other'),
+    (StreamType.AI, 'traffic'),
+    # Names that `TruckFile` can't get an actor type from.
+    (StreamType.ACTOR, 'thing.machine'),
+    (StreamType.ACTOR, 'no-extension'),
+    (StreamType.ACTOR, ''),
+])
+async def test_unusual_stream_is_registered(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    stream_type: StreamType,
+    name: str
+) -> None:
+    streams: list[StreamRegister] = []
+    connection.on(
+        RoRClientEvents.STREAM_REGISTER,
+        lambda _, stream: streams.append(stream)
+    )
+
+    async with connected(connection):
+        await send_player(server)
+        await server.send(Frame(
+            MessageType.STREAM_REGISTER,
+            pack_stream(stream_type, name, sid=12),
+            PLAYER_UID,
+            12
+        ))
+        await expect_chat(server, chats)
+
+        _, stream = streams  # The first is the player's character.
+        assert (stream.type, stream.name) == (stream_type, name)
+        assert connection.get_stream(PLAYER_UID, 12) is stream
+        assert getattr(stream, 'actor_type', None) is None
+
+
+async def test_ai_stream_data_is_accepted(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    async with connected(connection):
+        await send_player(server)
+        await server.send(Frame(
+            MessageType.STREAM_REGISTER,
+            pack_stream(StreamType.AI, 'traffic', sid=12),
+            PLAYER_UID,
+            12
+        ))
+        await server.send(
+            Frame(MessageType.STREAM_DATA, b'data', PLAYER_UID, 12)
+        )
+        await expect_chat(server, chats)
+
+        assert connection.get_position(PLAYER_UID, 12) is None
+        assert get_problems(caplog) == []

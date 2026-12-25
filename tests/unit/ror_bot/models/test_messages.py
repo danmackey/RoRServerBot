@@ -482,19 +482,24 @@ def test_stream_registers_do_not_share_position(data: bytes) -> None:
     assert second.position == Vector3()
 
 
-@pytest.mark.parametrize(
-    ('stream_type', 'error'),
-    [
-        pytest.param(2, 'Invalid stream type', id='ai'),
-        pytest.param(4, 'not a valid StreamType', id='unknown'),
-    ],
-)
-def test_stream_register_factory_rejects_type(
-    stream_type: int,
-    error: str,
+@pytest.mark.parametrize('stream_type', [
+    StreamType.CHAT,
+    StreamType.CHARACTER,
+    StreamType.AI,
+])
+def test_generic_stream_register_accepts_any_name(
+    stream_type: StreamType
 ) -> None:
-    data = struct.pack('<4i128s128s', stream_type, 0, 7, 10, b'default', b'')
-    with pytest.raises(ValueError, match=error):
+    data = struct.pack('<4i128s128s', stream_type, 0, 7, 10, b'other', b'1')
+    stream = stream_register_factory(data)
+    assert stream.type is stream_type
+    assert stream.name == 'other'
+    assert stream.pack() == data
+
+
+def test_stream_register_factory_rejects_unknown_type() -> None:
+    data = struct.pack('<4i128s128s', 4, 0, 7, 10, b'default', b'')
+    with pytest.raises(ValueError, match='not a valid StreamType'):
         stream_register_factory(data)
 
 

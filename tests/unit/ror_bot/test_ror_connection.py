@@ -141,3 +141,17 @@ async def test_burst_is_read_without_pauses(
     async with asyncio.timeout(1):
         with pytest.raises(ConnectionError, match='Server closed'):
             await read_until_error(connection)
+
+
+async def test_failed_reply_ends_connection(
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(_: object) -> None:
+        raise ConnectionResetError('Connection lost')
+
+    monkeypatch.setattr(connection, '_parse_packet', fail)
+    connection._reader.feed_data(pack_header(MessageType.CHAT, 0))
+
+    with pytest.raises(ConnectionResetError, match='Connection lost'):
+        await read_until_error(connection)

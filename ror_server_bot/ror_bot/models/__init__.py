@@ -1,6 +1,7 @@
 from .messages import (
     ActorStreamData,
     ActorStreamRegister,
+    AIStreamRegister,
     CharacterAttachStreamData,
     CharacterPositionStreamData,
     CharacterStreamRegister,
@@ -32,6 +33,7 @@ from .packets import (
     StreamRegisterPacket,
     StreamRegisterResultPacket,
     StreamUnregisterPacket,
+    UnknownPacket,
     UserInfoPacket,
     UserJoinPacket,
     UserLeavePacket,
@@ -48,6 +50,7 @@ __all__ = [
     # .messages
     'ActorStreamData',
     'ActorStreamRegister',
+    'AIStreamRegister',
     'CharacterAttachStreamData',
     'CharacterPositionStreamData',
     'CharacterStreamRegister',
@@ -78,6 +81,7 @@ __all__ = [
     'StreamRegisterPacket',
     'StreamRegisterResultPacket',
     'StreamUnregisterPacket',
+    'UnknownPacket',
     'UserInfoPacket',
     'UserJoinPacket',
     'UserLeavePacket',

@@ -4,7 +4,7 @@ from ror_server_bot import TRUCK_TO_NAME_FILE
 
 from .enums import ActorType, AuthStatus, Color, StreamType
 from .models import StreamRegister, TruckFile, UserInfo, UserStats, Vector3
-from .models.messages import ChatStreamRegister
+from .models.messages import AIStreamRegister, ChatStreamRegister
 
 
 class StreamNotFoundError(Exception):
@@ -104,8 +104,10 @@ class User(BaseModel):
         """Deletes a stream from the user.
 
         :param stream_id: The stream id of the stream to delete.
+        :raises StreamNotFoundError: If the user has no such stream.
         """
-        stream = self.streams.pop(stream_id)
+        stream = self.get_stream(stream_id)
+        del self.streams[stream_id]
 
         if stream.origin_stream_id == self.character_stream_id:
             self.character_stream_id = -1
@@ -147,7 +149,7 @@ class User(BaseModel):
         """
         stream = self.streams[sid]
 
-        if isinstance(stream, ChatStreamRegister):
+        if isinstance(stream, ChatStreamRegister | AIStreamRegister):
             return
 
         distance_meters = position.distance(stream.position)
@@ -179,7 +181,7 @@ class User(BaseModel):
         else:
             stream = self.streams[sid]
 
-        if isinstance(stream, ChatStreamRegister):
+        if isinstance(stream, ChatStreamRegister | AIStreamRegister):
             return None
 
         return stream.position
@@ -192,7 +194,7 @@ class User(BaseModel):
         """
         stream = self.streams[sid]
 
-        if isinstance(stream, ChatStreamRegister):
+        if isinstance(stream, ChatStreamRegister | AIStreamRegister):
             return
 
         stream.rotation = rotation
@@ -208,7 +210,7 @@ class User(BaseModel):
         else:
             stream = self.streams[sid]
 
-        if isinstance(stream, ChatStreamRegister):
+        if isinstance(stream, ChatStreamRegister | AIStreamRegister):
             return None
 
         return stream.rotation

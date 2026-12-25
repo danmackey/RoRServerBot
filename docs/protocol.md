@@ -55,6 +55,14 @@ TCP can split a payload across segments, which is common for vehicle data. Read 
 
 The bot ends the connection if a header's size is above `RORNET_MAX_MESSAGE_LENGTH`, because the header can't be right and the start of the next message is unknown.
 
+## Messages the bot can't handle
+
+The bot skips a message with an unknown type or a payload that it can't read, and logs it with the `[PCKT]` tag. Because it reads the payload first, the next message still starts in the right place. Only a connection error, a rejection, or a `USER_LEAVE` for the bot itself ends the connection.
+
+Messages about a user or stream that the bot doesn't know are normal just after it joins, so it logs those at `DEBUG`.
+
+Players send vehicle and character positions as `STREAM_DATA_DISCARDABLE`, but the server passes them on as `STREAM_DATA`. The bot therefore ignores `STREAM_DATA_DISCARDABLE`.
+
 ## Authentication status
 
 `AuthStatus` is a set of flags. A ranked admin has `ADMIN | RANKED`. Test for a permission with `&`, never with `==`, `is`, or `in`.

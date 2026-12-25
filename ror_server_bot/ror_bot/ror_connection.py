@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 import hashlib
 import logging
 import math
@@ -29,6 +28,7 @@ from .enums import (
 from .models import (
     ActorStreamData,
     ActorStreamRegister,
+    AIStreamRegister,
     BannedPacket,
     CharacterAttachStreamData,
     CharacterPositionStreamData,
@@ -38,6 +38,7 @@ from .models import (
     GameCmdPacket,
     GlobalStats,
     HelloPacket,
+    MasterServerInfoPacket,
     NetQualityPacket,
     NoRankPacket,
     Packet,
@@ -45,14 +46,18 @@ from .models import (
     PrivateChatPacket,
     ServerFullPacket,
     ServerInfo,
+    ServerSettingsPacket,
+    ServerVersionPacket,
     stream_data_factory,
     stream_register_factory,
     StreamData,
+    StreamDataDiscardablePacket,
     StreamDataPacket,
     StreamRegister,
     StreamRegisterPacket,
     StreamRegisterResultPacket,
     StreamUnregisterPacket,
+    UnknownPacket,
     UserInfo,
     UserInfoPacket,
     UserJoinPacket,
@@ -458,11 +463,41 @@ class RoRConnection:
 
             packet.payload = payload
 
-            await self._parse_packet(packet)
+            await self.__handle_packet(packet)
 
             # Reading buffered data doesn't yield, so a burst of packets
             # would hold up the heartbeat and the event listeners.
             await asyncio.sleep(0)
+
+    async def __handle_packet(self, packet: Packet | UnknownPacket) -> None:
+        """Parse a packet, and skip it if that fails.
+
+        :param packet: The packet to parse.
+        :raises ConnectionError: If the server rejects or disconnects
+        the client, or the connection fails.
+        """
+        try:
+            await self._parse_packet(packet)
+        except ConnectionError:
+            raise
+        except (UserNotFoundError, StreamNotFoundError) as exc:
+            # This is normal just after joining, while the server is still
+            # sending the users and their streams.
+            logger.debug(
+                '[PCKT] Skipped type=%d uid=%d sid=%d: %r',
+                packet.type,
+                packet.source,
+                packet.stream_id,
+                exc
+            )
+        except Exception:
+            logger.exception(
+                '[PCKT] Skipped type=%d uid=%d sid=%d size=%d',
+                packet.type,
+                packet.source,
+                packet.stream_id,
+                packet.size
+            )
 
     async def __read(self, size: int) -> bytes:
         """Read an exact number of bytes from the server.
@@ -570,12 +605,35 @@ class RoRConnection:
             await self._writer.drain()
 
     @singledispatchmethod
-    async def _parse_packet(self, packet: Packet) -> None:
+    async def _parse_packet(self, packet: Packet | UnknownPacket) -> None:
         """Parses a packet from the server.
 
         :param packet: The packet to parse.
         """
         raise NotImplementedError(f'No parse method for packet {packet.type}')
+
+    @_parse_packet.register
+    async def _(self, packet: UnknownPacket) -> None:
+        logger.warning(
+            '[PCKT] Skipped unknown type=%d uid=%d sid=%d size=%d',
+            packet.type,
+            packet.source,
+            packet.stream_id,
+            packet.size
+        )
+
+    @_parse_packet.register
+    async def _(
+        self,
+        packet: (
+            ServerVersionPacket
+            | ServerSettingsPacket
+            | MasterServerInfoPacket
+            | StreamDataDiscardablePacket
+        ),
+    ) -> None:
+        """Ignore packets that the bot has no use for. The server sends
+        discardable stream data to clients as `STREAM_DATA`."""
 
     @_parse_packet.register
     async def _(self, packet: HelloPacket) -> None:
@@ -675,17 +733,21 @@ class RoRConnection:
 
     @_parse_packet.register
     async def _(self, packet: UserLeavePacket) -> None:
+        # The server cuts long reasons, which can split a character.
+        reason = packet.payload.decode(errors='replace')
+
+        if packet.source == self.unique_id:
+            logger.info('Disconnected with reason: %r', reason)
+            raise ConnectionError('Disconnected from the server!')
+
         user = self.get_user(packet.source)
 
         logger.info(
             'User %r with uid %d left with reason: %r',
             user.username,
             packet.source,
-            packet.payload.decode()
+            reason
         )
-
-        if packet.source == self.unique_id:
-            raise ConnectionError('Disconnected from the server!')
 
         self.delete_user(packet.source)
 
@@ -772,62 +834,58 @@ class RoRConnection:
         if packet.source == self.unique_id:
             return
 
-        # if we are getting stream data from a user or stream we cannot
-        # find, we likely just joined the server and are waiting for the
-        # server to send us the user info and stream register packets
-        with contextlib.suppress(UserNotFoundError, StreamNotFoundError):
-            stream = self.get_stream(packet.source, packet.stream_id)
+        stream = self.get_stream(packet.source, packet.stream_id)
 
-            logger.debug(
-                'User %r with uid=%d sent data for %s stream with sid=%d',
-                self.get_username(packet.source),
-                packet.source,
-                stream.type.name.lower(),
-                stream.origin_stream_id
-            )
+        logger.debug(
+            'User %r with uid=%d sent data for %s stream with sid=%d',
+            self.get_username(packet.source),
+            packet.source,
+            stream.type.name.lower(),
+            stream.origin_stream_id
+        )
 
-            stream_data: StreamData | None = None
-            if stream.type in (StreamType.CHARACTER, StreamType.ACTOR):
-                stream_data = stream_data_factory(stream.type, packet.payload)
-                if isinstance(stream_data, CharacterPositionStreamData):
-                    self.set_rotation(
-                        packet.source,
-                        packet.stream_id,
-                        stream_data.rotation
-                    )
+        stream_data: StreamData | None = None
+        if stream.type in (StreamType.CHARACTER, StreamType.ACTOR):
+            stream_data = stream_data_factory(stream.type, packet.payload)
+            if isinstance(stream_data, CharacterPositionStreamData):
+                self.set_rotation(
+                    packet.source,
+                    packet.stream_id,
+                    stream_data.rotation
+                )
 
-                if isinstance(
-                    stream_data,
-                    CharacterPositionStreamData | ActorStreamData
-                ):
-                    self.set_position(
-                        packet.source,
-                        packet.stream_id,
-                        stream_data.position
-                    )
-                    self.set_current_stream(
-                        packet.source,
-                        packet.source,
-                        packet.stream_id
-                    )
-                elif isinstance(stream_data, CharacterAttachStreamData):
-                    self.set_current_stream(
-                        packet.source,
-                        stream_data.source_id,
-                        stream_data.stream_id
-                    )
-                logger.debug('[STREAM] stream_data=%s', stream_data)
-            elif stream.type is StreamType.CHAT:
-                stream_data = None
-            else:
-                raise ValueError(f'Unknown stream type: {stream.type!r}')
+            if isinstance(
+                stream_data,
+                CharacterPositionStreamData | ActorStreamData
+            ):
+                self.set_position(
+                    packet.source,
+                    packet.stream_id,
+                    stream_data.position
+                )
+                self.set_current_stream(
+                    packet.source,
+                    packet.source,
+                    packet.stream_id
+                )
+            elif isinstance(stream_data, CharacterAttachStreamData):
+                self.set_current_stream(
+                    packet.source,
+                    stream_data.source_id,
+                    stream_data.stream_id
+                )
+            logger.debug('[STREAM] stream_data=%s', stream_data)
+        elif stream.type in (StreamType.CHAT, StreamType.AI):
+            stream_data = None
+        else:
+            raise ValueError(f'Unknown stream type: {stream.type!r}')
 
-            self._emit(
-                RoRClientEvents.STREAM_DATA,
-                packet.source,
-                stream,
-                stream_data
-            )
+        self._emit(
+            RoRClientEvents.STREAM_DATA,
+            packet.source,
+            stream,
+            stream_data
+        )
 
     @_parse_packet.register
     async def _(self, packet: StreamUnregisterPacket) -> None:
@@ -1320,7 +1378,7 @@ class RoRConnection:
         else:
             stream = self.get_user(uid).get_stream(sid)
 
-        if isinstance(stream, ChatStreamRegister):
+        if isinstance(stream, ChatStreamRegister | AIStreamRegister):
             return None
 
         return stream.position
@@ -1348,7 +1406,7 @@ class RoRConnection:
         else:
             stream = self.get_user(uid).get_stream(sid)
 
-        if isinstance(stream, ChatStreamRegister):
+        if isinstance(stream, ChatStreamRegister | AIStreamRegister):
             return None
 
         return stream.rotation

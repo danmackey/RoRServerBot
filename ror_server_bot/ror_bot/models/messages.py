@@ -252,8 +252,7 @@ class GenericStreamRegister(Message, BaseStreamRegister):
     ```
     """
 
-    type: Literal[StreamType.CHAT] | Literal[StreamType.CHARACTER]
-    name: Literal['chat', 'default']
+    type: Literal[StreamType.CHAT, StreamType.CHARACTER, StreamType.AI]
     reg_data: str = Field(max_length=128)
 
     _strip_nulls = c_string_validator('reg_data')
@@ -285,19 +284,19 @@ class GenericStreamRegister(Message, BaseStreamRegister):
 
 class ChatStreamRegister(GenericStreamRegister):
     type: Literal[StreamType.CHAT]
-    name: Literal['chat']
-    reg_data: str = Field(max_length=128)
 
 
 class CharacterStreamRegister(GenericStreamRegister):
     type: Literal[StreamType.CHARACTER]
-    name: Literal['default']
-    reg_data: str = Field(max_length=128)
 
     position: Vector3 = Field(default_factory=Vector3)
     """The position of the character in meters."""
     rotation: float = 0.0
     """The rotation of the character in radians."""
+
+
+class AIStreamRegister(GenericStreamRegister):
+    type: Literal[StreamType.AI]
 
 
 class ActorStreamRegister(Message, BaseStreamRegister):
@@ -370,7 +369,10 @@ class ActorStreamRegister(Message, BaseStreamRegister):
 
 
 StreamRegister = Annotated[
-    ChatStreamRegister | CharacterStreamRegister | ActorStreamRegister,
+    ChatStreamRegister
+    | CharacterStreamRegister
+    | AIStreamRegister
+    | ActorStreamRegister,
     Field(discriminator='type')
 ]
 
@@ -386,9 +388,11 @@ def stream_register_factory(data: bytes) -> StreamRegister:
         return ChatStreamRegister.from_bytes(data)
     elif stream_type is StreamType.CHARACTER:
         return CharacterStreamRegister.from_bytes(data)
+    elif stream_type is StreamType.AI:
+        return AIStreamRegister.from_bytes(data)
     elif stream_type is StreamType.ACTOR:
         return ActorStreamRegister.from_bytes(data)
-    raise ValueError(f'Invalid stream type: {type!r}')
+    raise ValueError(f'Invalid stream type: {stream_type!r}')
 
 
 class CharacterPositionStreamData(Message):
