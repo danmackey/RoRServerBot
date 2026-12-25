@@ -560,6 +560,10 @@ class RoRClient:
 
         match subcommand:
             case RecordingCommand.START:
+                # The server doesn't send the bot its own stream data.
+                if uid == self.server.unique_id:
+                    raise CommandError("I can't record my own vehicles")
+
                 filename = None  # TODO: set the filename
                 try:
                     self.stream_recorder.start_recording(

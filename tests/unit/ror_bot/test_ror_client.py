@@ -30,6 +30,7 @@ from ror_server_bot.ror_bot.ror_client import (
 )
 
 UID = 8
+DRIVER_UID = 9
 NO_PERMISSION = 'You do not have permission to do that'
 HELP_LIST = (
     'Available commands: help, prefix, ping, pong, fps, brb, afk, back, gtg, '
@@ -522,23 +523,15 @@ async def test_record(
     )
 
 
-@pytest.mark.parametrize(('args', 'is_own'), [
-    ('', False),
-    (' 12', True),
-])
-async def test_passenger_records_the_drivers_vehicle(
-    client: RoRClient,
-    args: str,
-    is_own: bool
-) -> None:
-    driver_uid = UID + 1
+def add_passenger(client: RoRClient) -> None:
+    """Add the player as a passenger of `DRIVER_UID`"""
     add_player(client, AuthStatus.MOD)
     users = client.server.users
     users.add(
-        users[UID].info.model_copy(update={'unique_id': driver_uid})
+        users[UID].info.model_copy(update={'unique_id': DRIVER_UID})
     )
     # The passenger has a vehicle with the same stream id.
-    for uid in UID, driver_uid:
+    for uid in UID, DRIVER_UID:
         users[uid].add_stream(ActorStreamRegister(
             type=StreamType.ACTOR,
             status=ActorStreamStatus.UNKNOWN,
@@ -550,8 +543,58 @@ async def test_passenger_records_the_drivers_vehicle(
             skin='',
             section_config='',
         ))
-    users[UID].set_current_stream(driver_uid, 12)
-    owner = UID if is_own else driver_uid
+    users[UID].set_current_stream(DRIVER_UID, 12)
+
+
+@pytest.mark.parametrize(('command', 'reply'), [
+    ('getpos', POSITION),
+    ('getrot', 'Your rotation is: 90.00'),
+])
+async def test_passenger_position(
+    client: RoRClient,
+    command: str,
+    reply: str
+) -> None:
+    add_passenger(client)
+    vehicle = client.server.users[DRIVER_UID].get_stream(12)
+    vehicle.position = Vector3(x=1, y=2, z=3)
+    vehicle.rotation = math.pi / 2
+
+    await client._on_chat(ChatEvent(UID, f'>{command}'))
+
+    assert isinstance(client.server.send_chat, AsyncMock)
+    client.server.send_chat.assert_awaited_once_with(reply)
+
+
+@pytest.mark.parametrize('args', ['', ' 12 9'])
+async def test_does_not_record_the_bots_vehicle(
+    client: RoRClient,
+    args: str
+) -> None:
+    add_passenger(client)
+    client.server._user_info.unique_id = DRIVER_UID
+
+    await client._on_chat(ChatEvent(UID, f'>record start{args}'))
+
+    assert not client.stream_recorder.recordings
+    assert isinstance(client.server.send_chat, AsyncMock)
+    client.server.send_chat.assert_awaited_once_with(
+        "I can't record my own vehicles"
+    )
+
+
+@pytest.mark.parametrize(('args', 'is_own'), [
+    ('', False),
+    (' 12', True),
+])
+async def test_passenger_records_the_drivers_vehicle(
+    client: RoRClient,
+    args: str,
+    is_own: bool
+) -> None:
+    add_passenger(client)
+    users = client.server.users
+    owner = UID if is_own else DRIVER_UID
 
     await client._on_chat(ChatEvent(UID, f'>record start{args}'))
 
@@ -569,6 +612,10 @@ async def test_passenger_records_the_drivers_vehicle(
         client.server.send_chat.assert_awaited_with(
             f'ERROR-NO_RECORDINGS_FOR_{'STREAM-13' if is_own else 'USER-8'}'
         )
+
+    for subcommand, is_recording in ('pause', False), ('resume', True):
+        await client._on_chat(ChatEvent(UID, f'>record {subcommand}{args}'))
+        assert recordings[12].is_recording is is_recording
 
     recordings[12].frames.append(b'frame')
     await client._on_chat(ChatEvent(UID, f'>record stop{args}'))
