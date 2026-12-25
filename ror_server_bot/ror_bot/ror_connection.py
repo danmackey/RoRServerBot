@@ -490,12 +490,16 @@ class RoRConnection:
             reply.set_result(None)
 
     def __reject(self, reason: str) -> None:
-        """Fail the handshake because the server rejected the client.
+        """Log that the server rejected the client, and fail the handshake.
 
         :param reason: The reason for the rejection.
         :raises ConnectionRejectedError: If no handshake is waiting for a
         reply.
         """
+        # Not every caller gets to see the error, such as one that is being
+        # cancelled.
+        logger.error('Rejected by %s: %s', self.address, reason)
+
         error = ConnectionRejectedError(reason)
         pending = [
             reply for reply in self._pending_replies.values()
