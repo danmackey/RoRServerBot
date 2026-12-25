@@ -282,6 +282,7 @@ class RoRClient:
         'movebot',
         usage='<x> <y> <z>',
         description='Moves the bot to a different position on the map.',
+        requires=STAFF,
         min_args=3,
         max_args=3,
     )
@@ -296,6 +297,7 @@ class RoRClient:
         'rotatebot',
         usage='<rotation>',
         description='Rotates the bot a number of degrees.',
+        requires=STAFF,
         min_args=1,
         max_args=1,
     )

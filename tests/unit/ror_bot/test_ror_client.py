@@ -14,10 +14,13 @@ from ror_server_bot.ror_bot.ror_client import SAY_MAX_BYTES
 UID = 8
 NO_PERMISSION = 'You do not have permission to do that'
 EVERYONE = (
-    'help, prefix, ping, brb, afk, back, gtg, version, countdown, movebot, '
-    'rotatebot, getpos, getrot'
+    'help, prefix, ping, brb, afk, back, gtg, version, countdown, getpos, '
+    'getrot'
 )
-STAFF = 'record, playback, recordings'
+STAFF = (
+    'help, prefix, ping, brb, afk, back, gtg, version, countdown, movebot, '
+    'rotatebot, getpos, getrot, record, playback, recordings'
+)
 HELP_HINT = 'Use >help <command> for more info'
 RECORD_USAGE = 'Usage: >record <start|stop|pause|resume> [sid]'
 PLAYBACK_USAGE = (
@@ -68,7 +71,7 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
 
 @pytest.mark.parametrize(('line', 'auth', 'reply'), [
     ('>help', 'NONE', f'Available commands: {EVERYONE}\n{HELP_HINT}'),
-    ('>help', 'MOD', f'Available commands: {EVERYONE}, {STAFF}\n{HELP_HINT}'),
+    ('>help', 'MOD', f'Available commands: {STAFF}\n{HELP_HINT}'),
     ('>help movebot', 'NONE', MOVEBOT_HELP),
     ('>help nope', 'NONE', 'Invalid command: nope'),
     ('>help a b', 'NONE', 'Usage: >help [command]'),
@@ -87,10 +90,13 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
     ('>countdown 0', 'NONE', 'The countdown must be at least 1 second'),
     ('>countdown', 'NONE', 'Usage: >countdown <seconds>'),
     ('>countdown x', 'NONE', 'Usage: >countdown <seconds>'),
-    ('>movebot 1 2', 'NONE', 'Usage: >movebot <x> <y> <z>'),
-    ('>movebot 1 2 x', 'NONE', 'Usage: >movebot <x> <y> <z>'),
-    ('>rotatebot 90', 'NONE', 'Rotated bot to 90.0'),
-    ('>rotatebot x', 'NONE', 'Usage: >rotatebot <rotation>'),
+    ('>movebot 1 2 3', 'NONE', NO_PERMISSION),
+    ('>movebot 1 2 3', 'ADMIN', 'Moved bot to (1.0, 2.0, 3.0)'),
+    ('>movebot 1 2', 'MOD', 'Usage: >movebot <x> <y> <z>'),
+    ('>movebot 1 2 x', 'MOD', 'Usage: >movebot <x> <y> <z>'),
+    ('>rotatebot 90', 'NONE', NO_PERMISSION),
+    ('>rotatebot 90', 'ADMIN', 'Rotated bot to 90.0'),
+    ('>rotatebot x', 'MOD', 'Usage: >rotatebot <rotation>'),
     ('>getpos x', 'NONE', 'Usage: >getpos'),
     ('>getrot x', 'NONE', 'Usage: >getrot'),
     ('>record start', 'NONE', NO_PERMISSION),
@@ -125,7 +131,7 @@ async def test_commands(
 
 
 async def test_movebot(client: RoRClient) -> None:
-    add_player(client, AuthStatus.NONE)
+    add_player(client, AuthStatus.MOD)
 
     await client._on_chat(UID, '>movebot 1 2.5 3')
 
@@ -138,7 +144,7 @@ async def test_movebot(client: RoRClient) -> None:
 
 
 async def test_rotatebot(client: RoRClient) -> None:
-    add_player(client, AuthStatus.NONE)
+    add_player(client, AuthStatus.MOD)
 
     await client._on_chat(UID, '>rotatebot 90')
 
