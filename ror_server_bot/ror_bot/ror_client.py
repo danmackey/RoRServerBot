@@ -512,7 +512,7 @@ class RoRClient:
             raise CommandError('You have no stream with that ID') from exc
 
         if position is None:
-            raise CommandError('That stream has no position')
+            raise CommandError('Could not get the position of that stream')
 
         await ctx.reply(f'The position of stream {sid} is: {position:.2f}')
 
