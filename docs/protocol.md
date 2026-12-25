@@ -69,7 +69,7 @@ When a client sends its first stream data, the server sends it every client's st
 
 A 2.45 server returns a private message (`UTF8_PRIVCHAT`) to its sender, because it looks up the sender's id instead of the recipient's. The recipient gets nothing.
 
-The server's `!say <uid> <text>` chat command reaches one player, who sees `Host(private): <text>`. The sender has to be a moderator or admin, and the server cuts long text off.
+The server's `!say <uid> <text>` chat command reaches one player, who sees `Host(private): <text>`. The sender has to be a moderator or admin. The server cuts the text off after 256 bytes, and it copies the first word into a buffer of 256 bytes without checking the length. A longer first word overflows that buffer, so never send more than 255 bytes.
 
 ## Server commands
 

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ror_server_bot import PROJECT_DIRECTORY, RORNET_VERSION
 from ror_server_bot.logging import pformat
 
+from .commands import CommandError
 from .enums import RoRClientEvents
 from .models import (
     ActorStreamData,
@@ -31,11 +32,8 @@ RECORDINGS_PATH = PROJECT_DIRECTORY / 'recordings'
 RECORDINGS_PATH.mkdir(exist_ok=True)
 
 
-class StreamRecordingError(Exception):
+class StreamRecordingError(CommandError):
     """Raised when there is an error with the stream recording."""
-
-    def __init__(self, *args: object) -> None:
-        super().__init__(*args)
 
 
 def resolve_recording(filename: str) -> Path:

@@ -186,6 +186,9 @@ async def test_rejection_is_not_retried(
 
 async def test_server_cannot_run_commands(server: FakeRoRServer) -> None:
     async with connected(make_client(server)):
+        await server.send(
+            Frame(MessageType.USER_INFO, make_player().pack(), 8)
+        )
         await server.send(Frame(MessageType.CHAT, b'>version', source=-1))
         await server.send(Frame(MessageType.CHAT, b'>ping', source=8))
 
@@ -212,7 +215,7 @@ async def test_recording_commands_need_moderator(
     player = make_player(auth=auth)
     # The arguments are wrong, so an allowed command has no side effects.
     expected = (
-        b'Invalid arguments' if is_allowed
+        b'Usage: ' if is_allowed
         else b'You do not have permission to do that'
     )
 
@@ -250,3 +253,32 @@ async def test_player_text_cannot_run_server_commands(
         reply = await server.receive(MessageType.CHAT)
         assert name.encode() in reply.payload
         assert not reply.payload.startswith(b'!')
+
+
+@pytest.mark.parametrize(('bot_auth', 'prefix'), [
+    (AuthStatus.NONE, b''),
+    (AuthStatus.RANKED | AuthStatus.BOT, b''),
+    (AuthStatus.MOD, b'!say 8 '),
+    (AuthStatus.ADMIN | AuthStatus.RANKED, b'!say 8 '),
+])
+async def test_errors_are_private_if_the_bot_is_staff(
+    server: FakeRoRServer,
+    bot_auth: AuthStatus,
+    prefix: bytes
+) -> None:
+    server.bot_auth = bot_auth
+
+    async with connected(make_client(server)):
+        await server.send(
+            Frame(MessageType.USER_INFO, make_player().pack(), 8)
+        )
+        for command, expected in (
+            (b'>ping', b'pong'),
+            (b'>ping 1', prefix + b'Usage: >ping'),
+            (b'>x\n!kick 5 x', prefix + b'Invalid command: >x\n!kick 5 x'),
+            (b'>record start', prefix + b'You do not have permission to do '
+                b'that'),
+        ):
+            await server.send(Frame(MessageType.CHAT, command, 8))
+            reply = await server.receive(MessageType.CHAT)
+            assert reply.payload == expected
