@@ -1,5 +1,7 @@
 import asyncio
+import errno
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -10,7 +12,7 @@ from ror_server_bot.ror_bot.ror_connection import ConnectionRejectedError
 from tests.integration.fake_server import connected, FakeRoRServer, Frame
 
 
-def make_client(server: FakeRoRServer) -> RoRClient:
+def make_client(server: FakeRoRServer, tries: int = 2) -> RoRClient:
     """A client for the fake server that has not connected"""
     return RoRClient(RoRClientConfig(
         id='test',
@@ -23,18 +25,10 @@ def make_client(server: FakeRoRServer) -> RoRClient:
         user=UserConfig(),
         discord_channel_id=0,
         reconnection_interval=0,
-        reconnection_tries=2,
+        reconnection_tries=tries,
     ))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='P1-5 (#22): the second attempt enters the same task group again',
-    raises=pytest.RaisesExc(
-        RuntimeError,
-        match='has already been entered'
-    ),
-)
 async def test_retry_after_refused_connection(
     stopped_server: FakeRoRServer,
     monkeypatch: pytest.MonkeyPatch
@@ -58,6 +52,79 @@ async def test_retry_after_refused_connection(
     async with connected(client):
         assert client.server.is_connected
         assert refusals == 1
+
+
+@pytest.mark.parametrize('tries', [1, 3])
+async def test_gives_up_after_every_try(
+    stopped_server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
+    tries: int
+) -> None:
+    open_connection = AsyncMock(wraps=asyncio.open_connection)
+    monkeypatch.setattr(asyncio, 'open_connection', open_connection)
+    sleep = AsyncMock()
+    monkeypatch.setattr(asyncio, 'sleep', sleep)
+
+    with pytest.raises(ConnectionError, match=f'after {tries} attempts') as e:
+        await make_client(stopped_server, tries).__aenter__()
+
+    assert open_connection.await_count == tries
+    # It doesn't wait after the last try.
+    assert sleep.await_count == tries - 1
+    assert isinstance(e.value.__cause__, ConnectionRefusedError)
+
+
+@pytest.mark.parametrize('error', [
+    TimeoutError(),
+    OSError(errno.ENETUNREACH, 'Network is unreachable'),
+])
+async def test_retry_after_connect_error(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
+    error: OSError
+) -> None:
+    streams = await asyncio.open_connection(server.host, server.port)
+    monkeypatch.setattr(
+        asyncio,
+        'open_connection',
+        AsyncMock(side_effect=[error, streams])
+    )
+
+    async with connected(make_client(server)) as client:
+        assert client.server.is_connected
+
+
+@pytest.mark.parametrize('request_type', [
+    MessageType.HELLO,
+    MessageType.USER_INFO,
+])
+@pytest.mark.parametrize('is_dropped', [True, False], ids=['drop', 'silence'])
+async def test_retry_after_failed_handshake(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
+    request_type: MessageType,
+    is_dropped: bool
+) -> None:
+    get_reply = server._get_reply
+    failures = 0
+
+    def fail_once(frame: Frame) -> Frame | None:
+        nonlocal failures
+        if frame.type != request_type or failures:
+            return get_reply(frame)
+        failures += 1
+        if is_dropped:
+            raise ConnectionError  # closes the connection
+        return None
+
+    monkeypatch.setattr(server, '_get_reply', fail_once)
+    client = make_client(server)
+    if not is_dropped:
+        client.server._handshake_timeout = 0.2
+
+    async with connected(client):
+        assert client.server.is_connected
+        assert failures == 1
 
 
 async def test_rejection_is_not_retried(server: FakeRoRServer) -> None:

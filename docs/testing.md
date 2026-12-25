@@ -28,6 +28,8 @@ If a test exposes a known defect, mark it `xfail(strict=True)` and name the task
 
 GitHub Actions runs `task check:lint` and `task test` on Linux for every push and pull request to `master`. The workflow is `.github/workflows/ci.yml`. To run the same checks before you push, use `task check:all`.
 
+`task check:lint` runs ruff, isort, and mypy on `ror_server_bot/` and `tests/`, so an error in a test file fails it too.
+
 ## Live checks
 
 A fake server can't prove that the bot works with the real one. The issues call out these checks where they apply. They need a RoRnet 2.45 server:
@@ -50,7 +52,7 @@ Ask the owner for the test server's address and password. Never put them in the 
 
 To start a server and wait until it answers, run `task server:start`. It needs Docker, and builds the server from a pinned commit the first time. The output shows the address to put in the bot's `config.yaml`, and where the server's log is. If you don't have a `config.yaml` yet, copy `config.example.yaml`. To stop the server, run `task server:stop`.
 
-Each worktree has its own server on a free port, so several can run at once. If you start the server again, it replaces the one that the worktree already has and clears its bans and log.
+Each worktree has its own server on a free port, so several can run at once. If you start the server again, it replaces the one that the worktree already has and clears its bans and log. If you ask for a different port and it's in use, the start fails and the running server stays up.
 
 Pass options after `--`, for example `task server:start -- --max-clients 2`:
 

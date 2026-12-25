@@ -633,3 +633,40 @@ async def test_ai_stream_data_is_accepted(
 
         assert connection.get_position(PLAYER_UID, 12) is None
         assert get_problems(caplog) == []
+
+
+async def test_attempt_after_failed_handshake_starts_fresh(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register_stream = connection.register_stream
+
+    async def register_and_fail(stream: StreamRegister) -> int:
+        await register_stream(stream)
+        raise TimeoutError
+
+    tasks = asyncio.all_tasks()
+    with monkeypatch.context() as patch:
+        patch.setattr(connection, 'register_stream', register_and_fail)
+        async with asyncio.timeout(5):
+            with pytest.raises(TimeoutError):
+                await connection.__aenter__()
+
+    connection._net_quality = 1
+
+    assert connection._reader_task.done()
+    assert connection._writer.is_closing()
+    # The fake server has a task of its own for each connection.
+    assert not {
+        task for task in asyncio.all_tasks() - tasks
+        if 'RoRConnection' in repr(task.get_coro())
+    }
+
+    async with connected(connection):
+        assert connection.user_ids == [BOT_UID]
+        assert connection.stream_ids == [10, 11]
+        assert connection._net_quality == 0
+
+    first = await server.receive(MessageType.USER_INFO)
+    assert await server.receive(MessageType.USER_INFO) == first

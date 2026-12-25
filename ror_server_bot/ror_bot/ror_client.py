@@ -12,7 +12,7 @@ from ror_server_bot.utils import singledispatchmethod
 
 from .enums import AuthStatus, Color, RoRClientEvents
 from .models import Vector3
-from .ror_connection import RoRConnection, SERVER_UID
+from .ror_connection import ConnectionRejectedError, RoRConnection, SERVER_UID
 from .stream_recorder import StreamRecorder
 
 logger = logging.getLogger(__name__)
@@ -146,6 +146,8 @@ class RoRClient:
         return self.server.auth_status
 
     async def __aenter__(self) -> Self:
+        last_error: OSError | None = None
+
         for attempt in range(self._reconnection_tries):
             try:
                 logger.info(
@@ -155,8 +157,11 @@ class RoRClient:
                     self.server.address
                 )
                 self.server = await self.server.__aenter__()
-            except ConnectionRefusedError:
-                logger.warning('Connection refused!')
+            except ConnectionRejectedError:
+                raise
+            except OSError as exc:  # includes TimeoutError
+                last_error = exc
+                logger.warning('Could not connect: %r', exc)
 
                 if attempt < self._reconnection_tries - 1:
                     logger.info(
@@ -173,7 +178,7 @@ class RoRClient:
             raise ConnectionError(
                 f'Could not connect to RoR server {self.server.address} '
                 f'after {self._reconnection_tries} attempts',
-            )
+            ) from last_error
 
         return self
 

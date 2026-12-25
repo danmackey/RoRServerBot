@@ -18,7 +18,7 @@ This table lists what the legacy bot does and where the rewrite stands, as of Oc
 | `say`, `give`, and `r` | Dropped. They only reply that the command is disabled | None |
 | Splitting long chat messages | Missing | [P2-8](https://github.com/danmackey/RoRServerBot/issues/37) |
 | Bot position per server | Missing. The legacy bot hardcodes it | [P3-7](https://github.com/danmackey/RoRServerBot/issues/45) |
-| Reconnecting after a drop | Missing. The retry of the first connection is also broken | [P1-5](https://github.com/danmackey/RoRServerBot/issues/22), [P4-1](https://github.com/danmackey/RoRServerBot/issues/51) |
+| Reconnecting after a drop | Missing. Only the first connection is retried | [P4-1](https://github.com/danmackey/RoRServerBot/issues/51) |
 | Other servers stay up when one fails | Missing | [P1-4](https://github.com/danmackey/RoRServerBot/issues/21), [P4-2](https://github.com/danmackey/RoRServerBot/issues/52) |
 | XML config | Dropped on October 12, 2026 | [P4-5](https://github.com/danmackey/RoRServerBot/issues/55) |
 | RoRnet 2.45 (upstream) | Ported | [P1-8](https://github.com/danmackey/RoRServerBot/issues/25) |

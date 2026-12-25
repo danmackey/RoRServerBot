@@ -151,32 +151,26 @@ class RoRConnection:
         self._reader: asyncio.StreamReader
         self._writer: asyncio.StreamWriter
         self._writer_lock: asyncio.Lock
+        self._task_group: asyncio.TaskGroup
         self._reader_task: asyncio.Task
         self._heartbeat_task: asyncio.Task
         self._frame_step_task: asyncio.Task
-
-        self._task_group = asyncio.TaskGroup()
 
         self._host = host
         self._port = port
         self._password = hash_password(password)
 
-        self._net_quality = 0
-        self._stream_id = 10  # stream ids under 10 are reserved
-        self._is_connected = False
         self._heartbeat_interval = heartbeat_interval
         self._handshake_timeout = handshake_timeout
         self._pending_replies: dict[MessageType, asyncio.Future[None]] = {}
 
-        self._users: dict[int, User] = {}
         self._global_stats = GlobalStats()
 
         self._event_emitter = AsyncIOEventEmitter()
         self._event_emitter.add_listener('new_listener', self._new_listener)
         self._event_emitter.add_listener('error', self._error)
 
-        self._server_info: ServerInfo | None = None
-        self._user_info = UserInfo(
+        self._requested_user_info = UserInfo(
             auth_status=AuthStatus.BOT,
             slot_num=-2,
             username=username,
@@ -189,6 +183,18 @@ class RoRConnection:
             session_type='bot',
             session_options='',
         )
+
+        self._reset()
+
+    def _reset(self) -> None:
+        """Forget what an earlier connection attempt left behind."""
+        self._net_quality = 0
+        self._stream_id = 10  # stream ids under 10 are reserved
+        self._is_connected = False
+        self._users: dict[int, User] = {}
+        self._server_info: ServerInfo | None = None
+        # The server's reply replaces this.
+        self._user_info = self._requested_user_info.model_copy()
 
     @property
     def auth_status(self) -> AuthStatus:
@@ -286,11 +292,12 @@ class RoRConnection:
         self.set_rotation(self.unique_id, self.character_sid, value)
 
     async def __aenter__(self) -> 'RoRConnection':
-        """Connects to the server.
+        """Connects to the server. This can be called again after an
+        attempt that failed.
 
         :return: The connected RoRConnection object.
         """
-        await self._task_group.__aenter__()
+        self._reset()
 
         logger.info('Connecting to %s', self.address)
 
@@ -300,6 +307,8 @@ class RoRConnection:
         )
 
         self._writer_lock = asyncio.Lock()
+        self._task_group = asyncio.TaskGroup()
+        await self._task_group.__aenter__()
 
         logger.info('Starting reader loop')
 
@@ -308,11 +317,15 @@ class RoRConnection:
             name=self.__reader_loop.__name__
         )
 
-        await self.__send_hello()
+        try:
+            await self.__send_hello()
 
-        await self.__send_welcome()
+            await self.__send_welcome()
 
-        await self.__register_streams()
+            await self.__register_streams()
+        except BaseException:
+            await self.__abandon_attempt()
+            raise
 
         self._connect_time = datetime.now()
 
@@ -333,6 +346,23 @@ class RoRConnection:
         )
 
         return self
+
+    async def __abandon_attempt(self) -> None:
+        """Stop the reader loop and close the socket after a handshake
+        that failed.
+
+        :raises Exception: The reader loop's own error, if it failed. The
+        handshake only sees that as a cancellation.
+        """
+        self._reader_task.cancel()
+        self._writer.close()
+
+        try:
+            await self._task_group.__aexit__(None, None, None)
+        except BaseExceptionGroup as group:
+            # The reader loop is the only task at this point.
+            error = group.exceptions[0]
+            raise error from error.__cause__
 
     async def __aexit__(
         self,

@@ -355,7 +355,7 @@ def test_actor_stream_status_values() -> None:
     }
 
 
-SIZES = {
+SIZES: dict[type[Message] | type[BaseStreamRegister], int] = {
     BasePacket: 16,
     ServerInfo: 4373,
     UserInfo: 359,
@@ -391,7 +391,8 @@ def test_struct_size(
 
 def test_every_struct_format_has_a_size() -> None:
     def get_formats(model: type[BaseModel]) -> set[str]:
-        formats = {vars(model).get('STRUCT_FORMAT')} - {None}
+        own = vars(model).get('STRUCT_FORMAT')
+        formats: set[str] = set() if own is None else {own}
         return formats.union(*map(get_formats, model.__subclasses__()))
 
     formats = get_formats(Message) | get_formats(BaseStreamRegister)

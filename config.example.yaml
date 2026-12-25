@@ -84,8 +84,7 @@ ror_clients:
         - Welcome to the server!
         - Please be nice to the other players.
 
-    # Seconds to wait before the bot tries to connect again. Trying again
-    # doesn't work yet: the bot stops with an error on the second try.
+    # Seconds to wait before the bot tries to connect again.
     reconnection_interval: 5
 
     # How many times the bot tries to connect before it gives up.
