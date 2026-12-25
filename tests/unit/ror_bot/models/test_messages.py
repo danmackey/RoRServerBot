@@ -431,6 +431,18 @@ def test_text_ends_at_first_nul(
     assert type(message).from_bytes(dirty) == message
 
 
+def test_cut_username_is_readable() -> None:
+    """The server cuts long names, which can split a character"""
+    values = list(USER_INFO.model_dump().values())
+    data = struct.pack(
+        UserInfo.STRUCT_FORMAT,
+        *(v.encode() if isinstance(v, str) else v for v in values[:4]),
+        '\u0436'.encode() * 19 + b'\xef',
+        *(v.encode() if isinstance(v, str) else v for v in values[5:]),
+    )
+    assert UserInfo.from_bytes(data).username == '\u0436' * 19 + '\ufffd'
+
+
 def test_c_string_validator_rejects_unknown_field() -> None:
     with pytest.raises(PydanticUserError, match='incorrect fields'):
         class Model(BaseModel):
@@ -475,27 +487,32 @@ def test_stream_register_factory(
 def test_stream_registers_do_not_share_position(data: bytes) -> None:
     first = stream_register_factory(data)
     second = stream_register_factory(data)
-    assert not isinstance(first, ChatStreamRegister)
-    assert not isinstance(second, ChatStreamRegister)
+    assert isinstance(first, ActorStreamRegister | CharacterStreamRegister)
+    assert isinstance(second, ActorStreamRegister | CharacterStreamRegister)
 
     assert first.position is not second.position
     first.position[0] = 1.5
     assert second.position == Vector3()
 
 
-@pytest.mark.parametrize(
-    ('stream_type', 'error'),
-    [
-        pytest.param(2, 'Invalid stream type', id='ai'),
-        pytest.param(4, 'not a valid StreamType', id='unknown'),
-    ],
-)
-def test_stream_register_factory_rejects_type(
-    stream_type: int,
-    error: str,
+@pytest.mark.parametrize('stream_type', [
+    StreamType.CHAT,
+    StreamType.CHARACTER,
+    StreamType.AI,
+])
+def test_generic_stream_register_accepts_any_name(
+    stream_type: StreamType
 ) -> None:
-    data = struct.pack('<4i128s128s', stream_type, 0, 7, 10, b'default', b'')
-    with pytest.raises(ValueError, match=error):
+    data = struct.pack('<4i128s128s', stream_type, 0, 7, 10, b'other', b'1')
+    stream = stream_register_factory(data)
+    assert stream.type is stream_type
+    assert stream.name == 'other'
+    assert stream.pack() == data
+
+
+def test_stream_register_factory_rejects_unknown_type() -> None:
+    data = struct.pack('<4i128s128s', 4, 0, 7, 10, b'default', b'')
+    with pytest.raises(ValueError, match='not a valid StreamType'):
         stream_register_factory(data)
 
 

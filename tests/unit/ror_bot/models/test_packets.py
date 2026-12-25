@@ -3,7 +3,6 @@
 import struct
 
 import pytest
-from pydantic import ValidationError
 
 from ror_server_bot.ror_bot.enums import MessageType
 from ror_server_bot.ror_bot.models import (
@@ -24,6 +23,7 @@ from ror_server_bot.ror_bot.models import (
     StreamRegisterPacket,
     StreamRegisterResultPacket,
     StreamUnregisterPacket,
+    UnknownPacket,
     UserInfoPacket,
     UserJoinPacket,
     UserLeavePacket,
@@ -85,9 +85,11 @@ def test_packet_factory(
     assert packet.pack() == struct.pack('<IiII', command, 7, 10, 3)
 
 
-def test_packet_factory_rejects_unknown_type() -> None:
-    with pytest.raises(ValidationError):
-        packet_factory(0, source=7, stream_id=10, size=0)
+def test_packet_factory_accepts_unknown_type() -> None:
+    packet = packet_factory(9999, source=-1, stream_id=10, size=3)
+
+    assert type(packet) is UnknownPacket
+    assert packet.pack() == struct.pack('<IiII', 9999, -1, 10, 3)
 
 
 def test_payload_follows_header() -> None:

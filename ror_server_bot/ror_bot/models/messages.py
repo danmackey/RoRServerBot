@@ -30,11 +30,12 @@ def c_string_validator(*fields: str) -> Callable[[Any], Any]:
     character.
 
     It runs before the bytes are decoded, because the bytes after the
-    null character can be anything.
+    null character can be anything. Invalid UTF-8 is replaced, because
+    the server can cut a long name in the middle of a character.
     """
     def __end_at_null(v: Any) -> Any:
         if isinstance(v, bytes):
-            return v.split(b'\x00', 1)[0]
+            return v.split(b'\x00', 1)[0].decode(errors='replace')
         if isinstance(v, str):
             return v.split('\x00', 1)[0]
         return v
@@ -232,11 +233,7 @@ class BaseStreamRegister(BaseModel):
     name: str = Field(max_length=128)
     """The name of the stream."""
 
-    @field_validator('name', mode='before')
-    def __strip_null_character(cls, v: str | bytes) -> str:
-        if isinstance(v, bytes):
-            return v.split(b'\x00', 1)[0].decode()
-        return v
+    _strip_name_nulls = c_string_validator('name')
 
 
 class GenericStreamRegister(Message, BaseStreamRegister):
@@ -252,8 +249,7 @@ class GenericStreamRegister(Message, BaseStreamRegister):
     ```
     """
 
-    type: Literal[StreamType.CHAT] | Literal[StreamType.CHARACTER]
-    name: Literal['chat', 'default']
+    type: Literal[StreamType.CHAT, StreamType.CHARACTER, StreamType.AI]
     reg_data: str = Field(max_length=128)
 
     _strip_nulls = c_string_validator('reg_data')
@@ -285,19 +281,19 @@ class GenericStreamRegister(Message, BaseStreamRegister):
 
 class ChatStreamRegister(GenericStreamRegister):
     type: Literal[StreamType.CHAT]
-    name: Literal['chat']
-    reg_data: str = Field(max_length=128)
 
 
 class CharacterStreamRegister(GenericStreamRegister):
     type: Literal[StreamType.CHARACTER]
-    name: Literal['default']
-    reg_data: str = Field(max_length=128)
 
     position: Vector3 = Field(default_factory=Vector3)
     """The position of the character in meters."""
     rotation: float = 0.0
     """The rotation of the character in radians."""
+
+
+class AIStreamRegister(GenericStreamRegister):
+    type: Literal[StreamType.AI]
 
 
 class ActorStreamRegister(Message, BaseStreamRegister):
@@ -370,7 +366,10 @@ class ActorStreamRegister(Message, BaseStreamRegister):
 
 
 StreamRegister = Annotated[
-    ChatStreamRegister | CharacterStreamRegister | ActorStreamRegister,
+    ChatStreamRegister
+    | CharacterStreamRegister
+    | AIStreamRegister
+    | ActorStreamRegister,
     Field(discriminator='type')
 ]
 
@@ -386,9 +385,11 @@ def stream_register_factory(data: bytes) -> StreamRegister:
         return ChatStreamRegister.from_bytes(data)
     elif stream_type is StreamType.CHARACTER:
         return CharacterStreamRegister.from_bytes(data)
+    elif stream_type is StreamType.AI:
+        return AIStreamRegister.from_bytes(data)
     elif stream_type is StreamType.ACTOR:
         return ActorStreamRegister.from_bytes(data)
-    raise ValueError(f'Invalid stream type: {type!r}')
+    raise ValueError(f'Invalid stream type: {stream_type!r}')
 
 
 class CharacterPositionStreamData(Message):
