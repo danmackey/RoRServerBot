@@ -24,9 +24,6 @@ from .user import User
 
 logger = logging.getLogger(__name__)
 
-COMMAND_PREFIX = '>'
-
-
 SAY_MAX_BYTES = 255
 """The most text, in bytes, that the server's `!say` command takes."""
 
@@ -134,7 +131,12 @@ class RoRClient:
             color=client_config.announcements.color,
         )
 
-        self._dispatcher = CommandDispatcher(self, COMMANDS, COMMAND_PREFIX)
+        self._command_prefix = client_config.command_prefix
+        self._dispatcher = CommandDispatcher(
+            self,
+            COMMANDS,
+            self._command_prefix
+        )
 
         self.server.on(RoRClientEvents.FRAME_STEP, self._on_frame_step)
         self.server.on(RoRClientEvents.CHAT, self._on_chat)
@@ -219,7 +221,9 @@ class RoRClient:
 
     @command('prefix', description='Retrieves the command prefix.')
     async def _prefix(self, ctx: CommandContext) -> None:
-        await ctx.reply(f'The prefix for commands is: {COMMAND_PREFIX}')
+        await ctx.reply(
+            f'The prefix for commands is: {self._command_prefix}'
+        )
 
     @command('ping', description='Pings the bot.')
     async def _ping(self, ctx: CommandContext) -> None:

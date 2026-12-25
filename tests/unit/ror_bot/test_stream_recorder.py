@@ -362,6 +362,7 @@ async def test_play_command(
         server=ServerConfig.model_construct(host='127.0.0.1', port=12000),
         user=UserConfig(),
         discord_channel_id=0,
+        command_prefix='>',
     ))
     connection.get_user.return_value.auth_status = AuthStatus.MOD
     client.server = connection

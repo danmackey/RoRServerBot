@@ -121,11 +121,6 @@ def _no_delay(monkeypatch: pytest.MonkeyPatch) -> None:
     Case('>PiNg  ', 'pong', ('ping', []), is_error=False),
     Case('>afk', 'afk', ('afk', []), is_error=False),
     Case('>tell  a   B', 'told', ('tell', ['a', 'B']), is_error=False),
-    # Unknown commands
-    Case('>', 'Invalid command: >'),
-    Case('> ping', 'Invalid command: > ping'),
-    Case('>_-', 'Invalid command: >_-'),
-    Case('>!kick 5 x', 'Invalid command: >!kick 5 x'),
     # Argument counts
     Case('>ping 1', 'Usage: >ping'),
     Case('>AFK 1', 'Usage: >afk'),
@@ -181,6 +176,10 @@ async def test_dispatch(case: Case) -> None:
     pytest.param(99, '>nope', id='unknown user and command'),
     pytest.param(UID, 'ping', id='no prefix'),
     pytest.param(UID, ' >ping', id='prefix later in the line'),
+    pytest.param(UID, '>', id='prefix only'),
+    pytest.param(UID, '> ping', id='space after the prefix'),
+    pytest.param(UID, '>_-', id='unknown command'),
+    pytest.param(UID, '>!kick 5 x', id='server command'),
 ])
 async def test_ignored_lines(uid: int, line: str) -> None:
     client = Client()
@@ -205,6 +204,17 @@ async def test_only_unexpected_errors_log_a_traceback(
     assert record.exc_info[1] is ERRORS['bug']
 
 
+async def test_unknown_commands_are_logged_at_debug(
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    await make_dispatcher(Client()).dispatch(UID, '>_-')
+
+    (record,) = [r for r in caplog.records if "'>_-'" in r.getMessage()]
+    assert record.levelno == logging.DEBUG
+
+
 async def test_player_text_cannot_add_log_lines(
     caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -220,9 +230,9 @@ async def test_player_text_cannot_add_log_lines(
 async def test_prefix_can_have_several_characters() -> None:
     client = Client()
 
-    await make_dispatcher(client, '!!').dispatch(UID, '!!ping 1')
+    await make_dispatcher(client, 'bot:').dispatch(UID, 'bot:ping 1')
 
-    client.send_error_reply.assert_awaited_once_with(UID, 'Usage: !!ping')
+    client.send_error_reply.assert_awaited_once_with(UID, 'Usage: bot:ping')
 
 
 class Chat:
@@ -321,9 +331,9 @@ async def test_failed_commands_start_a_cooldown(chat: Chat, line: str) -> None:
 async def test_unknown_commands_are_not_part_of_a_cooldown(
     chat: Chat
 ) -> None:
-    assert await chat.send('>_-', at=0) == 'Invalid command: >_-'
+    assert await chat.send('>_-', at=0) is None
     assert await chat.send('>ping', at=0) == 'ran'
-    assert await chat.send('>_-', at=1) == 'Invalid command: >_-'
+    assert await chat.send('>_-', at=1) is None
     assert await chat.send('>ping', at=2) == slow_down(3)
 
 

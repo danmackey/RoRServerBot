@@ -41,6 +41,7 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RoRClient:
         server=ServerConfig(host='127.0.0.1', port=12000),
         user=UserConfig(),
         discord_channel_id=0,
+        command_prefix='>',
     ))
     monkeypatch.setattr(client.server, 'send_chat', AsyncMock())
     monkeypatch.setattr(client.server, 'move_bot', AsyncMock())
@@ -122,6 +123,30 @@ async def test_commands(
     send_chat = client.server.send_chat
     assert isinstance(send_chat, AsyncMock)
     send_chat.assert_awaited_once_with(reply.replace('{player}', player))
+
+
+async def test_help_shows_the_configured_prefix(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dispatcher, 'REPLY_DELAY_SEC', 0)
+    client = RoRClient(RoRClientConfig(
+        id='test',
+        enabled=True,
+        server=ServerConfig(host='127.0.0.1', port=12000),
+        user=UserConfig(),
+        discord_channel_id=0,
+        command_prefix='bot:',
+    ))
+    send_chat = AsyncMock()
+    monkeypatch.setattr(client.server, 'send_chat', send_chat)
+    add_player(client, AuthStatus.MOD)
+
+    await client._on_chat(UID, 'bot:help')
+    await client._on_chat(UID, 'bot:help ping')
+
+    (commands,), (ping,) = (call.args for call in send_chat.await_args_list)
+    assert commands.endswith('\nUse bot:help <command> for more info')
+    assert ping == 'Pings the bot.\nUsage: bot:ping'
 
 
 async def test_movebot(client: RoRClient) -> None:

@@ -67,6 +67,11 @@ ror_clients:
     # required.
     discord_channel_id: 0
 
+    # What a chat line has to start with to be a command, in quotes. It
+    # can't be empty, contain spaces, or start with "!", which the server
+    # uses for its own commands.
+    command_prefix: '-'
+
     # Messages that the bot sends to the game chat in turn.
     announcements:
       # Whether to send them. Without any messages, this is always off.
