@@ -337,3 +337,136 @@ async def test_cooldown_ends_when_the_player_leaves(
 
         reply = await server.receive(MessageType.CHAT)
         assert reply.payload == b'pong'
+
+
+@pytest.fixture
+def interval(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
+    """Ends each second of a countdown when it's set, without waiting"""
+    event = asyncio.Event()
+    sleep = asyncio.sleep
+
+    async def wait(delay: float) -> None:
+        if delay == 1:
+            await event.wait()
+        else:
+            await sleep(delay)
+
+    monkeypatch.setattr(asyncio, 'sleep', wait)
+    return event
+
+
+async def start_countdown(server: FakeRoRServer) -> None:
+    """Join as player 8 and a moderator with user id 9, and start a
+    countdown as the player"""
+    moderator = make_player('mod', AuthStatus.MOD)
+    moderator.unique_id = 9
+    await server.send(Frame(MessageType.USER_INFO, make_player().pack(), 8))
+    await server.send(Frame(MessageType.USER_INFO, moderator.pack(), 9))
+    await server.send(Frame(MessageType.CHAT, b'>countdown 2', 8))
+    for expected in (b' started a 2 second countdown!', b'\t2'):
+        reply = await server.receive(MessageType.CHAT)
+        assert reply.payload.endswith(expected)
+
+
+async def ask(server: FakeRoRServer, uid: int, command: bytes) -> bytes:
+    """Send a command and get the next message from the bot"""
+    await server.send(Frame(MessageType.CHAT, command, uid))
+    return (await server.receive(MessageType.CHAT)).payload
+
+
+async def test_one_countdown_at_a_time(
+    server: FakeRoRServer,
+    interval: asyncio.Event
+) -> None:
+    refusal = b'A countdown is already running'
+
+    async with connected(make_client(server)):
+        await start_countdown(server)
+        assert await ask(server, 9, b'>countdown 2') == refusal
+        # Other commands still work.
+        assert await ask(server, 9, b'>ping') == b'pong'
+
+        interval.set()
+        for expected in (b'\t1', b'\tGO!!!'):
+            reply = await server.receive(MessageType.CHAT)
+            assert reply.payload.endswith(expected)
+
+        reply_text = await ask(server, 9, b'>countdown 1')
+        assert reply_text.endswith(b' started a 1 second countdown!')
+
+
+async def test_cancel_countdown(
+    server: FakeRoRServer,
+    interval: asyncio.Event,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    async with connected(make_client(server)):
+        await start_countdown(server)
+        assert await ask(server, 9, b'>cancelcountdown') == (
+            b'Countdown canceled'
+        )
+        interval.set()
+
+        # Any message that the countdown still sent would come first.
+        assert await ask(server, 9, b'>ping') == b'pong'
+        reply_text = await ask(server, 9, b'>countdown 1')
+        assert reply_text.endswith(b' started a 1 second countdown!')
+    assert get_errors(caplog) == []
+
+
+@pytest.mark.parametrize('is_dropped', [True, False], ids=['drop', 'stop'])
+@pytest.mark.usefixtures('interval')
+async def test_countdown_ends_with_the_connection(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    is_dropped: bool
+) -> None:
+    monkeypatch.setattr(dispatcher, 'DEFAULT_COOLDOWN_SEC', 0)
+    client = make_client(server)
+
+    async def run() -> None:
+        async with connected(client):
+            await start_countdown(server)
+            if is_dropped:
+                assert server._writer is not None
+                server._writer.close()
+                await asyncio.Event().wait()
+
+    if is_dropped:
+        with pytest.raises(ExceptionGroup):
+            await run()
+        (error,) = get_errors(caplog)
+        assert 'Server closed the connection' in error
+    else:
+        await run()
+        assert get_errors(caplog) == []
+
+    assert client.server._event_emitter.complete
+
+    # The client can connect again and start a new one.
+    async with connected(client):
+        await start_countdown(server)
+
+
+async def test_countdown_error_is_logged(
+    server: FakeRoRServer,
+    interval: asyncio.Event,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    async with connected(make_client(server)) as client:
+        await start_countdown(server)
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                client.server,
+                'send_chat',
+                AsyncMock(side_effect=[RuntimeError('broken'), None])
+            )
+            interval.set()
+            await client.server._event_emitter.wait_for_complete()
+
+        (error,) = get_errors(caplog)
+        assert error.startswith("[CMD] Error in cmd='countdown'")
+        reply_text = await ask(server, 9, b'>countdown 1')
+        assert reply_text.endswith(b' started a 1 second countdown!')
