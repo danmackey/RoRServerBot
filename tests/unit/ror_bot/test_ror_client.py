@@ -93,8 +93,9 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
     ('>countdown -1', 'NONE', COUNTDOWN_RANGE),
     ('>countdown 11', 'NONE', COUNTDOWN_RANGE),
     ('>countdown 99999999', 'ADMIN', COUNTDOWN_RANGE),
-    ('>countdown', 'NONE', 'Usage: >countdown <seconds>'),
-    ('>countdown x', 'NONE', 'Usage: >countdown <seconds>'),
+    ('>countdown', 'NONE', 'Usage: >countdown <1-10>'),
+    ('>countdown x', 'NONE', 'Usage: >countdown <1-10>'),
+    ('>countdown 5.5', 'NONE', 'Usage: >countdown <1-10>'),
     ('>cancelcountdown', 'NONE', NO_PERMISSION),
     ('>cancelcountdown', 'MOD', 'No countdown is running'),
     ('>cancelcountdown', 'ADMIN', 'No countdown is running'),
@@ -209,6 +210,32 @@ async def test_countdown(
         ]
     expected.append(call.send_chat(f'{Color.GREEN}\tGO!!!'))
     assert events.mock_calls == expected
+
+
+async def test_countdown_right_after_cancel(client: RoRClient) -> None:
+    player = add_player(client, AuthStatus.MOD)
+    send_chat = client.server.send_chat
+    assert isinstance(send_chat, AsyncMock)
+
+    async with asyncio.TaskGroup() as tasks:
+        first = tasks.create_task(client._on_chat(UID, '>countdown 5'))
+        while send_chat.await_count < 2:
+            await asyncio.sleep(0)
+        send_chat.reset_mock()
+
+        # These run before the canceled task gets to clean up.
+        tasks.create_task(client._on_chat(UID, '>cancelcountdown'))
+        second = tasks.create_task(client._on_chat(UID, '>countdown 4'))
+        await asyncio.wait([first])
+        await client._on_chat(UID, '>countdown 3')
+
+        assert send_chat.await_args_list == [
+            call('Countdown canceled'),
+            call(f'{player} started a 4 second countdown!'),
+            call(f'{Color.RED}\t4'),
+            call('A countdown is already running'),
+        ]
+        second.cancel()
 
 
 @pytest.mark.parametrize(('args', 'sid', 'action'), [

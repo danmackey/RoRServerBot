@@ -246,7 +246,7 @@ class RoRClient:
 
     @command(
         'countdown',
-        usage='<seconds>',
+        usage=f'<1-{COUNTDOWN_MAX_SEC}>',
         description=f'Starts a countdown of 1 to {COUNTDOWN_MAX_SEC} seconds.',
         min_args=1,
         max_args=1,
@@ -289,7 +289,9 @@ class RoRClient:
 
             await ctx.reply(f'{Color.GREEN}\tGO!!!')
         finally:
-            self._countdown_task = None
+            # After a cancellation, it can already be the next countdown's.
+            if self._countdown_task is asyncio.current_task():
+                self._countdown_task = None
 
     @command(
         'cancelcountdown',
@@ -301,6 +303,7 @@ class RoRClient:
             raise CommandError('No countdown is running')
 
         self._countdown_task.cancel()
+        self._countdown_task = None
         await ctx.reply('Countdown canceled')
 
     @command(
