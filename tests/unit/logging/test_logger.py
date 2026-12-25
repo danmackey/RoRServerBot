@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+from unittest.mock import patch
 
 from ror_server_bot.logging.logger import get_file_handler
 
@@ -17,7 +18,9 @@ def test_plain_log_file_is_utf8(tmp_path: Path) -> None:
         exc_info=None,
     )
 
-    handler = get_file_handler(tmp_path, 'log')
+    file_handler = logging.FileHandler
+    with patch.object(logging, 'FileHandler', wraps=file_handler) as opened:
+        handler = get_file_handler(tmp_path, 'log')
     try:
         handler.handle(record)
     finally:
@@ -25,5 +28,6 @@ def test_plain_log_file_is_utf8(tmp_path: Path) -> None:
 
     (log_file,) = tmp_path.iterdir()
     assert f'{name} joined' in log_file.read_text(encoding='utf-8')
-    # The default is already UTF-8 on Linux, so check that it isn't used.
-    assert handler.encoding == 'utf-8'
+    # The default can be UTF-8 already, as on Linux, so check that the
+    # encoding was given.
+    assert opened.call_args.kwargs['encoding'] == 'utf-8'
