@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 from unittest.mock import AsyncMock, call, Mock
 
@@ -136,11 +137,21 @@ async def test_movebot(client: RoRClient) -> None:
     )
 
 
+async def test_rotatebot(client: RoRClient) -> None:
+    add_player(client, AuthStatus.NONE)
+
+    await client._on_chat(UID, '>rotatebot 90')
+
+    assert isinstance(client.server.rotate_bot, AsyncMock)
+    client.server.rotate_bot.assert_awaited_once_with(math.radians(90))
+
+
 @pytest.mark.parametrize(('command', 'value', 'reply'), [
     ('getpos', Vector3(x=1, y=2, z=3), POSITION),
     ('getpos', None, 'Could not get your position'),
     ('getrot', None, 'Could not get your rotation'),
     ('getrot', 0, 'Your rotation is: 0.00'),
+    ('getrot', math.pi / 2, 'Your rotation is: 90.00'),
 ])
 async def test_player_position(
     client: RoRClient,
@@ -150,11 +161,13 @@ async def test_player_position(
     reply: str
 ) -> None:
     add_player(client, AuthStatus.NONE)
-    monkeypatch.setattr(client.server, 'get_position', lambda _: value)
-    monkeypatch.setattr(client.server, 'get_rotation', lambda _: value)
+    get_value = Mock(return_value=value)
+    monkeypatch.setattr(client.server, 'get_position', get_value)
+    monkeypatch.setattr(client.server, 'get_rotation', get_value)
 
     await client._on_chat(UID, f'>{command}')
 
+    get_value.assert_called_once_with(UID)
     assert isinstance(client.server.send_chat, AsyncMock)
     client.server.send_chat.assert_awaited_once_with(reply)
 
@@ -163,12 +176,13 @@ async def test_countdown(client: RoRClient) -> None:
     player = add_player(client, AuthStatus.NONE)
 
     await client._on_chat(UID, '>countdown 2')
-    # One step more than the countdown needs, to show that it stops.
-    for _ in range(4):
-        client.server._emit(RoRClientEvents.FRAME_STEP, 1)
-        await client.server._event_emitter.wait_for_complete()
-
     assert isinstance(client.server.send_chat, AsyncMock)
+    # It sends one message a second, and stops after the last one.
+    for sent in (2, 2, 3, 3, 4, 4, 4):
+        client.server._emit(RoRClientEvents.FRAME_STEP, 0.5)
+        await client.server._event_emitter.wait_for_complete()
+        assert client.server.send_chat.await_count == sent
+
     assert client.server.send_chat.await_args_list == [
         call(f'{player} started a 2 second countdown!'),
         call(f'{Color.RED}\t2'),
