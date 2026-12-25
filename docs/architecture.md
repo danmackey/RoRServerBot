@@ -19,7 +19,8 @@ These are outside the goal:
 | Component | Responsibility |
 |---|---|
 | `RoRConnection` | Socket, handshake, reader loop, heartbeat, users, streams, statistics, and the bot's character |
-| `RoRClient` | Chat commands and announcements for one server |
+| `RoRClient` | Chat command handlers and announcements for one server |
+| `CommandRegistry` | Finds the `@command(...)` methods of `RoRClient`, with their usage, permission, and argument limits |
 | `CommandDispatcher` | Checks cooldowns, permissions, and arguments, calls the command's handler, and answers errors |
 | `StreamRecorder` | Recording and playback |
 | `ror_bot/models/` | Packets, message structs, and stream data |
@@ -29,7 +30,7 @@ These are outside the goal:
 
 ## Target structure
 
-The event emitter stays. `RoRConnection` splits by responsibility, and both dispatch mechanisms become registries.
+The event emitter stays. `RoRConnection` splits by responsibility, and its packet handlers move to a registry, as the chat commands have.
 
 | Component | Responsibility | Replaces |
 |---|---|---|
@@ -38,7 +39,6 @@ The event emitter stays. `RoRConnection` splits by responsibility, and both disp
 | `RoRConnection` | Handshake, packet handlers, and events | The rest of `RoRConnection` |
 | `BotCharacter` | Position, rotation, and heartbeat | Three copies of the position packet code |
 | Packet handler registry | `@handles(MessageType.X)` on methods | The empty packet subclasses, the tagged union, and the standard library's `singledispatchmethod` |
-| Command registry | `@command(...)` with usage, permission, and argument limits | The `singledispatchmethod` in `utils.py` and the checks repeated in each handler |
 | `ClientSupervisor` | Reconnecting with backoff, one per server | The retry loop in `RoRClient` |
 | `StreamRecorder` | Recording and playback | The same class, repaired |
 | `DiscordBridge` | Chat relay and Discord commands | `Discord_Layer` and `Main` in the legacy bot |
