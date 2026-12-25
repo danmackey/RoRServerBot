@@ -519,6 +519,7 @@ async def test_drop_that_two_tasks_notice_is_logged_once(
     connection: RoRConnection,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    *,
     reader_error: ConnectionError,
     is_reader_first: bool,
     cause: str | None
