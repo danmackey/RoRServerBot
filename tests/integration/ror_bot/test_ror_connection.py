@@ -526,6 +526,8 @@ async def test_own_registrations_keep_position_and_rotation(
 
         assert connection.position == position
         assert connection.rotation == 0.75
+        # Moving the bot isn't walking.
+        assert connection.get_user(BOT_UID).stats.meters_walked == 0
         for stream in streams:
             sid = stream.origin_stream_id
             assert connection.get_stream(BOT_UID, sid) is stream
