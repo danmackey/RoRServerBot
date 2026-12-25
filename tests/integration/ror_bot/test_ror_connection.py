@@ -1094,7 +1094,8 @@ async def test_attempt_after_failed_handshake_starts_fresh(
 @pytest.mark.parametrize('text', [
     'x' * RORNET_MAX_PAYLOAD_LENGTH,
     'x' * (RORNET_MAX_PAYLOAD_LENGTH + 1),
-    '€' * RORNET_MAX_PAYLOAD_LENGTH,
+    # The limit is inside a character.
+    'é' * RORNET_MAX_PAYLOAD_LENGTH,
 ])
 async def test_chat_fits_the_protocol(
     server: FakeRoRServer,
@@ -1106,7 +1107,8 @@ async def test_chat_fits_the_protocol(
         await connection.send_chat(text)
         frame = await server.receive(MessageType.CHAT)
 
-    assert len(frame.payload) == RORNET_MAX_PAYLOAD_LENGTH
+    size = len(frame.payload)
+    assert RORNET_MAX_PAYLOAD_LENGTH - 1 <= size <= RORNET_MAX_PAYLOAD_LENGTH
     assert text.startswith(frame.payload.decode())
     is_cut = len(text.encode()) > RORNET_MAX_PAYLOAD_LENGTH
     assert ('Cut a message' in caplog.text) == is_cut
