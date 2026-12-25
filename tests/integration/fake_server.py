@@ -176,21 +176,10 @@ class FakeRoRServer:
 async def connected[T](
     bot: AbstractAsyncContextManager[T]
 ) -> AsyncIterator[T]:
-    """Enter a connection or client, and tolerate the error when it leaves
+    """Enter a connection or client, with a time limit for the whole block
 
-    The server's answer to `USER_LEAVE` makes the bot raise a
-    `ConnectionError`. Errors before the bot leaves are raised as usual.
-    Remove that part when #24 makes leaving clean.
-
-    The time limit covers the whole block. Without it, a handshake or an
-    exit that breaks would hang the run instead of failing the test.
+    Without the limit, a handshake or an exit that breaks would hang the run
+    instead of failing the test.
     """
-    is_leaving = False
-    try:
-        async with asyncio.timeout(_CONNECTED_TIMEOUT), bot as entered:
-            yield entered
-            is_leaving = True
-    except ExceptionGroup as group:
-        _, other_errors = group.split(ConnectionError)
-        if not is_leaving or other_errors is not None:
-            raise
+    async with asyncio.timeout(_CONNECTED_TIMEOUT), bot as entered:
+        yield entered
