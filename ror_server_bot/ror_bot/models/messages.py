@@ -1,10 +1,10 @@
 import logging
 import re
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Annotated, Any, ClassVar, Literal, Self
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ror_server_bot import RORNET_VERSION
 from ror_server_bot.logging import pformat
@@ -171,6 +171,9 @@ class UserInfo(Message):
     ```
     """
 
+    # A validation error would otherwise show the token or the password.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     unique_id: int = Field(default=0, ge=0)
     """The unique id of the user (set by the server)."""
     auth_status: AuthStatus
@@ -194,6 +197,15 @@ class UserInfo(Message):
     """The requested session type (e.g. "normal" "bot" "rcon")"""
     session_options: str = Field(max_length=128)
     """Reserved for future options."""
+
+    def __repr_args__(self) -> Iterable[tuple[str | None, Any]]:
+        """Redact the secrets in every string form, including `pformat`
+        and the models that hold a user info. An empty value is shown."""
+        for name, value in super().__repr_args__():
+            if name in ('user_token', 'server_password') and value:
+                yield name, '<redacted>'
+            else:
+                yield name, value
 
     @property
     def user_color(self) -> str:

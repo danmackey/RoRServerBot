@@ -68,7 +68,7 @@ from .models import (
     WrongVersionLegacyPacket,
     WrongVersionPacket,
 )
-from .models.packets import BasePacket
+from .models.packets import BasePacket, UserInfoPayloadPacket
 from .user import StreamNotFoundError, User
 
 logger = logging.getLogger(__name__)
@@ -550,7 +550,8 @@ class RoRConnection:
 
             payload = await self.__read(size)
 
-            logger.debug('[RECV] %s', payload)
+            if not isinstance(packet, UserInfoPayloadPacket):
+                logger.debug('[RECV] %s', payload)
 
             packet.payload = payload
 
@@ -682,7 +683,7 @@ class RoRConnection:
         async with self._writer_lock:
             if packet.size != len(packet.payload):
                 raise ValueError(
-                    f'Packet size mismatch: data={packet.payload!r} '
+                    f'Packet size mismatch: payload={len(packet.payload)} '
                     f'packet={packet}'
                 )
 
@@ -690,7 +691,8 @@ class RoRConnection:
 
             data = packet.pack()
 
-            logger.debug('[SEND] %s', data)
+            if not isinstance(packet, UserInfoPayloadPacket):
+                logger.debug('[SEND] %s', data)
 
             self._writer.write(data)
             await self._writer.drain()

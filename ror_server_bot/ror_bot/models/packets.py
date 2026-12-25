@@ -39,11 +39,18 @@ class BasePacket(Message):
         ) + self.payload
 
 
+class UserInfoPayloadPacket(BasePacket):
+    """A packet whose payload is a `UserInfo`. The payload holds a user
+    token and a password hash, so never log it."""
+
+    payload: bytes = Field(default=b'', repr=False)
+
+
 class HelloPacket(BasePacket):
     type: Literal[MessageType.HELLO]
 
 
-class WelcomePacket(BasePacket):
+class WelcomePacket(UserInfoPayloadPacket):
     type: Literal[MessageType.WELCOME]
 
 
@@ -71,7 +78,7 @@ class ServerSettingsPacket(BasePacket):
     type: Literal[MessageType.SERVER_SETTINGS]
 
 
-class UserInfoPacket(BasePacket):
+class UserInfoPacket(UserInfoPayloadPacket):
     type: Literal[MessageType.USER_INFO]
 
 
@@ -87,7 +94,7 @@ class GameCmdPacket(BasePacket):
     type: Literal[MessageType.GAME_CMD]
 
 
-class UserJoinPacket(BasePacket):
+class UserJoinPacket(UserInfoPayloadPacket):
     type: Literal[MessageType.USER_JOIN]
 
 
