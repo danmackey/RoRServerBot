@@ -1,6 +1,7 @@
 """How the reader loop reads messages and handles rejections"""
 
 import asyncio
+import logging
 import struct
 
 import pytest
@@ -170,3 +171,36 @@ async def test_failed_reply_ends_connection(
 
     with pytest.raises(ConnectionResetError, match='Connection lost'):
         await read_until_error(connection)
+
+
+@pytest.mark.parametrize(('message_type', 'level', 'reason'), [
+    pytest.param(9999, logging.WARNING, 'unknown', id='unknown'),
+    pytest.param(
+        MessageType.SERVER_VERSION,
+        logging.DEBUG,
+        'unhandled',
+        id='unhandled'
+    ),
+])
+async def test_packet_without_handler_is_logged(
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture,
+    message_type: int,
+    level: int,
+    reason: str,
+) -> None:
+    caplog.set_level(logging.DEBUG, 'ror_server_bot')
+    connection._reader.feed_data(
+        struct.pack('<IiII', message_type, PLAYER_UID, 3, 2) + b'hi'
+    )
+
+    with pytest.raises(ConnectionError, match='Server closed the connection'):
+        await read_until_error(connection)
+
+    assert [
+        (record.levelno, record.message) for record in caplog.records
+        if record.message.startswith('[PCKT]')
+    ] == [(
+        level,
+        f'[PCKT] Skipped {reason} type={int(message_type)} uid=8 sid=3 size=2'
+    )]

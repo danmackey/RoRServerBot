@@ -19,8 +19,14 @@ def handles[THandler: PacketHandler](
     finds it.
 
     :param message_types: The message types that the method handles.
+    :raises TypeError: If the method already has a `@handles`.
     """
     def decorator(func: THandler) -> THandler:
+        if hasattr(func, _TYPES_ATTRIBUTE):
+            raise TypeError(
+                f'{func!r} already handles packets. Give one `@handles` all '
+                'of its types'
+            )
         setattr(func, _TYPES_ATTRIBUTE, message_types)
         return func
 

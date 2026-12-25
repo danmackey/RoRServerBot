@@ -41,6 +41,13 @@ def test_duplicate_type_is_an_error() -> None:
         get_packet_handlers(Owner)
 
 
+def test_second_decorator_is_an_error() -> None:
+    with pytest.raises(TypeError, match='already handles packets'):
+        @handles(MessageType.CHAT)
+        @handles(MessageType.PRIVATE_CHAT)
+        async def on_chat(self: object, packet: Packet) -> None: ...
+
+
 def test_only_unused_types_have_no_handler() -> None:
     """A handler that isn't found would only show in the log"""
     assert set(MessageType) - set(get_packet_handlers(RoRConnection)) == {
