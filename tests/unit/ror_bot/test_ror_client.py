@@ -9,9 +9,15 @@ from ror_server_bot import __version__, RORNET_MAX_PAYLOAD_LENGTH
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import dispatcher, RoRClient, stream_recorder
 from ror_server_bot.ror_bot.chat import cut_text
-from ror_server_bot.ror_bot.enums import AuthStatus, Color, StreamType
+from ror_server_bot.ror_bot.enums import (
+    ActorStreamStatus,
+    AuthStatus,
+    Color,
+    StreamType,
+)
 from ror_server_bot.ror_bot.events import ChatEvent, FrameStepEvent
 from ror_server_bot.ror_bot.models import (
+    ActorStreamRegister,
     CharacterStreamRegister,
     ChatStreamRegister,
     UserInfo,
@@ -188,9 +194,9 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
     ('>record', 'MOD', RECORD_USAGE),
     ('>record x', 'MOD', RECORD_USAGE),
     ('>record play', 'MOD', RECORD_USAGE),
-    ('>record stop', 'MOD', 'ERROR-NO_RECORDINGS_FOR_USER-8'),
+    ('>record stop 12', 'MOD', 'ERROR-NO_RECORDINGS_FOR_USER-8'),
     ('>record stop x', 'MOD', RECORD_USAGE),
-    ('>record start 99', 'MOD', 'Something went wrong with >record'),
+    ('>record start 99', 'MOD', 'Could not find that stream'),
     ('>playback play', 'NONE', NO_PERMISSION),
     ('>playback play', 'ADMIN', 'ERROR-NO_RECORDING_FOUND'),
     ('>playback x', 'MOD', PLAYBACK_USAGE),
@@ -321,6 +327,49 @@ async def test_player_position(
 
     assert isinstance(client.server.send_chat, AsyncMock)
     client.server.send_chat.assert_awaited_once_with(reply)
+
+
+@pytest.mark.parametrize(('command', 'reply'), [
+    ('getpos', 'Could not get your position'),
+    ('getrot', 'Could not get your rotation'),
+    ('record start', 'Could not find your current stream'),
+    ('record stop', 'Could not find your current stream'),
+    ('record start 5', 'Could not find that stream'),
+])
+async def test_no_current_stream(
+    client: RoRClient,
+    caplog: pytest.LogCaptureFixture,
+    command: str,
+    reply: str
+) -> None:
+    add_player(client, AuthStatus.MOD)
+
+    await client._on_chat(ChatEvent(UID, f'>{command}'))
+
+    assert isinstance(client.server.send_chat, AsyncMock)
+    client.server.send_chat.assert_awaited_once_with(reply)
+    assert not [
+        record for record in caplog.records if record.levelname == 'ERROR'
+    ]
+
+
+@pytest.mark.parametrize('command', ['getpos', 'getrot', 'record start'])
+async def test_passenger_of_a_driver_who_left(
+    client: RoRClient,
+    caplog: pytest.LogCaptureFixture,
+    command: str
+) -> None:
+    add_player(client, AuthStatus.MOD)
+    client.server.users[UID].set_current_stream(UID + 1, 12)
+
+    await client._on_chat(ChatEvent(UID, f'>{command}'))
+
+    assert isinstance(client.server.send_chat, AsyncMock)
+    [reply] = client.server.send_chat.await_args_list
+    assert reply.args[0].startswith('Could not ')
+    assert not [
+        record for record in caplog.records if record.levelname == 'ERROR'
+    ]
 
 
 async def test_getpos_of_a_stream(client: RoRClient) -> None:
@@ -470,6 +519,59 @@ async def test_record(
     client.server.send_chat.assert_awaited_once_with(
         f'{action} recording uid=8 sid={sid}'
     )
+
+
+@pytest.mark.parametrize(('args', 'is_own'), [
+    ('', False),
+    (' 12', True),
+])
+async def test_passenger_records_the_drivers_vehicle(
+    client: RoRClient,
+    args: str,
+    is_own: bool
+) -> None:
+    driver_uid = UID + 1
+    add_player(client, AuthStatus.MOD)
+    users = client.server.users
+    users.add(
+        users[UID].info.model_copy(update={'unique_id': driver_uid})
+    )
+    # The passenger has a vehicle with the same stream id.
+    for uid in UID, driver_uid:
+        users[uid].add_stream(ActorStreamRegister(
+            type=StreamType.ACTOR,
+            status=ActorStreamStatus.UNKNOWN,
+            origin_source_id=uid,
+            origin_stream_id=12,
+            name='a.truck',
+            buffer_size=0,
+            timestamp=0,
+            skin='',
+            section_config='',
+        ))
+    users[UID].set_current_stream(driver_uid, 12)
+    owner = UID if is_own else driver_uid
+
+    await client._on_chat(ChatEvent(UID, f'>record start{args}'))
+
+    [(uid, recordings)] = client.stream_recorder.recordings.items()
+    assert uid == owner
+    assert recordings[12].user.unique_id == owner
+    assert recordings[12].stream is users[owner].get_stream(12).register
+    assert isinstance(client.server.send_chat, AsyncMock)
+    client.server.send_chat.assert_awaited_once_with(
+        f'Started recording uid={owner} sid=12'
+    )
+
+    for subcommand in 'stop', 'pause', 'resume':
+        await client._on_chat(ChatEvent(UID, f'>record {subcommand} 13'))
+        client.server.send_chat.assert_awaited_with(
+            f'ERROR-NO_RECORDINGS_FOR_{'STREAM-13' if is_own else 'USER-8'}'
+        )
+
+    recordings[12].frames.append(b'frame')
+    await client._on_chat(ChatEvent(UID, f'>record stop{args}'))
+    assert not client.stream_recorder.recordings
 
 
 @pytest.mark.parametrize(('args', 'expected'), [

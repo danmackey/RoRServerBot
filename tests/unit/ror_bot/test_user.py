@@ -147,6 +147,25 @@ def test_add_stream_sets_actor_type(
     assert stream.actor_type is actor_type
 
 
+def test_deleting_the_current_stream_forgets_it(user: User) -> None:
+    user.add_stream(make_actor('a.truck'))
+    user.set_current_stream(user.unique_id, ACTOR_SID)
+    user.delete_stream(CHAT_SID)
+    assert user.current_stream is not None
+
+    user.delete_stream(ACTOR_SID)
+    assert user.current_stream is None
+
+
+def test_deleting_a_stream_keeps_another_users_vehicle(user: User) -> None:
+    user.add_stream(make_actor('a.truck'))
+    user.set_current_stream(user.unique_id + 1, ACTOR_SID)
+
+    # The driver's vehicle has the same stream id.
+    user.delete_stream(ACTOR_SID)
+    assert user.current_stream is not None
+
+
 def test_delete_unknown_stream(user: User) -> None:
     with pytest.raises(StreamNotFoundError):
         user.delete_stream(ACTOR_SID)

@@ -99,4 +99,17 @@ An actor stream's name is the truck filename. It can have a bundle prefix, in th
 
 A filename can start with a prefix from the mod repository: 40 hex digits and then `-` or `_`, or a short id such as `b6b0UID-`. Any other hyphen is part of the name, as in `semi-truck.truck`. The game ignores the case of the extension, and it also loads `.machine` files, which have no `ActorType`.
 
-A player's current stream can belong to someone else. A passenger's stream points at the driver's vehicle, so look it up by both user id and stream id.
+## Current stream
+
+Players send three commands as data of their character stream:
+
+| Command | When | Meaning |
+|---|---|---|
+| `POSITION` | About 10 times per second on foot, and never in a vehicle | The player is on foot |
+| `ATTACH` | Once, when they get into a vehicle as the driver or a passenger | `source_id` is the uid of the player who spawned the vehicle, and `stream_id` is the vehicle's stream. The game never sets `position`, so ignore it |
+| `DETACH` | Once, when they get out, or when the vehicle they're in is removed | The player is on foot. It has no fields |
+
+- A player's current stream can belong to someone else. A passenger's stream points at the driver's vehicle, so look it up by both user id and stream id, with `UserRegistry.get_current_stream`.
+- The vehicle can be missing: it isn't registered yet, or its owner removed it or left and the passenger's `DETACH` hasn't arrived.
+- Players send the data of every vehicle that they spawned, also the parked ones. Vehicle data therefore doesn't show where its owner is.
+- The server doesn't repeat an `ATTACH` for users who join later. If a player was already in a vehicle when the bot joined, the bot takes the first vehicle of theirs that sends data as the current stream, until they get in or out. A passenger who has no vehicle of their own has no current stream until then.
