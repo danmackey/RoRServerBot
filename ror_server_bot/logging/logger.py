@@ -62,7 +62,7 @@ def get_log_handler(
     """
     log_file = path / f'ror_server_bot-{dt_fmt()}.log'
 
-    file_handler = logging.FileHandler(log_file)
+    file_handler = logging.FileHandler(log_file, encoding='utf-8')
     file_handler.setFormatter(formatter)
 
     return file_handler

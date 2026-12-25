@@ -102,7 +102,7 @@ async def test_reason_is_logged_before_exit(
     # Any other crash would exit with an error too, so check the reason.
     address = f'{config_server.host}:{config_server.port}'
     (log_file,) = (tmp_path / 'logs').iterdir()
-    for text in (output.decode(), log_file.read_text()):
+    for text in (output.decode(), log_file.read_text(encoding='utf-8')):
         (error,) = (line for line in text.splitlines() if '| ERROR |' in line)
         assert error.endswith(expected.format(address=address))
     assert process.returncode == 1
