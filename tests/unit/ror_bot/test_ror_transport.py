@@ -246,6 +246,22 @@ async def test_secrets_are_not_logged(
     assert 'hunter2' not in caplog.text
 
 
+async def test_other_payloads_are_logged(
+    transport: RoRTransport,
+    reader: asyncio.StreamReader,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, 'ror_server_bot')
+    packet = make_chat(b'hello')
+    reader.feed_data(packet.pack())
+
+    await transport.send(packet)
+    await read_until_closed(transport, reader)
+
+    assert f'[SEND] {packet.pack()!r}' in caplog.messages
+    assert "[RECV] b'hello'" in caplog.messages
+
+
 async def test_close(transport: RoRTransport, writer: Mock) -> None:
     transport.close()
     writer.close.assert_called_once_with()
