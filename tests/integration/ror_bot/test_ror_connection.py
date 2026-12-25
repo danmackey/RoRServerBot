@@ -9,8 +9,16 @@ import pytest
 
 from ror_server_bot import RORNET_MAX_PAYLOAD_LENGTH
 from ror_server_bot.ror_bot import RoRClientEvents
-from ror_server_bot.ror_bot.enums import AuthStatus, MessageType, StreamType
+from ror_server_bot.ror_bot.enums import (
+    ActorStreamStatus,
+    AuthStatus,
+    MessageType,
+    StreamType,
+)
 from ror_server_bot.ror_bot.models import (
+    ActorStreamData,
+    ActorStreamRegister,
+    CharacterAttachStreamData,
     CharacterPositionStreamData,
     stream_register_factory,
     StreamRegister,
@@ -1114,3 +1122,174 @@ async def test_chat_fits_the_protocol(
     assert text.startswith(frame.payload.decode())
     is_cut = len(text.encode()) > RORNET_MAX_PAYLOAD_LENGTH
     assert ('Cut a message' in caplog.text) == is_cut
+
+
+async def test_handlers_emit_events(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    events: list[tuple[RoRClientEvents, tuple[object, ...]]] = []
+
+    def record(event: RoRClientEvents) -> None:
+        connection.on(event, lambda *args: events.append((event, args)))
+
+    actor = pack_stream(StreamType.ACTOR, 'agorao.truck', sid=12)
+    position = struct.pack('<i3fff10s', 1, 1.5, 2.5, 3.5, 0.75, 0.0, b'Walk')
+    attach = struct.pack('<iiii', 2, PLAYER_UID, 12, 0)
+    truck = struct.pack(
+        '<ifffifffII3f',
+        *(1, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0, 0, 4.5, 5.5, 6.5)
+    )
+
+    async with connected(connection):
+        for event in RoRClientEvents:
+            if event is not RoRClientEvents.FRAME_STEP:
+                record(event)
+        await send_player(server)
+        for frame in (
+            Frame(MessageType.STREAM_REGISTER, actor, PLAYER_UID, 12),
+            Frame(MessageType.STREAM_REGISTER_RESULT, actor, PLAYER_UID, 12),
+            Frame(MessageType.STREAM_DATA, position, PLAYER_UID, 11),
+            Frame(MessageType.STREAM_DATA, attach, PLAYER_UID, 11),
+            Frame(MessageType.STREAM_DATA, truck, PLAYER_UID, 12),
+        ):
+            await server.send(frame)
+        await expect_chat(server, chats)
+
+        user = connection.get_user(PLAYER_UID)
+        character = connection.get_stream(PLAYER_UID, CHARACTER_SID)
+        vehicle = connection.get_stream(PLAYER_UID, 12)
+        assert connection.get_current_stream(PLAYER_UID) is vehicle
+        assert connection.get_position(PLAYER_UID, CHARACTER_SID) == Vector3(
+            x=1.5,
+            y=2.5,
+            z=3.5
+        )
+        assert connection.get_rotation(PLAYER_UID, CHARACTER_SID) == 0.75
+        assert connection.get_position(PLAYER_UID, 12) == Vector3(
+            x=4.5,
+            y=5.5,
+            z=6.5
+        )
+
+        for frame in (
+            Frame(MessageType.STREAM_UNREGISTER, b'', PLAYER_UID, 12),
+            Frame(MessageType.USER_LEAVE, b'bye', PLAYER_UID),
+            Frame(MessageType.USER_JOIN, user.info.pack(), PLAYER_UID),
+        ):
+            await server.send(frame)
+        await expect_chat(server, chats)
+
+        # The bot tells the player that it accepts the vehicle.
+        reply = await server.receive(MessageType.STREAM_REGISTER_RESULT)
+        assert (reply.source, reply.stream_id) == (BOT_UID, 12)
+        assert ActorStreamRegister.from_bytes(reply.payload).status is (
+            ActorStreamStatus.SUCCESS
+        )
+
+    assert get_problems(caplog) == []
+    result = events[3][1][1]
+    assert isinstance(result, ActorStreamRegister)
+    assert result.origin_stream_id == 12
+    assert events == [
+        (RoRClientEvents.USER_INFO, (PLAYER_UID, user.info)),
+        (RoRClientEvents.STREAM_REGISTER, (PLAYER_UID, character)),
+        (RoRClientEvents.STREAM_REGISTER, (PLAYER_UID, vehicle)),
+        (RoRClientEvents.STREAM_REGISTER_RESULT, (PLAYER_UID, result)),
+        (
+            RoRClientEvents.STREAM_DATA,
+            (
+                PLAYER_UID,
+                character,
+                CharacterPositionStreamData.from_bytes(position)
+            )
+        ),
+        (
+            RoRClientEvents.STREAM_DATA,
+            (
+                PLAYER_UID,
+                character,
+                CharacterAttachStreamData.from_bytes(attach)
+            )
+        ),
+        (
+            RoRClientEvents.STREAM_DATA,
+            (PLAYER_UID, vehicle, ActorStreamData.from_bytes(truck))
+        ),
+        (RoRClientEvents.CHAT, (PLAYER_UID, 'hello')),
+        (RoRClientEvents.STREAM_UNREGISTER, (PLAYER_UID, 12)),
+        (RoRClientEvents.USER_LEAVE, (PLAYER_UID, user)),
+        (RoRClientEvents.USER_JOIN, (PLAYER_UID, user.info)),
+        (RoRClientEvents.CHAT, (PLAYER_UID, 'hello')),
+    ]
+
+
+@pytest.mark.parametrize('frame', [
+    pytest.param(frame, id=MessageType(frame.type).name)
+    for frame in (
+        Frame(MessageType.USER_JOIN, b'', BOT_UID),
+        Frame(MessageType.CHAT, b'mine', BOT_UID),
+        Frame(MessageType.PRIVATE_CHAT, b'mine', BOT_UID),
+        Frame(MessageType.GAME_CMD, b'mine', BOT_UID),
+        Frame(MessageType.STREAM_REGISTER, b'', BOT_UID, 10),
+        Frame(MessageType.STREAM_DATA, b'', BOT_UID, CHARACTER_SID),
+    )
+])
+async def test_own_messages_are_ignored(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    caplog: pytest.LogCaptureFixture,
+    frame: Frame
+) -> None:
+    events: list[tuple[object, ...]] = []
+
+    async with connected(connection):
+        for event in RoRClientEvents:
+            if event not in (RoRClientEvents.CHAT, RoRClientEvents.FRAME_STEP):
+                connection.on(event, lambda *args: events.append(args))
+        await server.send(frame)
+        # This also checks that no other chat message came first.
+        await expect_chat(server, chats)
+
+    assert events == []
+    assert get_problems(caplog) == []
+
+
+async def test_sent_frames(
+    server: FakeRoRServer,
+    connection: RoRConnection
+) -> None:
+    data = CharacterPositionStreamData.from_bytes(
+        struct.pack('<i3fff10s', 1, 1.5, 2.5, 3.5, 0.75, 0.0, b'Walk')
+    )
+
+    async with connected(connection):
+        await connection.send_chat('hi')
+        await connection.send_private_chat(PLAYER_UID, 'hi')
+        await connection.send_game_cmd('cmd')
+        await connection.send_stream_data(CHARACTER_SID, data)
+        await connection.unregister_stream(CHARACTER_SID)
+
+        for frame in (
+            Frame(MessageType.HELLO, b'RoRnet_2.45', 0, 10),
+            Frame(MessageType.CHAT, b'hi', BOT_UID, 10),
+            Frame(
+                MessageType.PRIVATE_CHAT,
+                struct.pack('<I8000s', PLAYER_UID, b'hi'),
+                BOT_UID,
+                10
+            ),
+            Frame(MessageType.GAME_CMD, b'cmd', BOT_UID, 0),
+            Frame(MessageType.STREAM_DATA, data.pack(), BOT_UID, 11),
+            Frame(MessageType.STREAM_UNREGISTER, b'', BOT_UID, 11),
+        ):
+            assert await server.receive(MessageType(frame.type)) == frame
+
+        user_info = await server.receive(MessageType.USER_INFO)
+        assert (user_info.source, user_info.stream_id) == (0, 10)
+
+    leave = await server.receive(MessageType.USER_LEAVE)
+    assert leave == Frame(MessageType.USER_LEAVE, b'', BOT_UID, 12)

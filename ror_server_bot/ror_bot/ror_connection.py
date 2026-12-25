@@ -7,7 +7,6 @@ import struct
 import time
 from collections.abc import Callable
 from datetime import datetime
-from functools import singledispatchmethod
 from itertools import chain
 from types import TracebackType
 from typing import Any, overload
@@ -35,47 +34,22 @@ from .models import (
     ActorStreamData,
     ActorStreamRegister,
     AIStreamRegister,
-    BannedPacket,
     CharacterAttachStreamData,
     CharacterPositionStreamData,
     CharacterStreamRegister,
-    ChatPacket,
     ChatStreamRegister,
-    GameCmdPacket,
     GlobalStats,
-    HelloPacket,
-    MasterServerInfoPacket,
-    NetQualityPacket,
-    NoRankPacket,
     Packet,
-    packet_factory,
-    PrivateChatPacket,
-    ServerFullPacket,
     ServerInfo,
-    ServerSettingsPacket,
-    ServerVersionPacket,
     stream_data_factory,
     stream_register_factory,
     StreamData,
-    StreamDataDiscardablePacket,
-    StreamDataPacket,
     StreamRegister,
-    StreamRegisterPacket,
-    StreamRegisterResultPacket,
-    StreamUnregisterPacket,
-    UnknownPacket,
     UserInfo,
-    UserInfoPacket,
-    UserJoinPacket,
-    UserLeavePacket,
     Vector3,
-    WelcomePacket,
-    WrongPasswordPacket,
-    WrongVersionLegacyPacket,
-    WrongVersionPacket,
 )
 from .models.messages import pack_text_struct
-from .models.packets import BasePacket, UserInfoPayloadPacket
+from .packet_handlers import get_packet_handlers, handles
 from .user import StreamNotFoundError, User
 
 logger = logging.getLogger(__name__)
@@ -92,11 +66,6 @@ def hash_password(password: str) -> str:
     :return: The hashed password.
     """
     return hashlib.sha1(password.encode()).hexdigest().upper()  # noqa: S324
-
-
-class UnexpectedMessageError(Exception):
-    """An error that occurs when a header with an unexpected message is
-    received."""
 
 
 class ConnectionRejectedError(ConnectionError):
@@ -394,13 +363,9 @@ class RoRConnection:
 
         try:
             with contextlib.suppress(OSError):
-                await self._send(
-                    UserLeavePacket(
-                        type=MessageType.USER_LEAVE,
-                        source=self.unique_id,
-                        stream_id=self._stream_id,
-                        size=0,
-                    )
+                await self.send(
+                    MessageType.USER_LEAVE,
+                    stream_id=self._stream_id
                 )
         finally:
             self._is_connected = False
@@ -445,39 +410,30 @@ class RoRConnection:
         self._server_info = None
 
         await self.__send_and_wait(
-            HelloPacket(
-                type=MessageType.HELLO,
-                source=0,  # we do not have a unique id yet
-                stream_id=self._stream_id,
-                size=len(RORNET_VERSION),
-                payload=RORNET_VERSION.encode()
-            ),
+            MessageType.HELLO,
+            RORNET_VERSION.encode(),
             reply_type=MessageType.HELLO
         )
 
     async def __send_welcome(self) -> None:
         logger.info('Sending User Info: %s', self._user_info)
 
-        payload = self._user_info.pack()
         await self.__send_and_wait(
-            UserInfoPacket(
-                type=MessageType.USER_INFO,
-                source=self.unique_id,
-                stream_id=self._stream_id,
-                size=len(payload),
-                payload=payload
-            ),
+            MessageType.USER_INFO,
+            self._user_info.pack(),
             reply_type=MessageType.WELCOME
         )
 
     async def __send_and_wait(
         self,
-        packet: Packet,
+        message_type: MessageType,
+        payload: bytes,
         reply_type: MessageType
     ) -> None:
         """Send a handshake packet and wait until its reply is handled.
 
-        :param packet: The packet to send.
+        :param message_type: The type of the packet to send.
+        :param payload: The payload of the packet to send.
         :param reply_type: The type of the reply that accepts the client.
         :raises ConnectionRejectedError: If the server rejects the
         client.
@@ -487,7 +443,11 @@ class RoRConnection:
         self._pending_replies[reply_type] = reply
         try:
             async with asyncio.timeout(self._handshake_timeout):
-                await self._send(packet)
+                await self.send(
+                    message_type,
+                    payload,
+                    stream_id=self._stream_id
+                )
                 await reply
         except BaseException as exc:
             # If the reader failed later, such as when the server closes the
@@ -495,7 +455,7 @@ class RoRConnection:
             self._reader_task.cancel()
             if isinstance(exc, TimeoutError):
                 raise ConnectionError(
-                    f'Server did not reply to {packet.type.name} within '
+                    f'Server did not reply to {message_type.name} within '
                     f'{self._handshake_timeout} seconds'
                 ) from exc
             raise
@@ -566,8 +526,8 @@ class RoRConnection:
         :raises ConnectionError: If the server closes the connection,
         rejects the client, or sends an oversized message.
         """
-        header_format = BasePacket.STRUCT_FORMAT
-        header_size = BasePacket.calc_size()
+        header_format = Packet.HEADER_FORMAT
+        header_size = struct.calcsize(header_format)
         while True:
             header = await self.__read(header_size)
 
@@ -584,14 +544,12 @@ class RoRConnection:
                     f'size={size} max={RORNET_MAX_MESSAGE_LENGTH}'
                 )
 
-            packet = packet_factory(message_type, source, stream_id, size)
-
             payload = await self.__read(size)
 
-            if not isinstance(packet, UserInfoPayloadPacket):
-                logger.debug('[RECV] %s', payload)
+            packet = Packet(message_type, source, stream_id, payload)
 
-            packet.payload = payload
+            if not packet.has_secrets:
+                logger.debug('[RECV] %s', payload)
 
             await self.__handle_packet(packet)
 
@@ -599,15 +557,29 @@ class RoRConnection:
             # would hold up the heartbeat and the event listeners.
             await asyncio.sleep(0)
 
-    async def __handle_packet(self, packet: Packet | UnknownPacket) -> None:
-        """Parse a packet, and skip it if that fails.
+    async def __handle_packet(self, packet: Packet) -> None:
+        """Call the handler of a packet, and skip the packet if that fails.
 
-        :param packet: The packet to parse.
+        :param packet: The packet to handle.
         :raises ConnectionError: If the server rejects or disconnects
         the client, or the connection fails.
         """
+        handler = _PACKET_HANDLERS.get(packet.type)
+        if handler is None:
+            is_known = packet.type in MessageType
+            logger.log(
+                logging.DEBUG if is_known else logging.WARNING,
+                '[PCKT] Skipped %s type=%d uid=%d sid=%d size=%d',
+                'unhandled' if is_known else 'unknown',
+                packet.type,
+                packet.source,
+                packet.stream_id,
+                len(packet.payload)
+            )
+            return
+
         try:
-            await self._parse_packet(packet)
+            await handler(self, packet)
         except ConnectionError:
             raise
         except (UserNotFoundError, StreamNotFoundError) as exc:
@@ -626,7 +598,7 @@ class RoRConnection:
                 packet.type,
                 packet.source,
                 packet.stream_id,
-                packet.size
+                len(packet.payload)
             )
 
     async def __read(self, size: int) -> bytes:
@@ -662,11 +634,7 @@ class RoRConnection:
             animation_mode=CharacterAnimation.IDLE_SWAY,
         )
 
-        header = StreamDataPacket(
-            type=MessageType.STREAM_DATA,
-            source=self.unique_id,
-            stream_id=self.character_sid,
-        )
+        stream_id = self.character_sid
 
         logger.info(
             'Sending character stream data every %f seconds.',
@@ -687,12 +655,7 @@ class RoRConnection:
 
                 delta = 0.0
 
-                payload = stream.pack()
-
-                header.size = len(payload)
-                header.payload = payload
-
-                await self._send(header)
+                await self.send_stream_data(stream_id, stream)
 
             await asyncio.sleep(0.1)
 
@@ -711,101 +674,74 @@ class RoRConnection:
 
             await asyncio.sleep(0.01)
 
-    async def _send(self, packet: Packet) -> None:
-        """Sends a message to the server.
+    async def send(
+        self,
+        message_type: MessageType,
+        payload: bytes = b'',
+        *,
+        stream_id: int
+    ) -> None:
+        """Sends a message to the server as the client.
 
-        :param header: The packet of the message.
+        :param message_type: The type of the message.
+        :param payload: The payload of the message, defaults to b''.
+        :param stream_id: The id of the stream that the message is for.
+        """
+        await self._send(
+            Packet(message_type, self.unique_id, stream_id, payload)
+        )
+
+    async def _send(self, packet: Packet) -> None:
+        """Sends a packet to the server.
+
+        :param packet: The packet to send.
         """
         async with self._writer_lock:
-            if packet.size != len(packet.payload):
-                raise ValueError(
-                    f'Packet size mismatch: actual={len(packet.payload)} '
-                    f'packet={packet}'
-                )
-
             logger.debug('[SEND] %s', packet)
 
             data = packet.pack()
 
-            if not isinstance(packet, UserInfoPayloadPacket):
+            if not packet.has_secrets:
                 logger.debug('[SEND] %s', data)
 
             self._writer.write(data)
             await self._writer.drain()
 
-    @singledispatchmethod
-    async def _parse_packet(self, packet: Packet | UnknownPacket) -> None:
-        """Parses a packet from the server.
-
-        :param packet: The packet to parse.
-        """
-        raise NotImplementedError(f'No parse method for packet {packet.type}')
-
-    @_parse_packet.register
-    async def _(self, packet: UnknownPacket) -> None:
-        logger.warning(
-            '[PCKT] Skipped unknown type=%d uid=%d sid=%d size=%d',
-            packet.type,
-            packet.source,
-            packet.stream_id,
-            packet.size
-        )
-
-    @_parse_packet.register
-    async def _(
-        self,
-        packet: (
-            ServerVersionPacket
-            | ServerSettingsPacket
-            | MasterServerInfoPacket
-            | StreamDataDiscardablePacket
-        ),
-    ) -> None:
-        """Ignore packets that the bot has no use for. The server sends
-        discardable stream data to clients as `STREAM_DATA`."""
-
-    @_parse_packet.register
-    async def _(self, packet: HelloPacket) -> None:
+    @handles(MessageType.HELLO)
+    async def _on_hello(self, packet: Packet) -> None:
         self._server_info = ServerInfo.from_bytes(packet.payload)
         logger.info('Received Server Info: %s', self._server_info)
         self.__accept(MessageType.HELLO)
 
-    @_parse_packet.register
-    async def _(
-        self,
-        packet: (
-            WelcomePacket
-            | ServerFullPacket
-            | WrongPasswordPacket
-            | WrongVersionPacket
-            | WrongVersionLegacyPacket
-            | BannedPacket
-            | NoRankPacket
-        ),
-    ) -> None:
-        match packet.type:
-            case MessageType.WELCOME:
-                self._user_info = UserInfo.from_bytes(packet.payload)
-                logger.info('Received User Info: %s', self._user_info)
-                self.add_user(self._user_info)
-                self.__accept(MessageType.WELCOME)
-            case MessageType.SERVER_FULL:
-                self.__reject('Server is full')
-            case MessageType.WRONG_PASSWORD:
-                self.__reject('Wrong password')
-            case MessageType.WRONG_VERSION | MessageType.WRONG_VERSION_LEGACY:
-                self.__reject('Wrong version')
-            case MessageType.BANNED:
-                self.__reject('RoR Client is banned')
-            case MessageType.NO_RANK:
-                self.__reject('Server requires a ranked user token')
-            case _:
-                raise UnexpectedMessageError(
-                    f'Unexpected message: {packet.type}'
-                )
+    @handles(MessageType.WELCOME)
+    async def _on_welcome(self, packet: Packet) -> None:
+        self._user_info = UserInfo.from_bytes(packet.payload)
+        logger.info('Received User Info: %s', self._user_info)
+        self.add_user(self._user_info)
+        self.__accept(MessageType.WELCOME)
 
-    @_parse_packet.register
-    async def _(self, packet: NetQualityPacket) -> None:
+    @handles(MessageType.SERVER_FULL)
+    async def _on_server_full(self, _: Packet) -> None:
+        self.__reject('Server is full')
+
+    @handles(MessageType.WRONG_PASSWORD)
+    async def _on_wrong_password(self, _: Packet) -> None:
+        self.__reject('Wrong password')
+
+    @handles(MessageType.WRONG_VERSION, MessageType.WRONG_VERSION_LEGACY)
+    async def _on_wrong_version(self, _: Packet) -> None:
+        self.__reject('Wrong version')
+
+    @handles(MessageType.BANNED)
+    async def _on_banned(self, _: Packet) -> None:
+        self.__reject('RoR Client is banned')
+
+    @handles(MessageType.NO_RANK)
+    async def _on_no_rank(self, _: Packet) -> None:
+        self.__reject('Server requires a ranked user token')
+
+    @handles(MessageType.NET_QUALITY)
+    async def _on_net_quality(self, packet: Packet) -> None:
         prev_nq = self._net_quality
 
         curr_nq, *_ = struct.unpack('<i', packet.payload)
@@ -831,8 +767,8 @@ class RoRConnection:
         if net_quality_changed:
             self._emit(RoRClientEvents.NET_QUALITY, curr_nq)
 
-    @_parse_packet.register
-    async def _(self, packet: UserJoinPacket) -> None:
+    @handles(MessageType.USER_JOIN)
+    async def _on_user_join(self, packet: Packet) -> None:
         if packet.source == self.unique_id:
             return
 
@@ -848,8 +784,8 @@ class RoRConnection:
 
         self._emit(RoRClientEvents.USER_JOIN, packet.source, user_info)
 
-    @_parse_packet.register
-    async def _(self, packet: UserInfoPacket) -> None:
+    @handles(MessageType.USER_INFO)
+    async def _on_user_info(self, packet: Packet) -> None:
         user_info = UserInfo.from_bytes(packet.payload)
 
         self.update_user(user_info)
@@ -862,8 +798,8 @@ class RoRConnection:
 
         self._emit(RoRClientEvents.USER_INFO, packet.source, user_info)
 
-    @_parse_packet.register
-    async def _(self, packet: UserLeavePacket) -> None:
+    @handles(MessageType.USER_LEAVE)
+    async def _on_user_leave(self, packet: Packet) -> None:
         # The server cuts long reasons, which can split a character.
         reason = packet.payload.decode(errors='replace')
 
@@ -886,14 +822,14 @@ class RoRConnection:
 
         self._emit(RoRClientEvents.USER_LEAVE, packet.source, user)
 
-    @_parse_packet.register
-    async def _(self, packet: ChatPacket | PrivateChatPacket) -> None:
+    @handles(MessageType.CHAT, MessageType.PRIVATE_CHAT)
+    async def _on_chat(self, packet: Packet) -> None:
         message = packet.payload.split(b'\x00', 1)[0].decode()
 
         if packet.source != self.unique_id:
             logger.info(
                 '[%s] from_uid=%d message=%r',
-                'CHAT' if isinstance(packet, ChatPacket) else 'PRIV',
+                'CHAT' if packet.type == MessageType.CHAT else 'PRIV',
                 packet.source,
                 message
             )
@@ -901,13 +837,13 @@ class RoRConnection:
         if message and packet.source != self.unique_id:
             event = (
                 RoRClientEvents.CHAT
-                if isinstance(packet, ChatPacket)
+                if packet.type == MessageType.CHAT
                 else RoRClientEvents.PRIVATE_CHAT
             )
             self._emit(event, packet.source, message)
 
-    @_parse_packet.register
-    async def _(self, packet: GameCmdPacket) -> None:
+    @handles(MessageType.GAME_CMD)
+    async def _on_game_cmd(self, packet: Packet) -> None:
         if packet.source == self.unique_id:
             return
 
@@ -922,8 +858,8 @@ class RoRConnection:
         if game_cmd:
             self._emit(RoRClientEvents.GAME_CMD, packet.source, game_cmd)
 
-    @_parse_packet.register
-    async def _(self, packet: StreamRegisterPacket) -> None:
+    @handles(MessageType.STREAM_REGISTER)
+    async def _on_stream_register(self, packet: Packet) -> None:
         # The server sends the bot's own registrations back. The bot already
         # has these streams, and their position and rotation.
         if packet.source == self.unique_id:
@@ -956,8 +892,8 @@ class RoRConnection:
 
         self._emit(RoRClientEvents.STREAM_REGISTER, packet.source, stream)
 
-    @_parse_packet.register
-    async def _(self, packet: StreamRegisterResultPacket) -> None:
+    @handles(MessageType.STREAM_REGISTER_RESULT)
+    async def _on_stream_register_result(self, packet: Packet) -> None:
         stream = stream_register_factory(packet.payload)
 
         logger.info(
@@ -974,8 +910,8 @@ class RoRConnection:
             stream
         )
 
-    @_parse_packet.register
-    async def _(self, packet: StreamDataPacket) -> None:
+    @handles(MessageType.STREAM_DATA)
+    async def _on_stream_data(self, packet: Packet) -> None:
         if packet.source == self.unique_id:
             return
 
@@ -1032,8 +968,8 @@ class RoRConnection:
             stream_data
         )
 
-    @_parse_packet.register
-    async def _(self, packet: StreamUnregisterPacket) -> None:
+    @handles(MessageType.STREAM_UNREGISTER)
+    async def _on_stream_unregister(self, packet: Packet) -> None:
         if len(packet.payload) != 0:
             raise ValueError('Stream unregister packet has data')
 
@@ -1155,15 +1091,10 @@ class RoRConnection:
         if isinstance(stream, ActorStreamRegister):
             stream.timestamp = -1
 
-        payload = stream.pack()
-        await self._send(
-            StreamRegisterPacket(
-                type=MessageType.STREAM_REGISTER,
-                source=stream.origin_source_id,
-                stream_id=stream.origin_stream_id,
-                size=len(payload),
-                payload=payload
-            )
+        await self.send(
+            MessageType.STREAM_REGISTER,
+            stream.pack(),
+            stream_id=stream.origin_stream_id
         )
 
         self.add_stream(stream)
@@ -1176,12 +1107,7 @@ class RoRConnection:
 
         :param stream_id: The stream id of the stream to unregister.
         """
-        await self._send(StreamUnregisterPacket(
-            type=MessageType.STREAM_UNREGISTER,
-            source=self.unique_id,
-            stream_id=stream_id,
-            size=0,
-        ))
+        await self.send(MessageType.STREAM_UNREGISTER, stream_id=stream_id)
 
     async def reply_to_actor_stream_register(
         self,
@@ -1195,14 +1121,11 @@ class RoRConnection:
         :param status: The status to reply with.
         """
         stream.status = status
-        payload = stream.pack()
-        await self._send(StreamRegisterResultPacket(
-            type=MessageType.STREAM_REGISTER_RESULT,
-            source=self.unique_id,
-            stream_id=stream.origin_stream_id,
-            size=len(payload),
-            payload=payload
-        ))
+        await self.send(
+            MessageType.STREAM_REGISTER_RESULT,
+            stream.pack(),
+            stream_id=stream.origin_stream_id
+        )
 
     async def send_stream_data(
         self,
@@ -1214,14 +1137,11 @@ class RoRConnection:
         :param sid: The stream id of the stream to send data to.
         :param stream_data: The stream data to send.
         """
-        payload = stream_data.pack()
-        await self._send(StreamDataPacket(
-            type=MessageType.STREAM_DATA,
-            source=self.unique_id,
-            stream_id=sid,
-            size=len(payload),
-            payload=payload,
-        ))
+        await self.send(
+            MessageType.STREAM_DATA,
+            stream_data.pack(),
+            stream_id=sid
+        )
 
     async def send_actor_stream_data(
         self,
@@ -1254,14 +1174,11 @@ class RoRConnection:
         if cut_message != message:
             logger.warning('[CHAT] Cut a message that is too long')
 
-        payload = cut_message.encode()
-        await self._send(ChatPacket(
-            type=MessageType.CHAT,
-            source=self.unique_id,
-            stream_id=self.get_chat_sid(self.unique_id),
-            size=len(payload),
-            payload=payload
-        ))
+        await self.send(
+            MessageType.CHAT,
+            cut_message.encode(),
+            stream_id=self.chat_sid
+        )
 
     async def send_private_chat(self, uid: int, message: str) -> None:
         """Sends a private message to a user.
@@ -1272,14 +1189,11 @@ class RoRConnection:
         """
         logger.info('[PRIV] to_uid=%d message=%r', uid, message)
 
-        payload = pack_text_struct('<I8000s', uid, message)
-        await self._send(PrivateChatPacket(
-            type=MessageType.PRIVATE_CHAT,
-            source=self.unique_id,
-            stream_id=self.get_chat_sid(self.unique_id),
-            size=len(payload),
-            payload=payload
-        ))
+        await self.send(
+            MessageType.PRIVATE_CHAT,
+            pack_text_struct('<I8000s', uid, message),
+            stream_id=self.chat_sid
+        )
 
     async def send_game_cmd(self, command: str) -> None:
         """Sends a game command (Angelscript) to the server.
@@ -1288,14 +1202,7 @@ class RoRConnection:
         """
         logger.debug('[GCMD] [SEND] game_cmd=%r', command)
 
-        payload = command.encode()
-        await self._send(GameCmdPacket(
-            type=MessageType.GAME_CMD,
-            source=self.unique_id,
-            stream_id=0,
-            size=len(payload),
-            payload=payload
-        ))
+        await self.send(MessageType.GAME_CMD, command.encode(), stream_id=0)
 
     async def move_bot(self, position: Vector3) -> None:
         """Moves the bot to a new position.
@@ -1350,13 +1257,11 @@ class RoRConnection:
         stream.position = position
         stream.rotation = rotation
 
-        await self._send(StreamDataPacket(
-            type=MessageType.STREAM_DATA,
-            source=self.unique_id,
-            stream_id=self.character_sid,
-            size=len(payload),
-            payload=payload
-        ))
+        await self.send(
+            MessageType.STREAM_DATA,
+            payload,
+            stream_id=self.character_sid
+        )
 
     def get_uid_by_username(self, username: str) -> int | None:
         """Gets the uid of the user by their username.
@@ -1646,3 +1551,6 @@ class RoRConnection:
         :return: The authentication status of the user.
         """
         return self.get_user(uid).auth_status
+
+
+_PACKET_HANDLERS = get_packet_handlers(RoRConnection)

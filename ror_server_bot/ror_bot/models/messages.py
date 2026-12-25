@@ -129,7 +129,7 @@ class Message(BaseModel):
             for wire_type in field.metadata
             if isinstance(wire_type, WireType)
         }
-        # A subclass can also declare the format itself, as `BasePacket` does.
+        # A subclass can also declare the format itself.
         if formats:
             cls.STRUCT_FORMAT = '<' + ''.join(formats.values())
             cls.WIRE_FIELDS = tuple(formats)

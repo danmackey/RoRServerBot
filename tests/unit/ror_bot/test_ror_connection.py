@@ -1,13 +1,13 @@
 """How the reader loop reads messages and handles rejections"""
 
 import asyncio
+import logging
 import struct
 
 import pytest
 
 from ror_server_bot.ror_bot import RoRClientEvents
 from ror_server_bot.ror_bot.enums import MessageType, StreamType
-from ror_server_bot.ror_bot.models import UserInfoPacket
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 
 PLAYER_UID = 8
@@ -173,18 +173,34 @@ async def test_failed_reply_ends_connection(
         await read_until_error(connection)
 
 
-async def test_size_mismatch_error_hides_payload(
-    connection: RoRConnection
+@pytest.mark.parametrize(('message_type', 'level', 'reason'), [
+    pytest.param(9999, logging.WARNING, 'unknown', id='unknown'),
+    pytest.param(
+        MessageType.SERVER_VERSION,
+        logging.DEBUG,
+        'unhandled',
+        id='unhandled'
+    ),
+])
+async def test_packet_without_handler_is_logged(
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture,
+    message_type: int,
+    level: int,
+    reason: str,
 ) -> None:
-    connection._writer_lock = asyncio.Lock()
-    packet = UserInfoPacket(
-        type=MessageType.USER_INFO,
-        source=0,
-        stream_id=0,
-        size=1,
-        payload=b'SECRET',
+    caplog.set_level(logging.DEBUG, 'ror_server_bot')
+    connection._reader.feed_data(
+        struct.pack('<IiII', message_type, PLAYER_UID, 3, 2) + b'hi'
     )
 
-    with pytest.raises(ValueError, match='actual=6') as exc_info:
-        await connection._send(packet)
-    assert 'SECRET' not in str(exc_info.value)
+    with pytest.raises(ConnectionError, match='Server closed the connection'):
+        await read_until_error(connection)
+
+    assert [
+        (record.levelno, record.message) for record in caplog.records
+        if record.message.startswith('[PCKT]')
+    ] == [(
+        level,
+        f'[PCKT] Skipped {reason} type={int(message_type)} uid=8 sid=3 size=2'
+    )]
