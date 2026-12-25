@@ -1,0 +1,231 @@
+import logging
+from typing import NamedTuple
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from ror_server_bot.ror_bot import dispatcher as dispatcher_module
+from ror_server_bot.ror_bot.commands import (
+    command,
+    CommandContext,
+    CommandError,
+    CommandRegistry,
+    InvalidArgumentsError,
+)
+from ror_server_bot.ror_bot.dispatcher import CommandDispatcher
+from ror_server_bot.ror_bot.enums import AuthStatus
+from ror_server_bot.ror_bot.ror_connection import SERVER_UID, UserNotFoundError
+from ror_server_bot.ror_bot.stream_recorder import StreamRecordingError
+from ror_server_bot.ror_bot.user import User
+
+UID = 8
+STAFF = AuthStatus.MOD | AuthStatus.ADMIN
+
+ERRORS = {
+    'arguments': InvalidArgumentsError(),
+    'value': ValueError('bad'),
+    'command': CommandError('Not now'),
+    'recording': StreamRecordingError('ERROR-NO_RECORDING_FOUND'),
+    'bug': KeyError('oops'),
+}
+
+
+class Client:
+    """Records the calls of its handlers and the replies"""
+
+    def __init__(self, auth: AuthStatus = AuthStatus.NONE) -> None:
+        self.calls: list[tuple[str, list[str]]] = []
+        self.send_chat = AsyncMock()
+        self.send_error_reply = AsyncMock()
+        self.user = Mock(spec=User, unique_id=UID, auth_status=auth)
+        self.server = Mock()
+        self.server.get_user.side_effect = self._get_user
+
+    def _get_user(self, uid: int) -> User:
+        if uid != UID:
+            raise UserNotFoundError(uid)
+        return self.user
+
+    @command('ping', description='Pings the bot.')
+    async def _ping(self, ctx: CommandContext) -> None:
+        self.calls.append((ctx.name, ctx.args))
+        await ctx.reply('pong')
+
+    @command('brb', aliases=('AFK',), description='Sets your status.')
+    async def _status(self, ctx: CommandContext) -> None:
+        self.calls.append((ctx.name, ctx.args))
+        await ctx.reply(ctx.name)
+
+    @command(
+        'record',
+        usage='<start|stop> [sid]',
+        description='Manages recordings.',
+        requires=STAFF,
+        min_args=1,
+        max_args=2,
+    )
+    async def _record(self, ctx: CommandContext) -> None:
+        self.calls.append((ctx.name, ctx.args))
+        await ctx.reply('recording')
+
+    @command('tell', description='', min_args=1, max_args=None)
+    async def _tell(self, ctx: CommandContext) -> None:
+        self.calls.append((ctx.name, ctx.args))
+        await ctx.reply('told')
+
+    @command('fail', usage='<how>', description='', max_args=1)
+    async def _fail(self, ctx: CommandContext) -> None:
+        self.calls.append((ctx.name, ctx.args))
+        raise ERRORS[ctx.args[0]]
+
+
+REGISTRY = CommandRegistry(Client)
+
+NO_PERMISSION = 'You do not have permission to do that'
+RECORD_USAGE = 'Usage: >record <start|stop> [sid]'
+
+
+class Case(NamedTuple):
+    line: str
+    reply: str
+    call: tuple[str, list[str]] | None = None
+    """The name and arguments that the handler gets, if it is called."""
+    auth: AuthStatus = AuthStatus.NONE
+    is_error: bool = True
+
+
+def make_dispatcher(client: Client, prefix: str = '>') -> CommandDispatcher:
+    """A dispatcher for the commands of the stub client"""
+    return CommandDispatcher(client, REGISTRY, prefix)  # type: ignore[arg-type]
+
+
+@pytest.fixture(autouse=True)
+def _no_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dispatcher_module, 'REPLY_DELAY_SEC', 0)
+
+
+@pytest.mark.parametrize('case', [
+    # Parsing
+    Case('>ping', 'pong', ('ping', []), is_error=False),
+    Case('>PiNg  ', 'pong', ('ping', []), is_error=False),
+    Case('>afk', 'afk', ('afk', []), is_error=False),
+    Case('>tell  a   B', 'told', ('tell', ['a', 'B']), is_error=False),
+    # Unknown commands
+    Case('>', 'Invalid command: >'),
+    Case('> ping', 'Invalid command: > ping'),
+    Case('>_-', 'Invalid command: >_-'),
+    Case('>!kick 5 x', 'Invalid command: >!kick 5 x'),
+    # Argument counts
+    Case('>ping 1', 'Usage: >ping'),
+    Case('>AFK 1', 'Usage: >afk'),
+    Case('>tell', 'Usage: >tell'),
+    Case('>record', RECORD_USAGE, auth=AuthStatus.MOD),
+    Case('>record a b c', RECORD_USAGE, auth=AuthStatus.MOD),
+    # Permissions, which come before the argument count
+    Case('>record start', NO_PERMISSION),
+    Case('>record', NO_PERMISSION),
+    Case('>record start', NO_PERMISSION, auth=AuthStatus.RANKED),
+    Case(
+        '>record start',
+        'recording',
+        ('record', ['start']),
+        auth=AuthStatus.MOD,
+        is_error=False
+    ),
+    Case(
+        '>record start 5',
+        'recording',
+        ('record', ['start', '5']),
+        auth=AuthStatus.ADMIN | AuthStatus.RANKED,
+        is_error=False
+    ),
+    # Errors in a handler
+    Case('>fail arguments', 'Usage: >fail <how>', ('fail', ['arguments'])),
+    Case('>fail value', 'Usage: >fail <how>', ('fail', ['value'])),
+    Case('>fail command', 'Not now', ('fail', ['command'])),
+    Case(
+        '>fail recording',
+        'ERROR-NO_RECORDING_FOUND',
+        ('fail', ['recording'])
+    ),
+    Case('>fail bug', 'Something went wrong with >fail', ('fail', ['bug'])),
+], ids=lambda case: f'{case.line} {case.auth.auth_str}'.strip())
+async def test_dispatch(case: Case) -> None:
+    client = Client(case.auth)
+
+    await make_dispatcher(client).dispatch(UID, case.line)
+
+    assert client.calls == ([] if case.call is None else [case.call])
+    if case.is_error:
+        client.send_error_reply.assert_awaited_once_with(UID, case.reply)
+        client.send_chat.assert_not_awaited()
+    else:
+        client.send_chat.assert_awaited_once_with(case.reply)
+        client.send_error_reply.assert_not_awaited()
+
+
+@pytest.mark.parametrize(('uid', 'line'), [
+    pytest.param(SERVER_UID, '>ping', id='server'),
+    pytest.param(99, '>ping', id='unknown user'),
+    pytest.param(99, '>nope', id='unknown user and command'),
+    pytest.param(UID, 'ping', id='no prefix'),
+    pytest.param(UID, ' >ping', id='prefix later in the line'),
+])
+async def test_ignored_lines(uid: int, line: str) -> None:
+    client = Client()
+
+    await make_dispatcher(client).dispatch(uid, line)
+
+    assert client.calls == []
+    client.send_chat.assert_not_awaited()
+    client.send_error_reply.assert_not_awaited()
+
+
+async def test_only_unexpected_errors_log_a_traceback(
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    dispatcher = make_dispatcher(Client())
+
+    for error in ERRORS:
+        await dispatcher.dispatch(UID, f'>fail {error}')
+
+    (record,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert record.exc_info is not None
+    assert record.exc_info[1] is ERRORS['bug']
+
+
+async def test_prefix_can_have_several_characters() -> None:
+    client = Client()
+
+    await make_dispatcher(client, '!!').dispatch(UID, '!!ping 1')
+
+    client.send_error_reply.assert_awaited_once_with(UID, 'Usage: !!ping')
+
+
+@pytest.mark.parametrize(('auth', 'names'), [
+    (AuthStatus.NONE, 'ping, brb, AFK, tell, fail'),
+    (AuthStatus.MOD, 'ping, brb, AFK, record, tell, fail'),
+])
+def test_help_lists_allowed_commands(auth: AuthStatus, names: str) -> None:
+    client = Client(auth)
+
+    assert make_dispatcher(client).get_help(client.user) == (
+        f'Available commands: {names}\n'
+        'Use >help <command> for more info'
+    )
+
+
+@pytest.mark.parametrize(('name', 'expected'), [
+    ('Ping', 'Pings the bot.\nUsage: >ping'),
+    ('afk', 'Sets your status.\nUsage: >afk'),
+    ('record', f'Manages recordings.\n{RECORD_USAGE}'),
+])
+def test_help_for_a_command(name: str, expected: str) -> None:
+    client = Client()
+    assert make_dispatcher(client).get_help(client.user, name) == expected
+
+
+def test_help_for_an_unknown_command() -> None:
+    client = Client()
+    with pytest.raises(CommandError, match=r'^Invalid command: !kick$'):
+        make_dispatcher(client).get_help(client.user, '!kick')

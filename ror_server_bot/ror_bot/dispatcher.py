@@ -1,0 +1,154 @@
+"""Runs the chat commands that players send."""
+
+import asyncio
+import logging
+from typing import TYPE_CHECKING
+
+from .commands import (
+    CommandContext,
+    CommandError,
+    CommandRegistry,
+    CommandSpec,
+    InvalidArgumentsError,
+)
+from .ror_connection import SERVER_UID, UserNotFoundError
+from .user import User
+
+if TYPE_CHECKING:
+    from .ror_client import RoRClient
+
+logger = logging.getLogger(__name__)
+
+REPLY_DELAY_SEC = 0.2
+"""How long to wait before running a command, to give the impression that
+the bot is typing the response."""
+
+
+def _is_allowed(user: User, spec: CommandSpec) -> bool:
+    # `NONE` means everyone, but `has_any` is never true for it.
+    return not spec.requires or user.auth_status.has_any(spec.requires)
+
+
+def _accepts_count(spec: CommandSpec, count: int) -> bool:
+    return (
+        count >= spec.min_args
+        and (spec.max_args is None or count <= spec.max_args)
+    )
+
+
+class CommandDispatcher:
+    def __init__(
+        self,
+        client: 'RoRClient',
+        registry: CommandRegistry,
+        prefix: str
+    ) -> None:
+        """Create a dispatcher, the only caller of command handlers.
+
+        :param client: The client that runs the commands and sends the
+        replies.
+        :param registry: The commands of the client's class.
+        :param prefix: The text that a chat line has to start with to be a
+        command.
+        """
+        self._client = client
+        self._registry = registry
+        self._prefix = prefix
+
+    async def dispatch(self, uid: int, message: str) -> None:
+        """Run a chat line if it is a command. Each error is answered with
+        one reply.
+
+        :param uid: The uid of the sender. The server and unknown users
+        can't run commands.
+        :param message: The chat line.
+        """
+        if uid == SERVER_UID or not message.startswith(self._prefix):
+            return
+
+        await asyncio.sleep(REPLY_DELAY_SEC)
+
+        try:
+            user = self._client.server.get_user(uid)
+        except UserNotFoundError:
+            logger.debug('[CMD] Ignored unknown uid=%d %r', uid, message)
+            return
+
+        try:
+            await self._run(user, message)
+        except CommandError as exc:
+            logger.info('[CMD] Refused uid=%d %r: %s', uid, message, exc)
+            await self._client.send_error_reply(uid, str(exc))
+
+    async def _run(self, user: User, message: str) -> None:
+        """Check a command and call its handler.
+
+        :param user: The player who called the command.
+        :param message: The chat line, with the prefix.
+        :raises CommandError: With the reply for the player, if the command
+        fails for any reason.
+        """
+        line = message.removeprefix(self._prefix)
+        # A space after the prefix means that it isn't a command.
+        name, *args = line.split() if line[:1].strip() else ['']
+
+        spec = self._registry.get(name)
+        if spec is None:
+            raise CommandError(f'Invalid command: {message}')
+
+        name = name.lower()
+        logger.info('[CMD] uid=%d cmd=%r args=%s', user.unique_id, name, args)
+
+        if not _is_allowed(user, spec):
+            raise CommandError('You do not have permission to do that')
+
+        if not _accepts_count(spec, len(args)):
+            raise CommandError(self._get_usage(spec, name))
+
+        ctx = CommandContext(
+            client=self._client,
+            user=user,
+            name=name,
+            args=args,
+        )
+        try:
+            await spec.handler(self._client, ctx)
+        except CommandError:
+            raise
+        except (InvalidArgumentsError, ValueError) as exc:
+            logger.info('[CMD] Invalid arguments: %r', exc)
+            raise CommandError(self._get_usage(spec, name)) from exc
+        except Exception as exc:
+            logger.exception('[CMD] Error in cmd=%r args=%s', name, args)
+            raise CommandError(
+                f'Something went wrong with {self._prefix}{name}'
+            ) from exc
+
+    def _get_usage(self, spec: CommandSpec, name: str) -> str:
+        return f'Usage: {self._prefix}{name} {spec.usage}'.rstrip()
+
+    def get_help(self, user: User, name: str | None = None) -> str:
+        """Get the text that explains the commands.
+
+        :param user: The player who asks. The list has only the commands
+        that this player can run.
+        :param name: The name or alias of the command to explain, or `None`
+        to list all of them.
+        :raises CommandError: If there is no command with that name.
+        """
+        if name is None:
+            names = [
+                name
+                for spec in self._registry if _is_allowed(user, spec)
+                for name in spec.names
+            ]
+            return (
+                f'Available commands: {', '.join(names)}\n'
+                f'Use {self._prefix}help <command> for more info'
+            )
+
+        spec = self._registry.get(name)
+        if spec is None:
+            raise CommandError(f'Invalid command: {name}')
+
+        return f'{spec.description}\n{self._get_usage(spec, name.lower())}'

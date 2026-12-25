@@ -9,9 +9,17 @@ from ror_server_bot import __version__
 from ror_server_bot.config import RoRClientConfig
 from ror_server_bot.utils import singledispatchmethod
 
+from .commands import (
+    command,
+    CommandContext,
+    CommandHandler,
+    CommandRegistry,
+    InvalidArgumentsError,
+)
+from .dispatcher import CommandDispatcher
 from .enums import AuthStatus, Color, RoRClientEvents
 from .models import Vector3
-from .ror_connection import ConnectionRejectedError, RoRConnection, SERVER_UID
+from .ror_connection import ConnectionRejectedError, RoRConnection
 from .stream_recorder import StreamRecorder
 
 logger = logging.getLogger(__name__)
@@ -19,13 +27,15 @@ logger = logging.getLogger(__name__)
 COMMAND_PREFIX = '>'
 
 
-class InvalidArgumentsError(Exception):
-    """Raised when a command is called with invalid arguments."""
+SAY_MAX_BYTES = 255
+"""The most text that the server's `!say` command takes. The server cuts
+longer text, and a first word over this size overflows a buffer in it."""
+
+STAFF = AuthStatus.MOD | AuthStatus.ADMIN
 
 
 class Command(StrEnum):
-    """Enum of commands that can be executed by the bot."""
-    HELP = auto()
+    """Enum of commands that `RoRClient._execute_command` runs."""
     PREFIX = auto()
     PING = auto()
     BRB = auto()
@@ -110,6 +120,38 @@ class AnnouncementsHandler:
             return None
 
 
+def _legacy_command(
+    name: str,
+    *,
+    description: str,
+    usage: str = '',
+    aliases: tuple[str, ...] = (),
+    requires: AuthStatus = AuthStatus.NONE,
+    min_args: int = 0,
+    max_args: int = 0,
+) -> CommandHandler:
+    """Declare a command that `RoRClient._execute_command` still runs. This
+    goes away when #32 moves the last of them to `@command` handlers."""
+    @command(
+        name,
+        description=description,
+        usage=usage,
+        aliases=aliases,
+        requires=requires,
+        min_args=min_args,
+        max_args=max_args,
+    )
+    async def handler(client: 'RoRClient', ctx: CommandContext) -> None:
+        await client._execute_command(
+            Command(ctx.name),
+            ctx.user.unique_id,
+            *ctx.args,
+            help=False
+        )
+
+    return handler
+
+
 class RoRClient:
     def __init__(self, client_config: RoRClientConfig) -> None:
         """Create a new RoRClient.
@@ -135,6 +177,8 @@ class RoRClient:
             messages=client_config.announcements.messages,
             color=client_config.announcements.color,
         )
+
+        self._dispatcher = CommandDispatcher(self, COMMANDS, COMMAND_PREFIX)
 
         self.server.on(RoRClientEvents.FRAME_STEP, self._on_frame_step)
         self.server.on(RoRClientEvents.CHAT, self._on_chat)
@@ -202,38 +246,84 @@ class RoRClient:
             await self.server.send_chat(message)
 
     async def _on_chat(self, uid: int, msg: str) -> None:
-        if uid != SERVER_UID and msg.startswith(COMMAND_PREFIX):
-            await self._perform_command(uid, msg)
+        await self._dispatcher.dispatch(uid, msg)
 
-    async def _perform_command(self, uid: int, msg: str) -> None:
-        try:
-            cmd, *args = msg[len(COMMAND_PREFIX):].split(' ')
-            command = Command(cmd)
-        except ValueError as exc:
-            logger.warning(exc)
-            await self.send_chat(f'Invalid command: {msg}')
-            return
+    @command(
+        'help',
+        usage='[command]',
+        description='Lists the commands, or shows help for a command.',
+        max_args=1,
+    )
+    async def _help(self, ctx: CommandContext) -> None:
+        await ctx.reply(self._dispatcher.get_help(ctx.user, *ctx.args))
 
-        logger.info('[CMD] uid=%d cmd=%r args=%s', uid, command, args)
-
-        # Wait a bit before executing the command to give the
-        # impression that the bot is typing the response.
-        await asyncio.sleep(0.2)
-
-        try:
-            await self._execute_command(command, uid, *args, help=False)
-        except InvalidArgumentsError:
-            await self.send_chat(
-                f'Invalid arguments for command: {command.value}\n'
-                f'Use {COMMAND_PREFIX}help {command.value} for more info'
-            )
-        except Exception as exc:
-            logger.error(
-                'Error executing command: %r',
-                exc,
-                exc_info=True,
-                stacklevel=2
-            )
+    _prefix = _legacy_command(
+        'prefix',
+        description='Retrieves the command prefix.',
+    )
+    _ping = _legacy_command('ping', description='Pings the bot.')
+    _status = _legacy_command(
+        'brb',
+        aliases=('afk', 'back', 'gtg'),
+        description='Tells everyone your status.',
+    )
+    _version = _legacy_command(
+        'version',
+        description='Shows the version of the bot.',
+    )
+    _countdown = _legacy_command(
+        'countdown',
+        usage='<seconds>',
+        description='Starts a countdown.',
+        min_args=1,
+        max_args=1,
+    )
+    _movebot = _legacy_command(
+        'movebot',
+        usage='<x> <y> <z>',
+        description='Moves the bot to a different position on the map.',
+        min_args=3,
+        max_args=3,
+    )
+    _rotatebot = _legacy_command(
+        'rotatebot',
+        usage='<rotation>',
+        description='Rotates the bot a number of degrees.',
+        min_args=1,
+        max_args=1,
+    )
+    _getpos = _legacy_command(
+        'getpos',
+        description='Gets your current position on the map.',
+    )
+    _getrot = _legacy_command(
+        'getrot',
+        description='Gets your current rotation on the map.',
+    )
+    _record = _legacy_command(
+        'record',
+        usage='<start|stop|pause|resume> [sid]',
+        description=(
+            'Manages stream recordings. If a stream ID is not provided, the '
+            'current stream will be used.'
+        ),
+        requires=STAFF,
+        min_args=1,
+        max_args=2,
+    )
+    _playback = _legacy_command(
+        'playback',
+        usage='<play [filename]|stop [sid]|pause [sid]|resume [sid]>',
+        description='Controls playback of a recording.',
+        requires=STAFF,
+        min_args=1,
+        max_args=2,
+    )
+    _recordings = _legacy_command(
+        'recordings',
+        description='Lists available recordings.',
+        requires=STAFF,
+    )
 
     @singledispatchmethod
     async def _execute_command(
@@ -244,32 +334,6 @@ class RoRClient:
         help: bool
     ) -> None:
         raise NotImplementedError(f'Command {command} is not implemented')
-
-    @_execute_command.register
-    async def _(
-        self,
-        command: Literal[Command.HELP],
-        uid: int,
-        *args: str,
-        help: bool
-    ) -> None:
-        if help:
-            await self.send_chat(
-                'Shows help for a command.\n'
-                f'Usage: {COMMAND_PREFIX}{command.value} <command>'
-            )
-            return
-
-        match len(args):
-            case 0:
-                await self.send_chat(
-                    f'Available commands: {', '.join(map(str, Command))}\n'
-                    f'Use {COMMAND_PREFIX}help <command> for more info'
-                )
-            case 1:
-                await self._execute_command(Command(args[0]), uid, help=True)
-            case _:
-                await self._execute_command(Command.HELP, uid, help=True)
 
     @_execute_command.register
     async def _(
@@ -664,6 +728,20 @@ class RoRClient:
         """
         await self.server.send_chat(message)
 
+    async def send_error_reply(self, uid: int, message: str) -> None:
+        """Tell a player why a command failed. Only that player sees it if
+        the bot is a moderator or admin, and otherwise everyone does.
+
+        :param uid: The uid of the player.
+        :param message: The message to send. It must not start with text
+        from a player.
+        """
+        # `send_private_chat` doesn't work. See docs/protocol.md.
+        if self.auth_status.has_any(STAFF):
+            await self.say(uid, message)
+        else:
+            await self.send_chat(message)
+
     async def send_private_chat(self, uid: int, message: str) -> None:
         """Send a private chat message to a user.
 
@@ -695,9 +773,11 @@ class RoRClient:
 
         :param uid: The uid of the user to send the message to. If -1,
         the message will be sent to everyone.
-        :param message: The message to send.
+        :param message: The message to send. It's cut after the last whole
+        character that fits in `SAY_MAX_BYTES`.
         """
-        await self.send_chat(f'!say {uid} {message}')
+        text = message.encode()[:SAY_MAX_BYTES].decode(errors='ignore')
+        await self.send_chat(f'!say {uid} {text}')
 
     async def send_game_cmd(self, cmd: str) -> None:
         """Send a game command to the server.
@@ -719,3 +799,7 @@ class RoRClient:
         :param rotation: The new rotation of the bot, in radians.
         """
         await self.server.rotate_bot(rotation)
+
+
+COMMANDS = CommandRegistry(RoRClient)
+"""Built on import, so that a duplicate name fails it."""

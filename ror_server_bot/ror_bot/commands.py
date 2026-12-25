@@ -16,6 +16,19 @@ type CommandHandler = Callable[[Any, CommandContext], Awaitable[None]]
 _SPEC_ATTRIBUTE = '__command_spec__'
 
 
+class CommandError(Exception):
+    """Raised when a command fails for a reason that the player should know.
+
+    The message is sent to the player, so start it with fixed text, never
+    with text from a player.
+    """
+
+
+class InvalidArgumentsError(Exception):
+    """Raised by a handler to answer with the usage of the command. A
+    `ValueError` does the same."""
+
+
 @dataclass(frozen=True)
 class CommandContext:
     """One call of a command by a player."""

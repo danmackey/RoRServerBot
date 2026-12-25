@@ -52,7 +52,7 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 - `MessageType` starts at `HELLO = 1025` and continues with `auto()`. Member order is the wire format; never reorder or insert without checking `rornet.h`.
 - Message models declare a `STRUCT_FORMAT` ClassVar and are selected by the factories in `ror_bot/models/`.
 - Adding a packet type: add a `BasePacket` subclass in `ror_bot/models/packets.py`, add it to the `Packet` union there, and export it from `ror_bot/models/__init__.py`. Then add a `_parse_packet.register` overload in `ror_connection.py` (stdlib `functools.singledispatchmethod`, dispatching on class).
-- Adding a chat command: add a `Command` member and a registered `_execute_command` overload in `ror_client.py` annotated `Literal[Command.X]`, handling `help=True`. This uses the custom enum-value `singledispatchmethod` from `ror_server_bot/utils.py`, not the stdlib one.
+- Adding a chat command: declare a method of `RoRClient` with `@command(...)` from `ror_bot/commands.py`, and answer with `ctx.reply()`. `CommandDispatcher` checks the permission and argument count first and writes the help. To refuse, raise `InvalidArgumentsError` or `ValueError` (sends the usage) or `CommandError` (sends its message). Don't send errors yourself. The `_legacy_command` entries and `_execute_command` overloads are older commands that #32 moves; don't add to them.
 - `RoRConnection` talks upward only through `RoRClientEvents` on a pyee `AsyncIOEventEmitter`; `RoRClient` and `StreamRecorder` subscribe with `.on(...)`.
 
 ## Git

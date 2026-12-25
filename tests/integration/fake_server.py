@@ -78,6 +78,8 @@ class FakeRoRServer:
             ServerInfo(server_name='fake', terrain_name='any').pack()
         )
         """The reply to `HELLO`. Set a rejection, or `None` for no reply."""
+        self.bot_auth = AuthStatus.NONE
+        """The authentication status that `WELCOME` gives the bot."""
         self.user_info_reply: Frame | Literal['welcome'] | None = 'welcome'
         """The reply to `USER_INFO`. Set a rejection, or `None` for no
         reply."""
@@ -167,11 +169,10 @@ class FakeRoRServer:
             )
         return None
 
-    @staticmethod
-    def _welcome(frame: Frame) -> Frame:
+    def _welcome(self, frame: Frame) -> Frame:
         user_info = UserInfo.from_bytes(frame.payload)
         user_info.unique_id = BOT_UID
-        user_info.auth_status = AuthStatus.NONE
+        user_info.auth_status = self.bot_auth
         user_info.color_num = 0
         return Frame(
             MessageType.WELCOME,
