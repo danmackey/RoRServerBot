@@ -9,5 +9,3 @@ RORNET_MAX_PAYLOAD_LENGTH = RORNET_MAX_MESSAGE_LENGTH - 16 - 1
 message has to be shorter than `RORNET_MAX_MESSAGE_LENGTH`."""
 
 PROJECT_DIRECTORY = Path(__file__).parent
-
-TRUCK_TO_NAME_FILE = Path('truck_to_name.json')

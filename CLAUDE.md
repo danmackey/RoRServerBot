@@ -20,7 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfiles/dev.yml`, `.taskfiles/server.yml`), except `task test` (`.taskfiles/test.yml`). Bare `task` runs `task check:all`.
 
 - `task check:ruff`, `task check:isort`, `task check:types` — the individual checks. `task check:lint` runs all three, and `task check:all` runs `check:lint` and then `task test`. Both stop at the first failure and exit non-zero.
-- `task dev:run` — runs `uv run python -m ror_server_bot`. Run it from the repo root (see "Running the bot"). It ignores errors and always exits 0, so read its output to see whether the bot failed.
+- `task dev:run` — runs `uv run python -m ror_server_bot`. It needs a `config.yaml` in the repo root (see "Running the bot"). It ignores errors and always exits 0, so read its output to see whether the bot failed.
 - `task server:start` and `task server:stop` — run a local RoRnet 2.45 server for live checks. See `docs/testing.md`.
 - Never run `ruff format`; its output is not the house style. Match the surrounding code by hand (for example, wrapped signatures put one parameter per line) and let `task check:ruff` enforce style. Fix import order with `uv run isort ror_server_bot tests tools`.
 - `task test` — runs pytest with coverage. Arguments after `--` go to pytest: `task test -- -m unit`. Tests live in `tests/unit/` and `tests/integration/`, mirroring the package tree; `tests/conftest.py` marks each test by its folder.
@@ -43,7 +43,6 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 
 - `__main__.py` loads `config.yaml` from the current directory. That file is not tracked; copy `config.example.yaml` to create it. The schema is `ror_server_bot/config/models.py`, and a unit test keeps the sample in step with it, so update the sample when a field changes. The root `configuration-example.xml` belongs to the legacy bot.
 - `Config` validation is strict and has side effects: `host` must be an IPv4 literal or `localhost`, `port` must be 12000–12999, `truck_blacklist` must exist (it defaults to `./truck_blacklist.json`, but the tracked copy is `ror_server_bot/truck_blacklist.json`), and `recordings_folder` / `log_folder` are created during validation.
-- `truck_to_name.json` is resolved relative to the current directory, so the bot must be started from the repo root.
 - Running needs a reachable RoR server; the bot opens a raw TCP connection and does not reconnect after a drop.
 
 ## RoRnet protocol

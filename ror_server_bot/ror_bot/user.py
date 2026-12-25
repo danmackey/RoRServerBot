@@ -1,9 +1,14 @@
 from pydantic import BaseModel, Field
 
-from ror_server_bot import TRUCK_TO_NAME_FILE
-
 from .enums import ActorType, AuthStatus, Color, StreamType
-from .models import StreamRegister, TruckFile, UserInfo, UserStats, Vector3
+from .models import (
+    load_truck_names,
+    StreamRegister,
+    TruckFile,
+    UserInfo,
+    UserStats,
+    Vector3,
+)
 from .models.messages import AIStreamRegister, ChatStreamRegister
 
 
@@ -90,7 +95,7 @@ class User(BaseModel):
         """
         if stream.type is StreamType.ACTOR:
             truck_file = TruckFile.from_filename(
-                TRUCK_TO_NAME_FILE,
+                load_truck_names(),
                 stream.name
             )
             stream.actor_type = truck_file.type
