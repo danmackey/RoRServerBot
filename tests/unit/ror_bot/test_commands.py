@@ -48,7 +48,7 @@ def registry() -> CommandRegistry:
 
 @pytest.fixture
 def client() -> Mock:
-    return Mock(send_chat=AsyncMock())
+    return Mock(send_chat_lines=AsyncMock())
 
 
 def test_registry_lists_commands_in_order(registry: CommandRegistry) -> None:
@@ -210,4 +210,4 @@ async def test_handler_replies_through_the_client(
     )
     await spec.handler(Commands(), ctx)
 
-    client.send_chat.assert_awaited_once_with('status: afk')
+    client.send_chat_lines.assert_awaited_once_with('status: afk')

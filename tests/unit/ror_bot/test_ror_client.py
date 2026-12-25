@@ -5,9 +5,10 @@ from unittest.mock import AsyncMock, call, Mock
 
 import pytest
 
-from ror_server_bot import __version__
+from ror_server_bot import __version__, RORNET_MAX_PAYLOAD_LENGTH
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import dispatcher, RoRClient, stream_recorder
+from ror_server_bot.ror_bot.chat import cut_text
 from ror_server_bot.ror_bot.enums import AuthStatus, Color, StreamType
 from ror_server_bot.ror_bot.models import (
     CharacterStreamRegister,
@@ -15,18 +16,25 @@ from ror_server_bot.ror_bot.models import (
     UserInfo,
     Vector3,
 )
-from ror_server_bot.ror_bot.ror_client import SAY_MAX_BYTES
+from ror_server_bot.ror_bot.ror_client import (
+    AnnouncementsHandler,
+    ROLEPLAY_MAX_CHARS,
+    SAY_MAX_BYTES,
+)
 
 UID = 8
 NO_PERMISSION = 'You do not have permission to do that'
-EVERYONE = (
-    'help, prefix, ping, pong, fps, brb, afk, back, gtg, police, ems, fire, '
-    'rip, kickme, version, countdown, countdown2, getpos, getrot'
+HELP_LIST = (
+    'Available commands: help, prefix, ping, pong, fps, brb, afk, back, gtg, '
+    'police, ems, fire, rip,\n'
+    '| kickme, version, countdown, countdown2, getpos, getrot'
 )
-STAFF = (
-    'help, prefix, ping, pong, fps, brb, afk, back, gtg, police, ems, fire, '
-    'rip, kickme, version, countdown, countdown2, cancelcountdown, movebot, '
-    'rotatebot, getpos, getrot, record, playback, recordings'
+STAFF_HELP_LIST = (
+    'Available commands: help, prefix, ping, pong, fps, brb, afk, back, gtg, '
+    'police, ems, fire, rip,\n'
+    '| kickme, version, countdown, countdown2, cancelcountdown, movebot, '
+    'rotatebot, getpos, getrot, record,\n'
+    '| playback, recordings'
 )
 COUNTDOWN_RANGE = 'The countdown must be 1 to 10 seconds'
 HELP_HINT = 'Use >help <command> for more info'
@@ -37,18 +45,23 @@ PLAYBACK_USAGE = (
 POSITION = f'Your position is: {Vector3(x=1, y=2, z=3):.2f}'
 PONG = (
     "... what are you doing? That's my text! You're supposed to say >ping, "
-    'so I can say pong. Not the other way around!!!'
+    'so I can say pong. Not the\n| other way around!!!'
 )
 RIP = (
     f'RiP {Color.CYAN}{{}}{Color.WHITE} you have been our greatest source of '
     'inspiration and courage!'
 )
-TOO_LONG = 'Please use at most 100 characters'
+LONG_RIP = (
+    f'RiP {Color.CYAN}{'é' * ROLEPLAY_MAX_CHARS}{Color.WHITE}\n'
+    f'| {Color.WHITE}you have been our greatest source of inspiration and '
+    'courage!'
+)
+TOO_LONG = 'Please use at most 80 characters'
 KICK_REFUSED = "I can't kick you, because I'm not a moderator or admin here"
 WRONG_PREFIX = 'Wrong prefix. Correct form is: '
 MOVEBOT_HELP = (
     'Moves the bot to a different position on the map.\n'
-    'Usage: >movebot <x> <y> <z>'
+    '| Usage: >movebot <x> <y> <z>'
 )
 
 
@@ -90,8 +103,8 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
 
 
 @pytest.mark.parametrize(('line', 'auth', 'reply'), [
-    ('>help', 'NONE', f'Available commands: {EVERYONE}\n{HELP_HINT}'),
-    ('>help', 'MOD', f'Available commands: {STAFF}\n{HELP_HINT}'),
+    ('>help', 'NONE', f'{HELP_LIST}\n| {HELP_HINT}'),
+    ('>help', 'MOD', f'{STAFF_HELP_LIST}\n| {HELP_HINT}'),
     ('>help movebot', 'NONE', MOVEBOT_HELP),
     ('>help nope', 'NONE', 'Invalid command: nope'),
     ('>help rules', 'NONE', 'Invalid command: rules'),
@@ -129,9 +142,13 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
     ('>fire', 'NONE', 'Usage: >fire <location>'),
     ('>rip !kick 5 x', 'NONE', RIP.format('!kick 5 x')),
     ('>rip', 'NONE', 'Usage: >rip <name>'),
-    (f'>rip {'é' * 100}', 'NONE', RIP.format('é' * 100)),
-    (f'>rip {'é' * 101}', 'NONE', TOO_LONG),
-    (f'>police {'a ' * 51}', 'NONE', TOO_LONG),
+    (
+        f'>rip {'é' * ROLEPLAY_MAX_CHARS}',
+        'NONE',
+        LONG_RIP
+    ),
+    (f'>rip {'é' * (ROLEPLAY_MAX_CHARS + 1)}', 'NONE', TOO_LONG),
+    (f'>police {'a ' * ROLEPLAY_MAX_CHARS}', 'NONE', TOO_LONG),
     ('>kickme', 'NONE', KICK_REFUSED),
     ('>kickme x', 'NONE', 'Usage: >kickme'),
     ('>rules', 'NONE', f'{WRONG_PREFIX}!rules'),
@@ -194,7 +211,10 @@ async def test_commands(
 
     send_chat = client.server.send_chat
     assert isinstance(send_chat, AsyncMock)
-    send_chat.assert_awaited_once_with(reply.replace('{player}', player))
+    # Each line of the reply is a message of its own.
+    assert send_chat.await_args_list == [
+        call(line) for line in reply.replace('{player}', player).split('\n')
+    ]
 
 
 @pytest.mark.parametrize('name', ['say', 'give', 'r'])
@@ -231,13 +251,17 @@ async def test_configured_prefix(
     await client._on_chat(UID, 'bot:pong')
     await client._on_chat(UID, 'bot:rules')
 
-    (commands,), (ping,), (pong,), (rules,) = (
-        call.args for call in send_chat.await_args_list
-    )
-    assert commands.endswith('\nUse bot:help <command> for more info')
-    assert ping == 'Pings the bot.\nUsage: bot:ping'
-    assert "You're supposed to say bot:ping," in pong
-    assert rules == 'Wrong prefix. Correct form is: !rules'
+    assert send_chat.await_args_list[-6:] == [
+        call('| Use bot:help <command> for more info'),
+        call('Pings the bot.'),
+        call('| Usage: bot:ping'),
+        call(
+            "... what are you doing? That's my text! You're supposed to say "
+            'bot:ping, so I can say pong. Not the'
+        ),
+        call('| other way around!!!'),
+        call('Wrong prefix. Correct form is: !rules'),
+    ]
 
 
 async def test_movebot(client: RoRClient) -> None:
@@ -466,9 +490,69 @@ async def test_recordings(client: RoRClient, tmp_path: Path) -> None:
     await client._on_chat(UID, '>recordings')
 
     assert isinstance(client.server.send_chat, AsyncMock)
-    client.server.send_chat.assert_awaited_once_with(
-        'Available recordings:\na.rec'
-    )
+    assert client.server.send_chat.await_args_list == [
+        call('Available recordings:'),
+        call('| a.rec'),
+    ]
+
+
+async def test_announcement_is_split(
+    client: RoRClient,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client, '_announcements_handler', AnnouncementsHandler(
+        delay=1,
+        enabled=True,
+        messages=['x' * 79 + '\nsecond ' + 'y' * 99],
+        color=Color.YELLOW,
+    ))
+
+    await client._on_frame_step(1)
+
+    assert isinstance(client.server.send_chat, AsyncMock)
+    assert client.server.send_chat.await_args_list == [
+        call(f'{Color.YELLOW}ANNOUNCEMENT: {'x' * 79}'),
+        call(f'| {Color.YELLOW}second'),
+        call(f'| {Color.YELLOW}{'y' * 99}'),
+    ]
+
+
+@pytest.mark.parametrize(('auth', 'prefix'), [
+    (AuthStatus.MOD, '!say 8 '),
+    (AuthStatus.NONE, ''),
+])
+async def test_error_reply_is_one_message(
+    client: RoRClient,
+    monkeypatch: pytest.MonkeyPatch,
+    auth: AuthStatus,
+    prefix: str
+) -> None:
+    monkeypatch.setattr(RoRClient, 'auth_status', auth)
+    # The longest line that a server passes on, with a server command where
+    # a split would put it at the start of a message.
+    line = '>-' + 'é' * 82 + '\n!kick 5 x ' + 'é' * 4000
+    line = cut_text(line, RORNET_MAX_PAYLOAD_LENGTH)
+    assert len(line.encode()) == RORNET_MAX_PAYLOAD_LENGTH
+
+    await client.send_error_reply(UID, f'Invalid command: {line}')
+
+    text = 'Invalid command: >-' + 'é' * 82 + '\n!kick 5 x ' + 'é' * 30
+    assert SAY_MAX_BYTES - 1 <= len(text.encode()) <= SAY_MAX_BYTES
+    assert isinstance(client.server.send_chat, AsyncMock)
+    client.server.send_chat.assert_awaited_once_with(prefix + text)
+
+
+@pytest.mark.parametrize('command', ['kick', 'ban'])
+async def test_server_commands_are_not_split(
+    client: RoRClient,
+    command: str
+) -> None:
+    reason = 'a\n' + 'word ' * 40
+
+    await getattr(client, command)(UID, reason)
+
+    assert isinstance(client.server.send_chat, AsyncMock)
+    client.server.send_chat.assert_awaited_once_with(f'!{command} 8 {reason}')
 
 
 @pytest.mark.parametrize(('text', 'expected'), [
