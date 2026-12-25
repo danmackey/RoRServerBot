@@ -18,6 +18,7 @@ from ror_server_bot.ror_bot.models import (
 )
 from ror_server_bot.ror_bot.ror_connection import (
     ConnectionRejectedError,
+    hash_password,
     RoRConnection,
     SERVER_UID,
 )
@@ -299,6 +300,67 @@ async def test_rejection_after_handshake_ends_connection(
     assert get_errors(caplog) == [
         f'Rejected by {connection.address}: RoR Client is banned'
     ]
+
+
+async def test_secrets_are_not_logged(
+    server: FakeRoRServer,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    bot_token = 'BOT-TOKEN'  # noqa: S105
+    player_token = 'PLAYER-TOKEN'  # noqa: S105
+    password_hash = hash_password('made-up')
+    connection = RoRConnection(
+        username='bot',
+        user_token=bot_token,
+        password='made-up',  # noqa: S106
+        host=server.host,
+        port=server.port,
+    )
+    left: asyncio.Future[int] = asyncio.Future()
+    connection.on(
+        RoRClientEvents.USER_LEAVE,
+        lambda uid, *_: left.set_result(uid)
+    )
+    player = UserInfo(
+        unique_id=PLAYER_UID,
+        auth_status=AuthStatus.NONE,
+        username='player',
+        user_token=player_token,
+        # The real server sends the other users' password hashes.
+        server_password=password_hash,
+        language='en-US',
+        client_name='RoR',
+        client_version='2022.12',
+        client_guid='',
+        session_type='normal',
+        session_options='',
+    ).pack()
+
+    async with connected(connection):
+        # The bot still sends the secrets themselves.
+        sent = UserInfo.from_bytes(
+            (await server.receive(MessageType.USER_INFO)).payload
+        )
+        assert sent.user_token == bot_token
+        assert sent.server_password == password_hash
+
+        await server.send(Frame(MessageType.USER_JOIN, player, PLAYER_UID))
+        await server.send(Frame(MessageType.USER_INFO, player, PLAYER_UID))
+        # One byte is missing, so parsing fails.
+        await server.send(
+            Frame(MessageType.USER_INFO, player[:-1], PLAYER_UID)
+        )
+        await server.send(Frame(MessageType.USER_LEAVE, b'bye', PLAYER_UID))
+        assert await asyncio.wait_for(left, timeout=5) == PLAYER_UID
+
+    # `text` includes the tracebacks.
+    for secret in (bot_token, player_token, password_hash):
+        assert secret not in caplog.text
+    for step in ('Sending User Info', 'Received User Info', 'Added', 'Updated',
+                 'Deleted', 'Skipped'):
+        assert step in caplog.text
+    assert "user_token='<redacted>'" in caplog.text
 
 
 async def test_default_handshake_timeout(connection: RoRConnection) -> None:

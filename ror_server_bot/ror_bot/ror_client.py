@@ -2,7 +2,6 @@ import asyncio
 import logging
 import math
 from enum import auto, StrEnum
-from pathlib import Path
 from types import TracebackType
 from typing import Literal, Self
 
@@ -603,7 +602,7 @@ class RoRClient:
 
         match subcommand:
             case RecordingCommand.PLAY:
-                filename = None if len(args) == 1 else Path(args[1])
+                filename = None if len(args) == 1 else args[1]
                 await self.stream_recorder.play_recording(filename)
             case RecordingCommand.STOP:
                 await self.stream_recorder.stop_playback(sid())
