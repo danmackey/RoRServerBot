@@ -540,17 +540,27 @@ async def test_bot_returns_to_the_spawn_when_it_reconnects(
         password='',
         host=server.host,
         port=server.port,
+        heartbeat_interval=0.1,
         spawn_position=position,
         spawn_rotation=0.75,
     )
 
-    for _ in range(2):
-        async with connected(connection):
-            assert connection.character.position == position
-            assert connection.character.rotation == 0.75
-            await connection.move_bot(Vector3())
-            await connection.rotate_bot(0)
-            assert connection.character.position == Vector3()
+    async def receive() -> CharacterPositionStreamData:
+        frame = await server.receive(MessageType.STREAM_DATA)
+        return CharacterPositionStreamData.from_bytes(frame.payload)
+
+    moved = Vector3(x=1, y=2, z=3)
+    async with connected(connection):
+        await connection.rotate_bot(0)
+        # Nothing follows this on the first connection.
+        await connection.move_bot(moved)
+    while (await receive()).position != moved:
+        pass
+
+    async with connected(connection):
+        heartbeat = await receive()
+        assert heartbeat.position == position
+        assert heartbeat.rotation == 0.75
 
 
 async def test_bot_starts_at_the_origin_by_default(
@@ -562,7 +572,8 @@ async def test_bot_starts_at_the_origin_by_default(
 
 
 async def test_late_frame_step_has_the_full_delay(
-    connection: RoRConnection
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
 ) -> None:
     deltas: list[float] = []
     is_done = asyncio.Event()
@@ -575,6 +586,8 @@ async def test_late_frame_step_has_the_full_delay(
         elif len(deltas) == 6:
             is_done.set()
 
+    # The clock of the system can change at any time.
+    monkeypatch.setattr(time, 'time', lambda: 0.0)
     connection.on(FrameStepEvent, on_frame_step)
     start_time = time.monotonic()
     async with connected(connection):
@@ -582,8 +595,25 @@ async def test_late_frame_step_has_the_full_delay(
         elapsed = time.monotonic() - start_time
 
     assert deltas[2] >= 0.29
+    # The interval is 0.05 seconds, but a sleep can end slightly early.
+    assert min(deltas) >= 0.03
     # No time is counted twice.
     assert sum(deltas[:6]) <= elapsed + 0.05
+
+
+async def test_frame_step_error_reaches_the_caller(
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_: Event) -> None:
+        raise ValueError('step')
+
+    monkeypatch.setattr(connection, '_emit', fail)
+    with pytest.RaisesGroup(pytest.RaisesExc(ValueError, match='^step$')):
+        async with connected(connection):
+            await asyncio.sleep(5)
+
+    assert not bot_tasks()
 
 
 async def test_own_registrations_keep_position_and_rotation(

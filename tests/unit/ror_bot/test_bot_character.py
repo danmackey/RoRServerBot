@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import time
 
 import pytest
 
@@ -92,7 +93,12 @@ async def test_refused_values_are_not_stored(
     assert sent == []
 
 
-async def test_heartbeat_has_the_measured_time(stream: Stream) -> None:
+async def test_heartbeat_has_the_measured_time(
+    stream: Stream,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The clock of the system can change at any time.
+    monkeypatch.setattr(time, 'time', lambda: 0.0)
     sent: asyncio.Queue[CharacterPositionStreamData] = asyncio.Queue()
 
     async def send_slowly(_: int, data: CharacterPositionStreamData) -> None:
