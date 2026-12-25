@@ -360,6 +360,11 @@ async def test_own_registrations_keep_position_and_rotation(
     chats: asyncio.Queue[tuple[int, str]]
 ) -> None:
     position = Vector3(x=1.5, y=-2.25, z=512.125)
+    events: list[int] = []
+    connection.on(
+        RoRClientEvents.STREAM_REGISTER,
+        lambda uid, _: events.append(uid)
+    )
 
     async with connected(connection):
         streams = [
@@ -377,6 +382,7 @@ async def test_own_registrations_keep_position_and_rotation(
         for stream in streams:
             sid = stream.origin_stream_id
             assert connection.get_stream(BOT_UID, sid) is stream
+        assert events == []
 
 
 async def test_leaving_sends_user_leave(
