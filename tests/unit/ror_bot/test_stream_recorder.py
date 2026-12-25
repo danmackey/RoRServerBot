@@ -13,7 +13,11 @@ from ror_server_bot.ror_bot.enums import (
     AuthStatus,
     StreamType,
 )
-from ror_server_bot.ror_bot.models import ActorStreamRegister, UserInfo
+from ror_server_bot.ror_bot.models import (
+    ActorStreamRegister,
+    UserInfo,
+    Vector3,
+)
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 from ror_server_bot.ror_bot.stream_recorder import (
     PlaybackStatus,
@@ -306,6 +310,25 @@ async def test_plays_old_recording(recordings: Path, connection: Mock) -> None:
 
     assert recorder.playlist[0].frames == [b'frame']
     assert path.read_bytes() == contents
+
+
+def test_position_is_stored_as_object(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    path = recordings / 'old.rec'
+    save_recording(path)
+    data = json.loads(path.read_bytes())
+    stored = {'x': 1.5, 'y': -2.25, 'z': 512.125}
+    data['recording']['stream']['position'] = stored
+    path.write_bytes(json.dumps(data).encode())
+
+    recording = Recording.load('old.rec', connection)
+    assert recording.stream.position == Vector3(x=1.5, y=-2.25, z=512.125)
+
+    recording.save()
+    data = json.loads(recording.full_path.read_bytes())
+    assert data['recording']['stream']['position'] == stored
 
 
 @pytest.mark.parametrize(('old', 'new'), [
