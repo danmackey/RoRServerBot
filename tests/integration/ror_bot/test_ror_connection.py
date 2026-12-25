@@ -353,6 +353,37 @@ async def test_heartbeat(server: FakeRoRServer) -> None:
         assert 0.4 <= animation_time <= time.time() - start_time + 0.05
 
 
+async def test_own_registrations_keep_position_and_rotation(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]]
+) -> None:
+    position = Vector3(x=1.5, y=-2.25, z=512.125)
+    events: list[int] = []
+    connection.on(
+        RoRClientEvents.STREAM_REGISTER,
+        lambda uid, _: events.append(uid)
+    )
+
+    async with connected(connection):
+        streams = [
+            connection.get_stream(BOT_UID, sid)
+            for sid in connection.stream_ids
+        ]
+        # The first stream data makes the server send the registrations back.
+        await connection.move_bot(position)
+        await connection.rotate_bot(0.75)
+        await server.receive(MessageType.STREAM_DATA)
+        await expect_chat(server, chats)
+
+        assert connection.position == position
+        assert connection.rotation == 0.75
+        for stream in streams:
+            sid = stream.origin_stream_id
+            assert connection.get_stream(BOT_UID, sid) is stream
+        assert events == []
+
+
 async def test_leaving_sends_user_leave(
     server: FakeRoRServer,
     connection: RoRConnection

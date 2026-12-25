@@ -13,7 +13,7 @@ To run the tests, use `task test`. Arguments after `--` go to pytest, so `task t
 
 A test gets its tier's marker from its folder, through `tests/conftest.py`, so don't set the marker by hand.
 
-The fake server is the `server` fixture, a `FakeRoRServer` from `tests/integration/fake_server.py`. It listens on a free port and answers the handshake by itself. The rest is up to the test:
+The fake server is the `server` fixture, a `FakeRoRServer` from `tests/integration/fake_server.py`. It listens on a free port and answers the handshake by itself, and sends the bot's stream registrations back after its first stream data. The rest is up to the test:
 
 - To send a message to the bot, use `send()` with a `Frame`. The type can be a number that the bot doesn't know. To send raw bytes, such as part of a message, use `send_bytes()`.
 - To read what the bot sent, use `receive()` with a message type. It waits for the next message of that type.
