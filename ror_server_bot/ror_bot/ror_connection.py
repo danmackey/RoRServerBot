@@ -1312,42 +1312,55 @@ class RoRConnection:
         """Moves the bot to a new position.
 
         :param position: The position to move the bot to, in meters.
+        :raises ValueError: If a coordinate isn't a finite 32-bit float.
         """
-        self.character_stream_register.position = position
-
-        stream_data = CharacterPositionStreamData(
-            command=CharacterCommand.POSITION,
-            position=position,
-            rotation=self.character_stream_register.rotation,
-            animation_time=0.0,
-            animation_mode=CharacterAnimation.IDLE_SWAY,
+        await self.__place_bot(
+            position,
+            self.character_stream_register.rotation
         )
-
-        payload = stream_data.pack()
-        await self._send(StreamDataPacket(
-            type=MessageType.STREAM_DATA,
-            source=self.unique_id,
-            stream_id=self.character_sid,
-            size=len(payload),
-            payload=payload
-        ))
 
     async def rotate_bot(self, rotation: float) -> None:
         """Rotates the bot in place.
 
         :param rotation: The new rotation of the bot, in radians.
+        :raises ValueError: If the rotation isn't a finite 32-bit float.
         """
-        self.character_stream_register.rotation = rotation
+        await self.__place_bot(
+            self.character_stream_register.position,
+            rotation
+        )
+
+    async def __place_bot(self, position: Vector3, rotation: float) -> None:
+        """Stores and sends the position and rotation of the bot.
+
+        :param position: The new position of the bot, in meters.
+        :param rotation: The new rotation of the bot, in radians.
+        :raises ValueError: If a value isn't a finite 32-bit float. Nothing
+        is stored or sent then.
+        """
+        if not all(map(math.isfinite, (*position, rotation))):
+            raise ValueError(f'Not finite: {position}, {rotation}')
 
         stream_data = CharacterPositionStreamData(
             command=CharacterCommand.POSITION,
-            position=self.character_stream_register.position,
+            position=position,
             rotation=rotation,
             animation_time=0.0,
             animation_mode=CharacterAnimation.IDLE_SWAY,
         )
 
-        payload = stream_data.pack()
+        # The heartbeat sends the stored values again, and one that can't be
+        # packed would end the connection. So pack them before storing them.
+        try:
+            payload = stream_data.pack()
+        except OverflowError as exc:
+            raise ValueError(f'Too large: {position}, {rotation}') from exc
+
+        # The `position` setter would count the distance as walked.
+        stream = self.character_stream_register
+        stream.position = position
+        stream.rotation = rotation
+
         await self._send(StreamDataPacket(
             type=MessageType.STREAM_DATA,
             source=self.unique_id,

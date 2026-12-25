@@ -10,7 +10,11 @@ from ror_server_bot import RORNET_MAX_PAYLOAD_LENGTH
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import dispatcher, RoRClient
 from ror_server_bot.ror_bot.enums import AuthStatus, Color, MessageType
-from ror_server_bot.ror_bot.models import UserInfo
+from ror_server_bot.ror_bot.models import (
+    CharacterPositionStreamData,
+    UserInfo,
+    Vector3,
+)
 from ror_server_bot.ror_bot.ror_connection import ConnectionRejectedError
 from tests.integration.fake_server import connected, FakeRoRServer, Frame
 
@@ -257,6 +261,51 @@ async def test_recording_commands_need_moderator(
             await server.send(Frame(MessageType.CHAT, command, 8))
             reply = await server.receive(MessageType.CHAT)
             assert reply.payload.startswith(expected), command
+
+
+@pytest.mark.parametrize(('auth', 'command', 'reply'), [
+    ('NONE', 'movebot 1 2 3', 'You do not have permission to do that'),
+    ('NONE', 'rotatebot 90', 'You do not have permission to do that'),
+    ('MOD', 'movebot nan 0 0', 'Usage: >movebot <x> <y> <z>'),
+    ('MOD', 'movebot 0 inf 0', 'Usage: >movebot <x> <y> <z>'),
+    ('MOD', 'movebot 0 0 -inf', 'Usage: >movebot <x> <y> <z>'),
+    ('MOD', 'movebot 1e300 0 0', 'Usage: >movebot <x> <y> <z>'),
+    ('MOD', 'movebot 0 0 -1e300', 'Usage: >movebot <x> <y> <z>'),
+    ('MOD', 'rotatebot nan', 'Usage: >rotatebot <rotation>'),
+    ('MOD', 'rotatebot inf', 'Usage: >rotatebot <rotation>'),
+    ('MOD', 'rotatebot -inf', 'Usage: >rotatebot <rotation>'),
+    ('MOD', 'rotatebot 1e300', 'Usage: >rotatebot <rotation>'),
+])
+async def test_refused_move_keeps_the_bot_in_place(
+    server: FakeRoRServer,
+    auth: str,
+    command: str,
+    reply: str
+) -> None:
+    client = make_client(server)
+    client.server._heartbeat_interval = 0.05
+    position = Vector3(x=1.5, y=-2.25, z=512.125)
+    player = make_player(auth=AuthStatus[auth])
+
+    async with connected(client):
+        client.server.position = position
+        client.server.rotation = 0.75
+
+        await server.send(Frame(MessageType.USER_INFO, player.pack(), 8))
+        await server.send(Frame(MessageType.CHAT, f'>{command}'.encode(), 8))
+        chat = await server.receive(MessageType.CHAT)
+        assert chat.payload == reply.encode()
+
+        assert client.server.position == position
+        assert client.server.rotation == 0.75
+
+        # Long enough for heartbeats that follow the reply.
+        end = asyncio.get_running_loop().time() + 0.5
+        while asyncio.get_running_loop().time() < end:
+            frame = await server.receive(MessageType.STREAM_DATA)
+            data = CharacterPositionStreamData.from_bytes(frame.payload)
+            assert data.position == position
+            assert data.rotation == 0.75
 
 
 @pytest.mark.parametrize('command', [
