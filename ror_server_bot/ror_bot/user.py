@@ -66,7 +66,7 @@ class User(BaseModel):
 
     character_stream_id: int = -1
     chat_stream_id: int = -1
-    stats: UserStats = UserStats()
+    stats: UserStats = Field(default_factory=UserStats)
     current_stream: CurrentStream = CurrentStream()
     streams: dict[int, Stream] = Field(default={})
     """Streams registered to the user."""
