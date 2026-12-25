@@ -90,6 +90,14 @@ ror_clients:
         - Welcome to the server!
         - Please be nice to the other players.
 
+    # Where the bot stands after it joins: x, y and z in meters. To find a
+    # position, go there in the game and send the getpos command.
+    spawn_position: [0, 0, 0]
+
+    # Direction that the bot faces after it joins, in degrees. The getrot
+    # command shows yours.
+    spawn_rotation: 0
+
     # Seconds to wait before the bot tries to connect again.
     reconnection_interval: 5
 
