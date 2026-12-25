@@ -464,6 +464,7 @@ async def test_unknown_message_type_is_skipped(
         ),
         # Messages with a payload that the bot can't read.
         ('not-utf-8', Frame(MessageType.CHAT, b'\xff', PLAYER_UID)),
+        ('not-utf-8', Frame(MessageType.GAME_CMD, b'\xff', source=-1)),
         (
             'unknown-stream-type',
             Frame(
@@ -518,6 +519,7 @@ async def test_bad_packet_is_logged_and_skipped(
         ('empty', Frame(MessageType.CHAT, b'', PLAYER_UID)),
         ('empty', Frame(MessageType.PRIVATE_CHAT, b'', PLAYER_UID)),
         ('empty', Frame(MessageType.GAME_CMD, b'', source=-1)),
+        ('null-first', Frame(MessageType.CHAT, b'\x00hi', PLAYER_UID)),
     )
 ])
 async def test_harmless_packet_is_skipped(
