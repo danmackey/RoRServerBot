@@ -24,12 +24,26 @@ name."""
 @cache
 def load_truck_names() -> Mapping[str, str]:
     """Load the truck list that ships with the package. The file is only
-    read on the first call.
+    read on the first call. If filenames differ only in case, the first
+    one is kept and the others are logged.
 
-    :return: The display names by filename.
+    :return: The display names by case-folded filename.
     """
     file = resources.files('ror_server_bot') / 'truck_to_name.json'
-    return TypeAdapter(dict[str, str]).validate_json(file.read_bytes())
+    listed = TypeAdapter(dict[str, str]).validate_json(file.read_bytes())
+
+    truck_names: dict[str, str] = {}
+    for filename, name in listed.items():
+        key = filename.casefold()
+        if key in truck_names:
+            logger.warning(
+                'Ignoring %r in the truck list: an earlier filename differs '
+                'only in case',
+                filename,
+            )
+        else:
+            truck_names[key] = name
+    return truck_names
 
 
 class TruckFile(BaseModel):
@@ -53,7 +67,7 @@ class TruckFile(BaseModel):
     ) -> Self:
         """Creates a truck file from the name of an actor stream.
 
-        :param truck_names: The display names by filename.
+        :param truck_names: The display names by case-folded filename.
         :param stream_name: The stream name, in the form `file.truck` or
             `bundle:file.truck`.
         :return: The truck file created from the stream name.
@@ -70,7 +84,7 @@ class TruckFile(BaseModel):
 
         prefix = filename_prefix_re.match(stem)
 
-        name = truck_names.get(filename)
+        name = truck_names.get(filename.casefold())
         if name is None:
             name = stem[prefix.end():] if prefix else stem
 

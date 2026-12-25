@@ -1,3 +1,5 @@
+import logging
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,8 +12,15 @@ GUID = 'be428a3bdabde161a973cacf0b05f8db19db7348'
 TRUCK_NAMES = {'agorao.truck': 'Bus RVI Agora orange'}
 
 
-def test_truck_names_are_read_once() -> None:
+@pytest.fixture
+def _fresh_truck_names() -> Iterator[None]:
     load_truck_names.cache_clear()
+    yield
+    load_truck_names.cache_clear()
+
+
+@pytest.mark.usefixtures('_fresh_truck_names')
+def test_truck_names_are_read_once() -> None:
     with patch.object(
         Path,
         'read_bytes',
@@ -26,8 +35,40 @@ def test_truck_names_are_read_once() -> None:
     read_bytes.assert_called_once()
 
 
+@pytest.mark.parametrize('filename', [
+    'gravediggerftrws.truck',
+    'GraveDiggerFTRWS.truck',
+    'GRAVEDIGGERFTRWS.TRUCK',
+])
+def test_listed_filename_with_capitals_matches_any_case(filename: str) -> None:
+    truck_file = TruckFile.from_filename(load_truck_names(), filename)
+    assert truck_file.name == 'Gravedigger w/Flextire + Aux RWS'
+
+
+@pytest.mark.usefixtures('_fresh_truck_names')
+def test_first_of_filenames_that_differ_only_in_case_is_kept(
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    content = b'{"Bus.truck": "First", "bus.TRUCK": "Second"}'
+    with patch.object(Path, 'read_bytes', return_value=content):
+        assert load_truck_names() == {'bus.truck': 'First'}
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert "'bus.TRUCK'" in record.getMessage()
+
+
+@pytest.mark.usefixtures('_fresh_truck_names')
+def test_shipped_filenames_differ_in_more_than_case(
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    assert load_truck_names()
+    assert not caplog.records
+
+
 @pytest.mark.parametrize(('stream_name', 'name', 'actor_type', 'bundle'), [
     ('agorao.truck', 'Bus RVI Agora orange', ActorType.TRUCK, None),
+    ('agorao.TRUCK', 'Bus RVI Agora orange', ActorType.TRUCK, None),
+    ('AGORAO.truck', 'Bus RVI Agora orange', ActorType.TRUCK, None),
     ('foo.zip:bar.truck', 'bar', ActorType.TRUCK, 'foo.zip'),
     ('semi-truck.truck', 'semi-truck', ActorType.TRUCK, None),
     ('Agora.TRUCK', 'Agora', ActorType.TRUCK, None),
