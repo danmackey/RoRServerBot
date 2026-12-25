@@ -28,7 +28,7 @@ If a test exposes a known defect, mark it `xfail(strict=True)` and name the task
 
 GitHub Actions runs `task check:lint` and `task test` on Linux for every push and pull request to `master`. The workflow is `.github/workflows/ci.yml`. To run the same checks before you push, use `task check:all`.
 
-`task check:lint` runs ruff, isort, and mypy on `ror_server_bot/` and `tests/`, so an error in a test file fails it too.
+`task check:lint` runs ruff, isort, and mypy on `ror_server_bot/`, `tests/`, and `tools/`, so an error in a test file or in the local server's script fails it too. On Linux, and so in CI, mypy skips the script's Windows-only code. To check that part, run the task on Windows.
 
 ## Live checks
 

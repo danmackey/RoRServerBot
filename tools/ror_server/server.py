@@ -211,6 +211,11 @@ def start_container(port: int) -> None:
 
 def start_executable(executable: str) -> None:
     """Start the Windows executable in the background."""
+    # `start` checks this too. Here it tells mypy to skip the rest on Linux,
+    # where `CREATE_NO_WINDOW` doesn't exist.
+    if sys.platform != 'win32':
+        raise NotImplementedError
+
     process = subprocess.Popen(
         [executable, '-config-file', 'server.cfg'],
         cwd=RUN_DIR,
