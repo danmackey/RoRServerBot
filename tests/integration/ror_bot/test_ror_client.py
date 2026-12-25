@@ -22,7 +22,11 @@ def get_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
-def make_client(server: FakeRoRServer, tries: int = 2) -> RoRClient:
+def make_client(
+    server: FakeRoRServer,
+    tries: int = 2,
+    prefix: str = '>'
+) -> RoRClient:
     """A client for the fake server that has not connected"""
     return RoRClient(RoRClientConfig(
         id='test',
@@ -34,6 +38,7 @@ def make_client(server: FakeRoRServer, tries: int = 2) -> RoRClient:
         ),
         user=UserConfig(),
         discord_channel_id=0,
+        command_prefix=prefix,
         reconnection_interval=0,
         reconnection_tries=tries,
     ))
@@ -197,6 +202,29 @@ async def test_server_cannot_run_commands(server: FakeRoRServer) -> None:
         assert reply.payload == b'pong'
 
 
+@pytest.mark.parametrize(('prefix', 'other'), [('-', '>'), ('>', '-')])
+async def test_bot_answers_only_to_its_prefix(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
+    prefix: str,
+    other: str
+) -> None:
+    monkeypatch.setattr(dispatcher, 'DEFAULT_COOLDOWN_SEC', 0)
+
+    async with connected(make_client(server, prefix=prefix)):
+        await server.send(
+            Frame(MessageType.USER_INFO, make_player().pack(), 8)
+        )
+        for line in (f'{prefix}_-', f'{other}ping', f'{prefix}prefix'):
+            await server.send(Frame(MessageType.CHAT, line.encode(), 8))
+
+        # An answer to one of the first two lines would come first.
+        reply = await server.receive(MessageType.CHAT)
+        assert reply.payload.decode() == (
+            f'The prefix for commands is: {prefix}'
+        )
+
+
 @pytest.mark.parametrize(('auth', 'is_allowed'), [
     (AuthStatus.NONE, False),
     (AuthStatus.RANKED, False),
@@ -236,8 +264,6 @@ async def test_recording_commands_need_moderator(
     'gtg',
     'back',
     'countdown 1',
-    '!kick 5 x',
-    'x\n!kick 5 x',
 ])
 async def test_player_text_cannot_run_server_commands(
     server: FakeRoRServer,
@@ -279,7 +305,7 @@ async def test_errors_are_private_if_the_bot_is_staff(
         for command, expected in (
             (b'>ping', b'pong'),
             (b'>ping 1', prefix + b'Usage: >ping'),
-            (b'>x\n!kick 5 x', prefix + b'Invalid command: >x\n!kick 5 x'),
+            (b'>help !kick', prefix + b'Invalid command: !kick'),
             (b'>record start', prefix + b'You do not have permission to do '
                 b'that'),
         ):

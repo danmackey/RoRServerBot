@@ -24,8 +24,6 @@ from .user import User
 
 logger = logging.getLogger(__name__)
 
-COMMAND_PREFIX = '>'
-
 COUNTDOWN_MAX_SEC = 10
 """The longest countdown that a player can start. It sends a message every
 second."""
@@ -137,10 +135,15 @@ class RoRClient:
             color=client_config.announcements.color,
         )
 
+        self._command_prefix = client_config.command_prefix
+        self._dispatcher = CommandDispatcher(
+            self,
+            COMMANDS,
+            self._command_prefix
+        )
+
         self._countdown_task: asyncio.Task | None = None
         """The task of the command that is counting down, if any."""
-
-        self._dispatcher = CommandDispatcher(self, COMMANDS, COMMAND_PREFIX)
 
         self.server.on(RoRClientEvents.FRAME_STEP, self._on_frame_step)
         self.server.on(RoRClientEvents.CHAT, self._on_chat)
@@ -225,7 +228,9 @@ class RoRClient:
 
     @command('prefix', description='Retrieves the command prefix.')
     async def _prefix(self, ctx: CommandContext) -> None:
-        await ctx.reply(f'The prefix for commands is: {COMMAND_PREFIX}')
+        await ctx.reply(
+            f'The prefix for commands is: {self._command_prefix}'
+        )
 
     @command('ping', description='Pings the bot.')
     async def _ping(self, ctx: CommandContext) -> None:
