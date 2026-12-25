@@ -71,6 +71,12 @@ A 2.45 server returns a private message (`UTF8_PRIVCHAT`) to its sender, because
 
 The server's `!say <uid> <text>` chat command reaches one player, who sees `Host(private): <text>`. The sender has to be a moderator or admin, and the server cuts long text off.
 
+## Server commands
+
+The server runs a public chat message (`UTF8_CHAT`) as a command, with the sender's rights, if its first character is `!`. It looks only at the start of the whole message. A `!` after a newline, a space, or a color code is ordinary text.
+
+A player can be named `!kick 5 x`, because the server accepts almost any name. So never start a chat message with text from a player, such as a name or a command's arguments. Put fixed text or a color code first.
+
 ## Authentication status
 
 `AuthStatus` is a set of flags. A ranked admin has `ADMIN | RANKED`. Test for a permission with `&`, never with `==`, `is`, or `in`.
