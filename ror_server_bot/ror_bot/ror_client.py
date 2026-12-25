@@ -12,6 +12,7 @@ from ror_server_bot.utils import singledispatchmethod
 from .commands import (
     command,
     CommandContext,
+    CommandError,
     CommandHandler,
     CommandRegistry,
     InvalidArgumentsError,
@@ -445,8 +446,7 @@ class RoRClient:
         seconds = int(args[0])
 
         if seconds < 1:
-            await self.send_chat('The countdown must be at least 1 second')
-            return
+            raise CommandError('The countdown must be at least 1 second')
 
         # The color code in front keeps the server from running a name such
         # as `!kick 5 x` as a command. See docs/protocol.md.
@@ -544,9 +544,9 @@ class RoRClient:
 
         position = self.server.get_position(uid)
         if position is None:
-            await self.send_chat('Could not get your position')
-        else:
-            await self.send_chat(f'Your position is: {position:.2f}')
+            raise CommandError('Could not get your position')
+
+        await self.send_chat(f'Your position is: {position:.2f}')
 
     @_execute_command.register
     async def _(
@@ -568,10 +568,10 @@ class RoRClient:
 
         rotation_radians = self.server.get_rotation(uid)
         if rotation_radians is None:
-            await self.send_chat('Could not get your rotation')
-        else:
-            rotation_degrees = math.degrees(rotation_radians)
-            await self.send_chat(f'Your rotation is: {rotation_degrees:.2f}')
+            raise CommandError('Could not get your rotation')
+
+        rotation_degrees = math.degrees(rotation_radians)
+        await self.send_chat(f'Your rotation is: {rotation_degrees:.2f}')
 
     @_execute_command.register
     async def _(

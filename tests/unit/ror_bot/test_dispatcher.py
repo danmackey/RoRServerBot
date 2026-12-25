@@ -42,6 +42,8 @@ class Client:
         self.server.get_user.side_effect = self._get_user
 
     def _get_user(self, uid: int) -> User:
+        # The server is no user, so the dispatcher must not look it up.
+        assert uid != SERVER_UID
         if uid != UID:
             raise UserNotFoundError(uid)
         return self.user

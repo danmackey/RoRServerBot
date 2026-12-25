@@ -21,6 +21,7 @@ HELP_HINT = 'Use >help <command> for more info'
 PLAYBACK_USAGE = (
     'Usage: >playback <play [filename]|stop [sid]|pause [sid]|resume [sid]>'
 )
+POSITION = f'Your position is: {Vector3(x=1, y=2, z=3):.2f}'
 MOVEBOT_HELP = (
     'Moves the bot to a different position on the map.\n'
     'Usage: >movebot <x> <y> <z>'
@@ -132,6 +133,7 @@ async def test_movebot(client: RoRClient) -> None:
 
 
 @pytest.mark.parametrize(('command', 'value', 'reply'), [
+    ('getpos', Vector3(x=1, y=2, z=3), POSITION),
     ('getpos', None, 'Could not get your position'),
     ('getrot', None, 'Could not get your rotation'),
     ('getrot', 0, 'Your rotation is: 0.00'),
@@ -140,7 +142,7 @@ async def test_player_position(
     client: RoRClient,
     monkeypatch: pytest.MonkeyPatch,
     command: str,
-    value: float | None,
+    value: Vector3 | float | None,
     reply: str
 ) -> None:
     add_player(client, AuthStatus.NONE)
