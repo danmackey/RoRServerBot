@@ -5,7 +5,6 @@ import time
 
 import pytest
 
-from ror_server_bot import RORNET_VERSION
 from ror_server_bot.ror_bot import RoRClientEvents
 from ror_server_bot.ror_bot.enums import AuthStatus, MessageType, StreamType
 from ror_server_bot.ror_bot.models import (
@@ -160,7 +159,7 @@ async def test_connect_registers_streams(
         assert connection.unique_id == BOT_UID
 
         hello = await server.receive(MessageType.HELLO)
-        assert hello.payload == RORNET_VERSION.encode()
+        assert hello.payload == b'RoRnet_2.45'
 
         frames = [
             await server.receive(MessageType.STREAM_REGISTER)
