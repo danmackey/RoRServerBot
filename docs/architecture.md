@@ -24,10 +24,11 @@ These are outside the goal:
 | `CommandDispatcher` | Checks cooldowns, permissions, and arguments, calls the command's handler, and answers errors |
 | `packet_handlers.py` | Finds the `@handles(MessageType.X)` methods of `RoRConnection`, one for each message type |
 | `StreamRecorder` | Recording and playback |
+| `events.py` | A dataclass for each event that `RoRConnection` emits |
 | `ror_bot/models/` | Packets, message structs, and stream data |
 | `config/` | Config models and file parsers |
 
-`RoRConnection` publishes `RoRClientEvents` through a pyee `AsyncIOEventEmitter`. `RoRClient` and `StreamRecorder` subscribe to it. This separation is the main design decision of the rewrite: the recorder and the Discord bridge can each listen to a connection without changing it.
+`RoRConnection` publishes the events in `ror_bot/events.py`. Each one is a frozen dataclass, such as `ChatEvent`, and a listener takes that object as its only argument. The `on`, `once`, and `remove_listener` methods are a typed facade over a pyee `AsyncIOEventEmitter`, so mypy rejects a listener for the wrong event. `RoRClient` and `StreamRecorder` subscribe to it. This separation is the main design decision of the rewrite: the recorder and the Discord bridge can each listen to a connection without changing it.
 
 ## Target structure
 
@@ -43,10 +44,9 @@ The event emitter stays. `RoRConnection` splits by responsibility.
 | `StreamRecorder` | Recording and playback | The same class, repaired |
 | `DiscordBridge` | Chat relay and Discord commands | `Discord_Layer` and `Main` in the legacy bot |
 
-Two more changes go with the split:
+One more change goes with the split:
 
 - **Pure wire models.** Message models hold only what's in the packet. `position`, `rotation`, and `actor_type` move to a `Stream` object that wraps the stream register.
-- **Typed events.** Each event carries one frozen dataclass instead of positional arguments, so mypy can check listeners.
 
 ## Principles
 

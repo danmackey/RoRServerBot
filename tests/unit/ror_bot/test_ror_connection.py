@@ -6,8 +6,8 @@ import struct
 
 import pytest
 
-from ror_server_bot.ror_bot import RoRClientEvents
 from ror_server_bot.ror_bot.enums import MessageType, StreamType
+from ror_server_bot.ror_bot.events import ChatEvent
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 
 PLAYER_UID = 8
@@ -88,7 +88,7 @@ async def test_closed_connection_raises_connection_error(
 
 async def test_largest_payload_is_accepted(connection: RoRConnection) -> None:
     messages: list[str] = []
-    connection.on(RoRClientEvents.CHAT, lambda _, text: messages.append(text))
+    connection.on(ChatEvent, lambda event: messages.append(event.message))
     connection._reader.feed_data(
         pack_header(MessageType.CHAT, 8192) + b'a' * 8192
     )
@@ -115,13 +115,13 @@ async def test_oversized_payload_is_not_read(
 async def test_burst_lets_other_tasks_run(connection: RoRConnection) -> None:
     order: list[str] = []
 
-    async def on_chat(_: int, text: str) -> None:
-        order.append(f'async {text}')
+    async def on_chat(event: ChatEvent) -> None:
+        order.append(f'async {event.message}')
 
-    connection.on(RoRClientEvents.CHAT, on_chat)
+    connection.on(ChatEvent, on_chat)
     connection.on(
-        RoRClientEvents.CHAT,
-        lambda _, text: order.append(f'sync {text}')
+        ChatEvent,
+        lambda event: order.append(f'sync {event.message}')
     )
     for text in (b'1', b'2'):
         connection._reader.feed_data(pack_header(MessageType.CHAT, 1) + text)

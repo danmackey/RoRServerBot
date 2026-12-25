@@ -1,5 +1,6 @@
 import json
 import os
+import struct
 import traceback
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -13,7 +14,13 @@ from ror_server_bot.ror_bot.enums import (
     AuthStatus,
     StreamType,
 )
+from ror_server_bot.ror_bot.events import (
+    ChatEvent,
+    FrameStepEvent,
+    StreamDataEvent,
+)
 from ror_server_bot.ror_bot.models import (
+    ActorStreamData,
     ActorStreamRegister,
     UserInfo,
     Vector3,
@@ -464,6 +471,58 @@ async def test_play_command(
     client.server = connection
     client.stream_recorder = StreamRecorder(connection)
 
-    await client._on_chat(UID, f'>playback play {name}')
+    await client._on_chat(ChatEvent(UID, f'>playback play {name}'))
 
     assert bool(client.stream_recorder.playlist) is plays
+
+
+async def test_recording_listens_to_events() -> None:
+    connection = RoRConnection(
+        username='bot',
+        user_token='',
+        password='',
+        host='127.0.0.1',
+        port=12000,
+    )
+    save_recording(Path('source.rec'))
+    recording = Recording.load('source.rec', connection)
+    stream = recording.stream
+    other_stream = stream.model_copy(update={'origin_stream_id': SID + 1})
+    data = ActorStreamData.from_bytes(
+        struct.pack('<ifffifffII3f', *[0] * 10, 4, 5, 6)
+    )
+    event = StreamDataEvent(UID, stream, data)
+    recording.frames.clear()
+
+    recording.start_recording()
+    for emitted in (
+        event,
+        StreamDataEvent(UID, stream, None),
+        StreamDataEvent(UID + 1, stream, data),
+        StreamDataEvent(UID, other_stream, data),
+    ):
+        connection._emit(emitted)
+    assert recording.frames == [data.pack()]
+
+    recording.stop_recording()
+    connection._emit(event)
+    assert recording.frames == [data.pack()]
+
+
+async def test_playback_listens_to_frame_steps(
+    connection: Mock
+) -> None:
+    save_recording(Path('source.rec'))
+    recording = Recording.load('source.rec', connection)
+
+    await recording.play()
+    connection.on.assert_called_once_with(
+        FrameStepEvent,
+        recording._on_frame_step
+    )
+
+    await recording.stop_playback()
+    connection.remove_listener.assert_called_once_with(
+        FrameStepEvent,
+        recording._on_frame_step
+    )
