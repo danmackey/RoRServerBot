@@ -51,10 +51,18 @@ class FakeRoRServer:
     Everything else is up to the test.
     """
 
-    def __init__(self) -> None:
-        """Reserve a free port. It refuses connections until `start`."""
+    def __init__(self, port: int = 0) -> None:
+        """Reserve a port. It refuses connections until `start`.
+
+        :param port: The port, defaults to 0 for any free one.
+        :raises OSError: If the port is in use.
+        """
         self._socket = socket.socket()
-        self._socket.bind(('127.0.0.1', 0))
+        try:
+            self._socket.bind(('127.0.0.1', port))
+        except OSError:
+            self._socket.close()
+            raise
         self.host: str
         self.port: int
         self.host, self.port = self._socket.getsockname()
