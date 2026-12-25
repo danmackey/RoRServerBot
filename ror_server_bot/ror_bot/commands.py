@@ -69,6 +69,8 @@ class CommandSpec:
     cooldown: float | None = None
     """Seconds before the same player can run any command again after this
     one, or `None` for the default."""
+    hidden: bool = False
+    """Whether `help` leaves the command out, as if it didn't exist."""
 
     def __post_init__(self) -> None:
         for name in self.names:
@@ -103,6 +105,7 @@ def command[THandler: CommandHandler](
     min_args: int = 0,
     max_args: int | None = 0,
     cooldown: float | None = None,
+    hidden: bool = False,
 ) -> Callable[[THandler], THandler]:
     """Declare a method as the handler of a chat command.
 
@@ -136,6 +139,7 @@ def command[THandler: CommandHandler](
             min_args=min_args,
             max_args=max_args,
             cooldown=cooldown,
+            hidden=hidden,
         )
         setattr(func, _SPEC_ATTRIBUTE, spec)
         return func

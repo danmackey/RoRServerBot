@@ -264,6 +264,11 @@ async def test_recording_commands_need_moderator(
     'gtg',
     'back',
     'countdown 1',
+    'countdown2',
+    'police !kick 5 x',
+    'ems !kick 5 x',
+    'fire !kick 5 x',
+    'rip !kick 5 x',
 ])
 async def test_player_text_cannot_run_server_commands(
     server: FakeRoRServer,
@@ -312,6 +317,31 @@ async def test_errors_are_private_if_the_bot_is_staff(
             await server.send(Frame(MessageType.CHAT, command, 8))
             reply = await server.receive(MessageType.CHAT)
             assert reply.payload == expected
+
+
+@pytest.mark.parametrize(('bot_auth', 'expected'), [
+    (AuthStatus.MOD, b'!kick 8 He asked for it... literally!'),
+    (AuthStatus.ADMIN, b'!kick 8 He asked for it... literally!'),
+    (
+        AuthStatus.NONE,
+        (
+            b"I can't kick you, because I'm not a moderator or admin "
+            b'here'
+        )
+    ),
+])
+async def test_kickme(
+    server: FakeRoRServer,
+    bot_auth: AuthStatus,
+    expected: bytes
+) -> None:
+    server.bot_auth = bot_auth
+
+    async with connected(make_client(server)):
+        await server.send(
+            Frame(MessageType.USER_INFO, make_player().pack(), 8)
+        )
+        assert await ask(server, 8, b'>kickme') == expected
 
 
 async def test_cooldown_ends_when_the_player_leaves(

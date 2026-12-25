@@ -12,9 +12,8 @@ This table lists what the legacy bot does and where the rewrite stands, as of Oc
 | Distance statistics | Ported, but nothing displays them | [P6-5](https://github.com/danmackey/RoRServerBot/issues/74) |
 | Stream recording and playback | Ported with JSON files. Custom filenames and looping are missing | [P5-7](https://github.com/danmackey/RoRServerBot/issues/67) |
 | Legacy `.rec` recordings | Dropped on October 12, 2026 | [P5-9](https://github.com/danmackey/RoRServerBot/issues/69) |
-| `ping`, `brb`, `afk`, `back`, `gtg`, `version`, `countdown`, `record`, `playback`, `help` | Ported, with a configurable prefix | None |
-| `getpos` | Ported without the `getpos SID` form | [P2-9](https://github.com/danmackey/RoRServerBot/issues/38) |
-| `police`, `ems`, `fire`, `rip`, `kickme`, `fps`, `pong`, `countdown2`, and wrong-prefix hints | Missing | [P2-9](https://github.com/danmackey/RoRServerBot/issues/38) |
+| `ping`, `brb`, `afk`, `back`, `gtg`, `version`, `countdown`, `countdown2`, `police`, `ems`, `fire`, `rip`, `kickme`, `fps`, `pong`, `getpos`, `record`, `playback`, `help`, and wrong-prefix hints | Ported, with a configurable prefix | None |
+| The server's `!` commands in the `help` reply | Dropped. The server lists them with `!help` | None |
 | `say`, `give`, and `r` | Dropped. They only reply that the command is disabled | None |
 | Splitting long chat messages | Missing | [P2-8](https://github.com/danmackey/RoRServerBot/issues/37) |
 | Bot position per server | Missing. The legacy bot hardcodes it | [P3-7](https://github.com/danmackey/RoRServerBot/issues/45) |

@@ -213,7 +213,7 @@ class CommandDispatcher:
         """Get the text that explains the commands.
 
         :param user: The player who asks. The list has only the commands
-        that this player can run.
+        that this player can run. Hidden commands are treated as unknown.
         :param name: The name or alias of the command to explain, or `None`
         to list all of them.
         :raises CommandError: If there is no command with that name.
@@ -221,7 +221,8 @@ class CommandDispatcher:
         if name is None:
             names = [
                 name
-                for spec in self._registry if _is_allowed(user, spec)
+                for spec in self._registry
+                if _is_allowed(user, spec) and not spec.hidden
                 for name in spec.names
             ]
             return (
@@ -230,7 +231,7 @@ class CommandDispatcher:
             )
 
         spec = self._registry.get(name)
-        if spec is None:
+        if spec is None or spec.hidden:
             raise CommandError(f'Invalid command: {name}')
 
         return f'{spec.description}\n{self._get_usage(spec, name.lower())}'

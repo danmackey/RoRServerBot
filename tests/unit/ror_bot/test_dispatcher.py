@@ -89,6 +89,11 @@ class Client:
     async def _free(self, ctx: CommandContext) -> None:
         self.calls.append((ctx.name, ctx.args))
 
+    @command('secret', description='', hidden=True)
+    async def _secret(self, ctx: CommandContext) -> None:
+        self.calls.append((ctx.name, ctx.args))
+        await ctx.reply('found')
+
 
 REGISTRY = CommandRegistry(Client)
 
@@ -120,6 +125,7 @@ def _no_delay(monkeypatch: pytest.MonkeyPatch) -> None:
     Case('>ping', 'pong', ('ping', []), is_error=False),
     Case('>PiNg  ', 'pong', ('ping', []), is_error=False),
     Case('>afk', 'afk', ('afk', []), is_error=False),
+    Case('>secret', 'found', ('secret', []), is_error=False),
     Case('>tell  a   B', 'told', ('tell', ['a', 'B']), is_error=False),
     # Argument counts
     Case('>ping 1', 'Usage: >ping'),
@@ -391,7 +397,8 @@ def test_help_for_a_command(name: str, expected: str) -> None:
     assert make_dispatcher(client).get_help(client.user, name) == expected
 
 
-def test_help_for_an_unknown_command() -> None:
-    client = Client()
-    with pytest.raises(CommandError, match=r'^Invalid command: !kick$'):
-        make_dispatcher(client).get_help(client.user, '!kick')
+@pytest.mark.parametrize('name', ['!kick', 'secret'])
+def test_help_for_an_unknown_or_hidden_command(name: str) -> None:
+    client = Client(AuthStatus.ADMIN)
+    with pytest.raises(CommandError, match=f'^Invalid command: {name}$'):
+        make_dispatcher(client).get_help(client.user, name)
