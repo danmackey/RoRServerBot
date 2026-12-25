@@ -323,6 +323,7 @@ async def test_position_and_rotation_on_foot_and_in_a_vehicle(
     walk = struct.pack('<i3f2f10s', 1, 1, 2, 3, math.pi / 2, 0, b'Walk')
     drive = struct.pack('<i3fi3f2I3f', *[0] * 10, 4, 5, 6)
     attach = struct.pack('<4i', 2, 9, 12, 0)
+    detach = struct.pack('<i', 3)
 
     async def check(uid: int, position: str, rotation: str) -> None:
         for command, expected in (
@@ -348,6 +349,8 @@ async def test_position_and_rotation_on_foot_and_in_a_vehicle(
         )
         await server.send(Frame(MessageType.STREAM_REGISTER, register, 9, 12))
 
+        # Out of a vehicle that the player was in before the bot joined.
+        await server.send(Frame(MessageType.STREAM_DATA, detach, 8, 11))
         await check(
             8,
             'Could not get your position',
@@ -371,7 +374,6 @@ async def test_position_and_rotation_on_foot_and_in_a_vehicle(
                 'Your rotation is only available on foot'
             )
 
-        detach = struct.pack('<i', 3)
         await server.send(Frame(MessageType.STREAM_DATA, detach, 8, 11))
         await check(8, *on_foot)
 
