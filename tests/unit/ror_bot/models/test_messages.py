@@ -431,6 +431,81 @@ def test_text_ends_at_first_nul(
     assert type(message).from_bytes(dirty) == message
 
 
+def test_cut_username_is_readable() -> None:
+    """The server cuts long names, which can split a character"""
+    values = list(USER_INFO.model_dump().values())
+    data = struct.pack(
+        UserInfo.STRUCT_FORMAT,
+        *(v.encode() if isinstance(v, str) else v for v in values[:4]),
+        '\u0436'.encode() * 19 + b'\xef',
+        *(v.encode() if isinstance(v, str) else v for v in values[5:]),
+    )
+    assert UserInfo.from_bytes(data).username == '\u0436' * 19 + '\ufffd'
+
+
+@pytest.mark.parametrize(
+    ('message', 'field', 'offset', 'size'),
+    [
+        pytest.param(SERVER_INFO, 'terrain_name', 20, 128, id='terrain-name'),
+        pytest.param(SERVER_INFO, 'motd', 277, 4096, id='motd'),
+        pytest.param(USER_INFO, 'username', 16, 40, id='username'),
+        pytest.param(
+            USER_INFO,
+            'session_options',
+            231,
+            128,
+            id='session-options',
+        ),
+        pytest.param(CHAT_REGISTER, 'name', 16, 128, id='stream-name'),
+        pytest.param(CHAT_REGISTER, 'reg_data', 144, 128, id='reg-data'),
+        pytest.param(ACTOR_REGISTER, 'name', 16, 128, id='actor-name'),
+        pytest.param(ACTOR_REGISTER, 'skin', 152, 60, id='skin'),
+        pytest.param(
+            ACTOR_REGISTER,
+            'section_config',
+            212,
+            60,
+            id='section-config',
+        ),
+    ],
+)
+def test_long_text_is_cut_between_characters(
+    message: Message,
+    field: str,
+    offset: int,
+    size: int,
+) -> None:
+    """The text fits the limit in characters, but not in bytes"""
+    def set_text(text: str) -> Message:
+        return type(message).model_validate(
+            message.model_dump() | {field: text}
+        )
+
+    text = 'a' + '\u00e9' * (size - 1)
+    # The field's last byte would be half a character.
+    whole = 'a' + '\u00e9' * (size // 2 - 1)
+
+    packed = set_text(text).pack()
+    assert packed[offset:offset + size] == whole.encode() + b'\x00'
+    assert type(message).from_bytes(packed) == set_text(whole)
+
+    cut = packed[:offset] + text.encode()[:size] + packed[offset + size:]
+    assert type(message).from_bytes(cut) == set_text(whole + '\ufffd')
+
+
+@pytest.mark.parametrize('character', ['\u00e9', '\u6f22', '\U0001f600'])
+def test_cut_drops_every_byte_of_a_character(character: str) -> None:
+    """All but the last byte of the character fit in the field"""
+    start = 'a' * (41 - len(character.encode()))
+    user_info = USER_INFO.model_copy(update={'username': start + character})
+    assert user_info.pack()[16:56] == start.encode().ljust(40, b'\x00')
+
+
+def test_text_that_fills_its_field_is_not_cut() -> None:
+    user_info = USER_INFO.model_copy(update={'username': '\u00e9' * 20})
+    assert user_info.pack()[16:56] == '\u00e9'.encode() * 20
+
+
 def test_c_string_validator_rejects_unknown_field() -> None:
     with pytest.raises(PydanticUserError, match='incorrect fields'):
         class Model(BaseModel):
@@ -475,27 +550,32 @@ def test_stream_register_factory(
 def test_stream_registers_do_not_share_position(data: bytes) -> None:
     first = stream_register_factory(data)
     second = stream_register_factory(data)
-    assert not isinstance(first, ChatStreamRegister)
-    assert not isinstance(second, ChatStreamRegister)
+    assert isinstance(first, ActorStreamRegister | CharacterStreamRegister)
+    assert isinstance(second, ActorStreamRegister | CharacterStreamRegister)
 
     assert first.position is not second.position
     first.position[0] = 1.5
     assert second.position == Vector3()
 
 
-@pytest.mark.parametrize(
-    ('stream_type', 'error'),
-    [
-        pytest.param(2, 'Invalid stream type', id='ai'),
-        pytest.param(4, 'not a valid StreamType', id='unknown'),
-    ],
-)
-def test_stream_register_factory_rejects_type(
-    stream_type: int,
-    error: str,
+@pytest.mark.parametrize('stream_type', [
+    StreamType.CHAT,
+    StreamType.CHARACTER,
+    StreamType.AI,
+])
+def test_generic_stream_register_accepts_any_name(
+    stream_type: StreamType
 ) -> None:
-    data = struct.pack('<4i128s128s', stream_type, 0, 7, 10, b'default', b'')
-    with pytest.raises(ValueError, match=error):
+    data = struct.pack('<4i128s128s', stream_type, 0, 7, 10, b'other', b'1')
+    stream = stream_register_factory(data)
+    assert stream.type is stream_type
+    assert stream.name == 'other'
+    assert stream.pack() == data
+
+
+def test_stream_register_factory_rejects_unknown_type() -> None:
+    data = struct.pack('<4i128s128s', 4, 0, 7, 10, b'default', b'')
+    with pytest.raises(ValueError, match='not a valid StreamType'):
         stream_register_factory(data)
 
 

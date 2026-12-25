@@ -2,10 +2,10 @@
 
 version: "3"
 
-# `tools/` is left out because it fails the type check on Linux. The legacy
-# scripts at the repo root predate these checks and are not held to them.
+# The legacy scripts at the repo root predate these checks and are not held to
+# them.
 vars:
-  PATHS: ror_server_bot tests
+  PATHS: ror_server_bot tests tools
 
 tasks:
   ruff:

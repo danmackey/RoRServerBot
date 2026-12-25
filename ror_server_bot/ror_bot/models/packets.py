@@ -20,7 +20,7 @@ class BasePacket(Message):
     ```
     """
 
-    type: MessageType
+    type: int
     source: int
     """The uid of the sender. The server uses -1 for its own messages."""
     stream_id: int
@@ -131,6 +131,10 @@ class WrongVersionLegacyPacket(BasePacket):
     type: Literal[MessageType.WRONG_VERSION_LEGACY]
 
 
+class UnknownPacket(BasePacket):
+    """A packet with a type that isn't in `MessageType`."""
+
+
 Packet = Annotated[
     HelloPacket
     | WelcomePacket
@@ -166,7 +170,23 @@ def packet_factory(
     source: int,
     stream_id: int,
     size: int
-) -> Packet:
+) -> Packet | UnknownPacket:
+    """Creates a packet without its payload from the header fields.
+
+    :param message_type: The message type, which can be unknown.
+    :param source: The uid of the sender.
+    :param stream_id: The stream id.
+    :param size: The size of the payload.
+    :return: The packet, or an `UnknownPacket` if the type is unknown.
+    """
+    if message_type not in MessageType:
+        return UnknownPacket(
+            type=message_type,
+            source=source,
+            stream_id=stream_id,
+            size=size
+        )
+
     packet = PacketValidator.validate_python({
         'type': message_type,
         'source': source,

@@ -46,6 +46,30 @@ async def test_scripted_replies(
         second.close()
 
 
+async def test_registrations_are_sent_back_once(server: FakeRoRServer) -> None:
+    early = [
+        Frame(MessageType.STREAM_REGISTER, b'chat', 7, 10),
+        Frame(MessageType.STREAM_REGISTER, b'character', 7, 11),
+    ]
+    late = Frame(MessageType.STREAM_REGISTER, b'actor', 7, 12)
+    data = Frame(MessageType.STREAM_DATA, b'data', 7, 11)
+    async with asyncio.timeout(5):
+        reader, writer = await asyncio.open_connection(
+            server.host,
+            server.port
+        )
+        for frame in (*early, data, late, data):
+            writer.write(frame.pack())
+        writer.write(Frame(MessageType.USER_LEAVE).pack())
+
+        received = await reader.read()
+        assert received.startswith(b''.join(frame.pack() for frame in early))
+        assert received.count(b'chat') == 1
+        assert b'actor' not in received
+
+        writer.close()
+
+
 async def test_stop_closes_every_connection(server: FakeRoRServer) -> None:
     async with asyncio.timeout(5):
         writers = []

@@ -14,7 +14,7 @@ from ror_server_bot.ror_bot.models import (
     ChatStreamRegister,
     UserInfo,
 )
-from ror_server_bot.ror_bot.user import User
+from ror_server_bot.ror_bot.user import StreamNotFoundError, User
 
 CHAT_SID = 10
 CHARACTER_SID = 11
@@ -96,3 +96,9 @@ def test_add_stream_sets_actor_type(
     user.add_stream(stream)
     assert user.get_stream(ACTOR_SID) is stream
     assert stream.actor_type is actor_type
+
+
+def test_delete_unknown_stream(user: User) -> None:
+    with pytest.raises(StreamNotFoundError):
+        user.delete_stream(ACTOR_SID)
+    assert user.stream_ids == [CHAT_SID, CHARACTER_SID]

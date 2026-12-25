@@ -46,7 +46,9 @@ class Frame(NamedTuple):
 class FakeRoRServer:
     """A server for one bot at a time, which can reconnect
 
-    It answers the handshake by itself. Everything else is up to the test.
+    It answers the handshake by itself. When the bot sends its first stream
+    data, it sends the bot's stream registrations back, like the real server.
+    Everything else is up to the test.
     """
 
     def __init__(self) -> None:
@@ -113,6 +115,8 @@ class FakeRoRServer:
         writer: asyncio.StreamWriter
     ) -> None:
         self._writer = writer
+        registrations: list[Frame] = []
+        has_sent_registrations = False
         # The bot can close the connection at any point.
         with contextlib.suppress(asyncio.IncompleteReadError, ConnectionError):
             while True:
@@ -125,6 +129,16 @@ class FakeRoRServer:
                 reply = self._get_reply(frame)
                 if reply is not None:
                     writer.write(reply.pack())
+                    await writer.drain()
+                if message_type == MessageType.STREAM_REGISTER:
+                    registrations.append(frame)
+                elif (
+                    message_type == MessageType.STREAM_DATA
+                    and not has_sent_registrations
+                ):
+                    has_sent_registrations = True
+                    for registration in registrations:
+                        writer.write(registration.pack())
                     await writer.drain()
                 if message_type == MessageType.USER_LEAVE:
                     break

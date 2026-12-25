@@ -6,7 +6,7 @@ import struct
 import pytest
 
 from ror_server_bot.ror_bot import RoRClientEvents
-from ror_server_bot.ror_bot.enums import MessageType
+from ror_server_bot.ror_bot.enums import MessageType, StreamType
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 
 PLAYER_UID = 8
@@ -141,3 +141,32 @@ async def test_burst_is_read_without_pauses(
     async with asyncio.timeout(1):
         with pytest.raises(ConnectionError, match='Server closed'):
             await read_until_error(connection)
+
+
+async def test_failed_reply_ends_connection(
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(_: object) -> None:
+        raise ConnectionResetError('Connection lost')
+
+    monkeypatch.setattr(connection, '_send', fail)
+    connection.add_user(
+        connection._user_info.model_copy(update={'unique_id': PLAYER_UID})
+    )
+    # The bot replies to the registration of an actor.
+    payload = struct.pack(
+        '<iiii128s128s',
+        StreamType.ACTOR,
+        0,
+        PLAYER_UID,
+        12,
+        b'agorao.truck',
+        b''
+    )
+    connection._reader.feed_data(
+        pack_header(MessageType.STREAM_REGISTER, len(payload)) + payload
+    )
+
+    with pytest.raises(ConnectionResetError, match='Connection lost'):
+        await read_until_error(connection)
