@@ -1,5 +1,6 @@
 import asyncio
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -9,7 +10,7 @@ from ror_server_bot.ror_bot.enums import MessageType
 from tests.integration.fake_server import connected, FakeRoRServer, Frame
 
 
-def make_client(server: FakeRoRServer) -> RoRClient:
+def make_client(server: FakeRoRServer, tries: int = 2) -> RoRClient:
     """A client for the fake server that has not connected"""
     return RoRClient(RoRClientConfig(
         id='test',
@@ -22,18 +23,10 @@ def make_client(server: FakeRoRServer) -> RoRClient:
         user=UserConfig(),
         discord_channel_id=0,
         reconnection_interval=0,
-        reconnection_tries=2,
+        reconnection_tries=tries,
     ))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='P1-5 (#22): the second attempt enters the same task group again',
-    raises=pytest.RaisesExc(
-        RuntimeError,
-        match='has already been entered'
-    ),
-)
 async def test_retry_after_refused_connection(
     stopped_server: FakeRoRServer,
     monkeypatch: pytest.MonkeyPatch
@@ -57,6 +50,53 @@ async def test_retry_after_refused_connection(
     async with connected(client):
         assert client.server.is_connected
         assert refusals == 1
+
+
+@pytest.mark.parametrize('tries', [1, 3])
+async def test_gives_up_after_every_try(
+    stopped_server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
+    tries: int
+) -> None:
+    open_connection = AsyncMock(wraps=asyncio.open_connection)
+    monkeypatch.setattr(asyncio, 'open_connection', open_connection)
+
+    with pytest.raises(ConnectionError, match=f'after {tries} attempts') as e:
+        await make_client(stopped_server, tries).__aenter__()
+
+    assert open_connection.await_count == tries
+    assert isinstance(e.value.__cause__, ConnectionRefusedError)
+
+
+async def test_retry_after_timeout(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    open_connection = AsyncMock(
+        side_effect=[TimeoutError, await asyncio.open_connection(
+            server.host,
+            server.port
+        )]
+    )
+    monkeypatch.setattr(asyncio, 'open_connection', open_connection)
+
+    async with connected(make_client(server)) as client:
+        assert client.server.is_connected
+
+
+async def test_rejection_is_not_retried(server: FakeRoRServer) -> None:
+    server.user_info_reply = Frame(MessageType.WRONG_PASSWORD)
+
+    async with asyncio.timeout(5):
+        with pytest.RaisesGroup(
+            pytest.RaisesExc(ConnectionError, match='Wrong password')
+        ):
+            await make_client(server).__aenter__()
+
+    await server.receive(MessageType.HELLO)
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.2):
+            await server.receive(MessageType.HELLO)
 
 
 async def test_server_cannot_run_commands(server: FakeRoRServer) -> None:
