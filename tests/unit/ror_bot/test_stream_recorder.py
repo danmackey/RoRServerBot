@@ -279,9 +279,14 @@ def test_saved_file_has_no_secrets(
     recorder.recordings[UID][SID].frames.append(b'frame')
     name = recorder.stop_recording(UID, SID)
 
-    contents = (recordings / name).read_text()
-    assert TOKEN not in contents
-    assert PASSWORD not in contents
+    # An old recording that is saved again
+    source.filename = Path('again.rec')
+    source.save()
+
+    for saved in name, 'again.rec':
+        contents = (recordings / saved).read_text()
+        assert TOKEN not in contents
+        assert PASSWORD not in contents
     # The user in the session keeps them.
     assert source.user.user_token == TOKEN
     assert source.user.server_password == PASSWORD
