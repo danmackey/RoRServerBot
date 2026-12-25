@@ -393,12 +393,17 @@ async def test_drops_stream_state_of_older_file(
     version: str
 ) -> None:
     path = recordings / 'old.rec'
-    path.write_text(json.dumps(RECORDING_0_1_0 | {'version': version}))
+    data = json.loads(json.dumps(RECORDING_0_1_0 | {'version': version}))
+    frame = ActorStreamData.from_bytes(bytes(ActorStreamData.calc_size()))
+    data['recording']['frames'] = [frame.pack().hex()]
+    path.write_text(json.dumps(data))
 
     recorder = StreamRecorder(connection)
     await recorder.play_recording('old.rec')
     [recording] = recorder.playlist
     connection.register_stream.assert_awaited_once_with(recording.stream)
+    await recording._on_frame_step(0.1)
+    connection.send_actor_stream_data.assert_awaited_once_with(SID, frame)
 
     recording.save()
     stream = json.loads(path.read_bytes())['recording']['stream']
