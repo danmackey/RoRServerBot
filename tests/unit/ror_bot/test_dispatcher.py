@@ -80,6 +80,14 @@ class Client:
         self.calls.append((ctx.name, ctx.args))
         raise ERRORS[ctx.args[0]]
 
+    @command('slow', description='', cooldown=30)
+    async def _slow(self, ctx: CommandContext) -> None:
+        self.calls.append((ctx.name, ctx.args))
+
+    @command('free', description='', cooldown=0)
+    async def _free(self, ctx: CommandContext) -> None:
+        self.calls.append((ctx.name, ctx.args))
+
 
 REGISTRY = CommandRegistry(Client)
 
@@ -186,7 +194,7 @@ async def test_ignored_lines(uid: int, line: str) -> None:
 async def test_only_unexpected_errors_log_a_traceback(
     caplog: pytest.LogCaptureFixture
 ) -> None:
-    dispatcher = make_dispatcher(Client())
+    dispatcher = make_dispatcher(Client(AuthStatus.MOD))
 
     for error in ERRORS:
         await dispatcher.dispatch(UID, f'>fail {error}')
@@ -216,9 +224,124 @@ async def test_prefix_can_have_several_characters() -> None:
     client.send_error_reply.assert_awaited_once_with(UID, 'Usage: !!ping')
 
 
+class Chat:
+    """Sends lines to a dispatcher at set times and records the outcome"""
+
+    def __init__(self) -> None:
+        self.time = 1000.0
+        self.client = Client()
+        self.dispatcher = CommandDispatcher(
+            self.client,  # type: ignore[arg-type]
+            REGISTRY,
+            '>',
+            clock=lambda: self.time
+        )
+
+    async def send(
+        self,
+        line: str,
+        at: float,
+        uid: int = UID,
+        auth: AuthStatus = AuthStatus.NONE
+    ) -> str | None:
+        """Send a line, and return the error reply, `'ran'` or `None`"""
+        self.time = 1000 + at
+        self.client.calls.clear()
+        self.client.send_error_reply.reset_mock()
+        user = Mock(spec=User, unique_id=uid, auth_status=auth)
+        self.client.server.get_user = Mock(return_value=user)
+
+        await self.dispatcher.dispatch(uid, line)
+
+        if not self.client.send_error_reply.await_args_list:
+            return 'ran' if self.client.calls else None
+        (call,) = self.client.send_error_reply.await_args_list
+        to_uid, reply = call.args
+        assert to_uid == uid
+        assert isinstance(reply, str)
+        return reply
+
+
+def slow_down(seconds: int) -> str:
+    return f'Slow down! Seconds until your next command: {seconds}'
+
+
+@pytest.fixture
+def chat(monkeypatch: pytest.MonkeyPatch) -> Chat:
+    monkeypatch.setattr(dispatcher_module, 'DEFAULT_COOLDOWN_SEC', 5)
+    return Chat()
+
+
+async def test_cooldown_warns_once_per_window(chat: Chat) -> None:
+    assert await chat.send('>ping', at=0) == 'ran'
+    assert await chat.send('>ping', at=0.5) == slow_down(5)
+    # The wait covers every command, and refused ones don't extend it.
+    assert await chat.send('>afk', at=1) is None
+    assert await chat.send('>ping', at=4.9) is None
+
+    assert await chat.send('>ping', at=5) == 'ran'
+    assert await chat.send('>ping', at=9.5) == slow_down(1)
+    assert await chat.send('>ping', at=9.9) is None
+
+
+async def test_command_sets_its_own_cooldown(chat: Chat) -> None:
+    assert await chat.send('>free', at=0) == 'ran'
+    assert await chat.send('>slow', at=0) == 'ran'
+    assert await chat.send('>free', at=6) == slow_down(24)
+    assert await chat.send('>ping', at=29) is None
+    assert await chat.send('>ping', at=30) == 'ran'
+
+
+@pytest.mark.parametrize('line', ['>ping 1', '>record start', '>fail bug'])
+async def test_failed_commands_start_a_cooldown(chat: Chat, line: str) -> None:
+    await chat.send(line, at=0)
+
+    assert await chat.send('>ping', at=1) == slow_down(4)
+
+
+async def test_unknown_commands_are_not_part_of_a_cooldown(
+    chat: Chat
+) -> None:
+    assert await chat.send('>_-', at=0) == 'Invalid command: >_-'
+    assert await chat.send('>ping', at=0) == 'ran'
+    assert await chat.send('>_-', at=1) == 'Invalid command: >_-'
+    assert await chat.send('>ping', at=2) == slow_down(3)
+
+
+@pytest.mark.parametrize(('auth', 'is_exempt'), [
+    (AuthStatus.MOD, True),
+    (AuthStatus.ADMIN | AuthStatus.RANKED, True),
+    (AuthStatus.RANKED, False),
+    (AuthStatus.BOT, False),
+])
+async def test_staff_have_no_cooldown(
+    chat: Chat,
+    auth: AuthStatus,
+    is_exempt: bool
+) -> None:
+    assert await chat.send('>ping', at=0, auth=auth) == 'ran'
+
+    reply = await chat.send('>ping', at=0, auth=auth)
+    assert reply == ('ran' if is_exempt else slow_down(5))
+
+
+async def test_players_have_separate_cooldowns(chat: Chat) -> None:
+    assert await chat.send('>ping', at=0) == 'ran'
+    assert await chat.send('>ping', at=0, uid=9) == 'ran'
+
+    chat.dispatcher.forget_user(UID)
+
+    assert await chat.send('>ping', at=1) == 'ran'
+    assert await chat.send('>ping', at=1, uid=9) == slow_down(4)
+
+
+def test_forgets_a_player_without_a_cooldown(chat: Chat) -> None:
+    chat.dispatcher.forget_user(99)
+
+
 @pytest.mark.parametrize(('auth', 'names'), [
-    (AuthStatus.NONE, 'ping, brb, AFK, tell, fail'),
-    (AuthStatus.MOD, 'ping, brb, AFK, record, tell, fail'),
+    (AuthStatus.NONE, 'ping, brb, AFK, tell, fail, slow, free'),
+    (AuthStatus.MOD, 'ping, brb, AFK, record, tell, fail, slow, free'),
 ])
 def test_help_lists_allowed_commands(auth: AuthStatus, names: str) -> None:
     client = Client(auth)

@@ -67,8 +67,8 @@ class CommandSpec:
     max_args: int | None = 0
     """The most arguments allowed, or `None` for no limit."""
     cooldown: float | None = None
-    """Seconds before the same player can run the command again, or `None`
-    for the default."""
+    """Seconds before the same player can run any command again after this
+    one, or `None` for the default."""
 
     def __post_init__(self) -> None:
         for name in self.names:
