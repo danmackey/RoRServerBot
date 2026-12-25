@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
-from ror_server_bot.ror_bot import RoRClient
+from ror_server_bot.ror_bot import dispatcher, RoRClient
 from ror_server_bot.ror_bot.enums import AuthStatus, MessageType
 from ror_server_bot.ror_bot.models import UserInfo
 from ror_server_bot.ror_bot.ror_connection import ConnectionRejectedError
@@ -209,9 +209,11 @@ async def test_server_cannot_run_commands(server: FakeRoRServer) -> None:
 ])
 async def test_recording_commands_need_moderator(
     server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
     auth: AuthStatus,
     is_allowed: bool
 ) -> None:
+    monkeypatch.setattr(dispatcher, 'DEFAULT_COOLDOWN_SEC', 0)
     player = make_player(auth=auth)
     # The arguments are wrong, so an allowed command has no side effects.
     expected = (
@@ -263,9 +265,11 @@ async def test_player_text_cannot_run_server_commands(
 ])
 async def test_errors_are_private_if_the_bot_is_staff(
     server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
     bot_auth: AuthStatus,
     prefix: bytes
 ) -> None:
+    monkeypatch.setattr(dispatcher, 'DEFAULT_COOLDOWN_SEC', 0)
     server.bot_auth = bot_auth
 
     async with connected(make_client(server)):
@@ -282,3 +286,28 @@ async def test_errors_are_private_if_the_bot_is_staff(
             await server.send(Frame(MessageType.CHAT, command, 8))
             reply = await server.receive(MessageType.CHAT)
             assert reply.payload == expected
+
+
+async def test_cooldown_ends_when_the_player_leaves(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dispatcher, 'DEFAULT_COOLDOWN_SEC', 60)
+    join = Frame(MessageType.USER_INFO, make_player().pack(), 8)
+    ping = Frame(MessageType.CHAT, b'>ping', 8)
+    server.bot_auth = AuthStatus.MOD
+
+    async with connected(make_client(server)):
+        await server.send(join)
+        for expected in (b'pong', b'!say 8 Slow down! '):
+            await server.send(ping)
+            reply = await server.receive(MessageType.CHAT)
+            assert reply.payload.startswith(expected)
+
+        # Reusing the uid shows that the bot dropped the old state.
+        await server.send(Frame(MessageType.USER_LEAVE, b'bye', 8))
+        await server.send(join)
+        await server.send(ping)
+
+        reply = await server.receive(MessageType.CHAT)
+        assert reply.payload == b'pong'
