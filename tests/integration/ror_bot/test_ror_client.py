@@ -7,7 +7,8 @@ import pytest
 
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import RoRClient
-from ror_server_bot.ror_bot.enums import MessageType
+from ror_server_bot.ror_bot.enums import AuthStatus, MessageType
+from ror_server_bot.ror_bot.models import UserInfo
 from ror_server_bot.ror_bot.ror_connection import ConnectionRejectedError
 from tests.integration.fake_server import connected, FakeRoRServer, Frame
 
@@ -147,3 +148,46 @@ async def test_server_cannot_run_commands(server: FakeRoRServer) -> None:
         # The bot answers in order, so an answer to the server comes first.
         reply = await server.receive(MessageType.CHAT)
         assert reply.payload == b'pong'
+
+
+@pytest.mark.parametrize(('auth', 'is_allowed'), [
+    (AuthStatus.NONE, False),
+    (AuthStatus.RANKED, False),
+    (AuthStatus.BOT, False),
+    (AuthStatus.BANNED, False),
+    (AuthStatus.ADMIN, True),
+    (AuthStatus.MOD, True),
+    (AuthStatus.ADMIN | AuthStatus.RANKED, True),
+    (AuthStatus.MOD | AuthStatus.RANKED, True),
+])
+async def test_recording_commands_need_moderator(
+    server: FakeRoRServer,
+    auth: AuthStatus,
+    is_allowed: bool
+) -> None:
+    player = UserInfo(
+        unique_id=8,
+        auth_status=auth,
+        username='player',
+        user_token='',
+        server_password='',
+        language='en-US',
+        client_name='RoR',
+        client_version='2022.12',
+        client_guid='',
+        session_type='normal',
+        session_options='',
+    )
+    # The arguments are wrong, so an allowed command has no side effects.
+    expected = (
+        b'Invalid arguments' if is_allowed
+        else b'You do not have permission to do that'
+    )
+
+    async with connected(make_client(server)):
+        await server.send(Frame(MessageType.USER_INFO, player.pack(), 8))
+
+        for command in (b'>record', b'>playback', b'>recordings extra'):
+            await server.send(Frame(MessageType.CHAT, command, 8))
+            reply = await server.receive(MessageType.CHAT)
+            assert reply.payload.startswith(expected), command

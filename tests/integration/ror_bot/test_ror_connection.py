@@ -97,6 +97,14 @@ def get_problems(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
+def get_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Get what the bot logged at `ERROR`"""
+    return [
+        record.message for record in caplog.records
+        if record.levelno == logging.ERROR
+    ]
+
+
 def bot_tasks() -> set[asyncio.Task]:
     """The running tasks, without the test and the fake server's own
 
@@ -241,9 +249,11 @@ async def test_silent_server_times_out(
 async def test_rejection_reaches_caller(
     server: FakeRoRServer,
     connection: RoRConnection,
+    *,
     attribute: str,
     message_type: MessageType,
-    reason: str
+    reason: str,
+    caplog: pytest.LogCaptureFixture
 ) -> None:
     setattr(server, attribute, Frame(message_type))
 
@@ -253,6 +263,9 @@ async def test_rejection_reaches_caller(
             await connection.__aenter__()
 
     assert not connection.is_connected
+    assert get_errors(caplog) == [
+        f'Rejected by {connection.address}: {reason}'
+    ]
 
 
 @pytest.mark.parametrize('attribute', ['hello_reply', 'user_info_reply'])
@@ -273,7 +286,8 @@ async def test_rejection_then_close_does_not_cancel_caller(
 
 async def test_rejection_after_handshake_ends_connection(
     server: FakeRoRServer,
-    connection: RoRConnection
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
 ) -> None:
     with pytest.RaisesGroup(
         pytest.RaisesExc(ConnectionRejectedError, match='RoR Client is banned')
@@ -281,6 +295,10 @@ async def test_rejection_after_handshake_ends_connection(
         async with connected(connection):
             await server.send(Frame(MessageType.BANNED))
             await asyncio.sleep(5)
+
+    assert get_errors(caplog) == [
+        f'Rejected by {connection.address}: RoR Client is banned'
+    ]
 
 
 async def test_default_handshake_timeout(connection: RoRConnection) -> None:
