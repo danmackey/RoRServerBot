@@ -66,7 +66,7 @@ class User(BaseModel):
 
     character_stream_id: int = -1
     chat_stream_id: int = -1
-    stats: UserStats = UserStats()
+    stats: UserStats = Field(default_factory=UserStats)
     current_stream: CurrentStream | None = None
     """The stream that the user is using, or None while that isn't known. It
     can be gone already, so use `UserRegistry.get_current_stream` to get the
