@@ -14,7 +14,11 @@ from ror_server_bot.ror_bot.models import (
     StreamRegister,
     Vector3,
 )
-from ror_server_bot.ror_bot.ror_connection import RoRConnection, SERVER_UID
+from ror_server_bot.ror_bot.ror_connection import (
+    ConnectionRejectedError,
+    RoRConnection,
+    SERVER_UID,
+)
 from tests.integration.fake_server import (
     BOT_UID,
     connected,
@@ -104,6 +108,101 @@ async def test_connect_registers_streams(
             (BOT_UID, connection.chat_sid),
             (BOT_UID, connection.character_sid),
         ]
+
+
+@pytest.mark.parametrize(('attribute', 'request_type'), [
+    ('hello_reply', MessageType.HELLO),
+    ('user_info_reply', MessageType.USER_INFO),
+])
+async def test_silent_server_times_out(
+    server: FakeRoRServer,
+    attribute: str,
+    request_type: MessageType
+) -> None:
+    setattr(server, attribute, None)
+    connection = RoRConnection(
+        username='bot',
+        user_token='',
+        password='',
+        host=server.host,
+        port=server.port,
+        handshake_timeout=0.2,
+    )
+
+    async with asyncio.timeout(2):
+        with pytest.raises(
+            ConnectionError,
+            match=f'did not reply to {request_type.name} within 0.2 seconds'
+        ) as exc_info:
+            await connection.__aenter__()
+
+    # The server might answer next time, so this isn't a rejection.
+    assert not isinstance(exc_info.value, ConnectionRejectedError)
+    assert not connection.is_connected
+
+
+@pytest.mark.parametrize('attribute', ['hello_reply', 'user_info_reply'])
+@pytest.mark.parametrize(
+    ('message_type', 'reason'),
+    [
+        pytest.param(message_type, reason, id=message_type.name)
+        for message_type, reason in (
+            (MessageType.SERVER_FULL, 'Server is full'),
+            (MessageType.WRONG_PASSWORD, 'Wrong password'),
+            (MessageType.WRONG_VERSION, 'Wrong version'),
+            (MessageType.WRONG_VERSION_LEGACY, 'Wrong version'),
+            (MessageType.BANNED, 'RoR Client is banned'),
+            (MessageType.NO_RANK, 'Server requires a ranked user token'),
+        )
+    ],
+)
+async def test_rejection_reaches_caller(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    attribute: str,
+    message_type: MessageType,
+    reason: str
+) -> None:
+    setattr(server, attribute, Frame(message_type))
+
+    # Shorter than the handshake's own timeout.
+    async with asyncio.timeout(2):
+        with pytest.raises(ConnectionRejectedError, match=f'^{reason}$'):
+            await connection.__aenter__()
+
+    assert not connection.is_connected
+
+
+@pytest.mark.parametrize('attribute', ['hello_reply', 'user_info_reply'])
+async def test_rejection_then_close_does_not_cancel_caller(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    attribute: str
+) -> None:
+    setattr(server, attribute, Frame(MessageType.WRONG_VERSION))
+
+    with pytest.raises(ConnectionRejectedError, match='Wrong version'):
+        await connection.__aenter__()
+
+    await server.stop()
+    # Give the reader time to notice that the connection closed.
+    await asyncio.sleep(0.2)
+
+
+async def test_rejection_after_handshake_ends_connection(
+    server: FakeRoRServer,
+    connection: RoRConnection
+) -> None:
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(ConnectionRejectedError, match='RoR Client is banned')
+    ):
+        async with connected(connection):
+            await server.send(Frame(MessageType.BANNED))
+            await asyncio.sleep(5)
+
+
+async def test_default_handshake_timeout(connection: RoRConnection) -> None:
+    assert connection._handshake_timeout == 5
 
 
 async def test_chat_packet_emits_event(
@@ -269,6 +368,8 @@ async def test_attempt_after_failed_handshake_starts_fresh(
             with pytest.raises(TimeoutError):
                 await connection.__aenter__()
 
+    connection._net_quality = 1
+
     assert connection._reader_task.done()
     assert connection._writer.is_closing()
     # The fake server has a task of its own for each connection.
@@ -280,6 +381,7 @@ async def test_attempt_after_failed_handshake_starts_fresh(
     async with connected(connection):
         assert connection.user_ids == [BOT_UID]
         assert connection.stream_ids == [10, 11]
+        assert connection._net_quality == 0
 
     first = await server.receive(MessageType.USER_INFO)
     assert await server.receive(MessageType.USER_INFO) == first

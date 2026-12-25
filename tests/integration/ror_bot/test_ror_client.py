@@ -1,4 +1,5 @@
 import asyncio
+import errno
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -7,6 +8,7 @@ import pytest
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import RoRClient
 from ror_server_bot.ror_bot.enums import MessageType
+from ror_server_bot.ror_bot.ror_connection import ConnectionRejectedError
 from tests.integration.fake_server import connected, FakeRoRServer, Frame
 
 
@@ -68,30 +70,64 @@ async def test_gives_up_after_every_try(
     assert isinstance(e.value.__cause__, ConnectionRefusedError)
 
 
-async def test_retry_after_timeout(
+@pytest.mark.parametrize('error', [
+    TimeoutError(),
+    OSError(errno.ENETUNREACH, 'Network is unreachable'),
+])
+async def test_retry_after_connect_error(
     server: FakeRoRServer,
-    monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
+    error: OSError
 ) -> None:
-    open_connection = AsyncMock(
-        side_effect=[TimeoutError, await asyncio.open_connection(
-            server.host,
-            server.port
-        )]
+    streams = await asyncio.open_connection(server.host, server.port)
+    monkeypatch.setattr(
+        asyncio,
+        'open_connection',
+        AsyncMock(side_effect=[error, streams])
     )
-    monkeypatch.setattr(asyncio, 'open_connection', open_connection)
 
     async with connected(make_client(server)) as client:
         assert client.server.is_connected
 
 
-async def test_rejection_is_not_retried(server: FakeRoRServer) -> None:
-    server.user_info_reply = Frame(MessageType.WRONG_PASSWORD)
+@pytest.mark.parametrize('request_type', [
+    MessageType.HELLO,
+    MessageType.USER_INFO,
+])
+@pytest.mark.parametrize('is_dropped', [True, False], ids=['drop', 'silence'])
+async def test_retry_after_failed_handshake(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
+    request_type: MessageType,
+    is_dropped: bool
+) -> None:
+    get_reply = server._get_reply
+    failures = 0
 
-    async with asyncio.timeout(5):
-        with pytest.RaisesGroup(
-            pytest.RaisesExc(ConnectionError, match='Wrong password')
-        ):
-            await make_client(server).__aenter__()
+    def fail_once(frame: Frame) -> Frame | None:
+        nonlocal failures
+        if frame.type != request_type or failures:
+            return get_reply(frame)
+        failures += 1
+        if is_dropped:
+            raise ConnectionError  # closes the connection
+        return None
+
+    monkeypatch.setattr(server, '_get_reply', fail_once)
+    client = make_client(server)
+    if not is_dropped:
+        client.server._handshake_timeout = 0.2
+
+    async with connected(client):
+        assert client.server.is_connected
+        assert failures == 1
+
+
+async def test_rejection_is_not_retried(server: FakeRoRServer) -> None:
+    server.hello_reply = Frame(MessageType.WRONG_VERSION)
+
+    with pytest.raises(ConnectionRejectedError, match='Wrong version'):
+        await make_client(server).__aenter__()
 
     await server.receive(MessageType.HELLO)
     with pytest.raises(TimeoutError):

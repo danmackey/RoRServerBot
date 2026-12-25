@@ -12,7 +12,7 @@ from ror_server_bot.utils import singledispatchmethod
 
 from .enums import AuthStatus, Color, RoRClientEvents
 from .models import Vector3
-from .ror_connection import RoRConnection, SERVER_UID
+from .ror_connection import ConnectionRejectedError, RoRConnection, SERVER_UID
 from .stream_recorder import StreamRecorder
 
 logger = logging.getLogger(__name__)
@@ -157,6 +157,8 @@ class RoRClient:
                     self.server.address
                 )
                 self.server = await self.server.__aenter__()
+            except ConnectionRejectedError:
+                raise
             except OSError as exc:  # includes TimeoutError
                 last_error = exc
                 logger.warning('Could not connect: %r', exc)
