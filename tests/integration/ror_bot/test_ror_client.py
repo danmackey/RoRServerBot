@@ -62,11 +62,15 @@ async def test_gives_up_after_every_try(
 ) -> None:
     open_connection = AsyncMock(wraps=asyncio.open_connection)
     monkeypatch.setattr(asyncio, 'open_connection', open_connection)
+    sleep = AsyncMock()
+    monkeypatch.setattr(asyncio, 'sleep', sleep)
 
     with pytest.raises(ConnectionError, match=f'after {tries} attempts') as e:
         await make_client(stopped_server, tries).__aenter__()
 
     assert open_connection.await_count == tries
+    # It doesn't wait after the last try.
+    assert sleep.await_count == tries - 1
     assert isinstance(e.value.__cause__, ConnectionRefusedError)
 
 

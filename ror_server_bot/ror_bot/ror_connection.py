@@ -356,7 +356,8 @@ class RoRConnection:
             await self._task_group.__aexit__(None, None, None)
         except BaseExceptionGroup as group:
             # The reader loop is the only task at this point.
-            raise group.exceptions[0] from None
+            error = group.exceptions[0]
+            raise error from error.__cause__
 
     async def __aexit__(
         self,
