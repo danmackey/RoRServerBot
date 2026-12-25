@@ -129,3 +129,15 @@ async def test_burst_lets_other_tasks_run(connection: RoRConnection) -> None:
         await read_until_error(connection)
 
     assert order == ['sync 1', 'async 1', 'sync 2', 'async 2']
+
+
+async def test_burst_is_read_without_pauses(
+    connection: RoRConnection
+) -> None:
+    message = pack_header(MessageType.CHAT, 1) + b'a'
+    connection._reader.feed_data(message * 200)
+
+    # Even a pause of 10 ms after each message would take 2 seconds.
+    async with asyncio.timeout(1):
+        with pytest.raises(ConnectionError, match='Server closed'):
+            await read_until_error(connection)
