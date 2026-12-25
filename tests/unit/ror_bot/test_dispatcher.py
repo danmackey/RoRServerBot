@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from typing import NamedTuple
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
@@ -15,9 +15,10 @@ from ror_server_bot.ror_bot.commands import (
 )
 from ror_server_bot.ror_bot.dispatcher import CommandDispatcher
 from ror_server_bot.ror_bot.enums import AuthStatus
-from ror_server_bot.ror_bot.ror_connection import SERVER_UID, UserNotFoundError
+from ror_server_bot.ror_bot.ror_connection import SERVER_UID
 from ror_server_bot.ror_bot.stream_recorder import StreamRecordingError
 from ror_server_bot.ror_bot.user import User
+from ror_server_bot.ror_bot.user_registry import UserNotFoundError
 
 UID = 8
 STAFF = AuthStatus.MOD | AuthStatus.ADMIN
@@ -39,8 +40,8 @@ class Client:
         self.send_chat_lines = AsyncMock()
         self.send_error_reply = AsyncMock()
         self.user = Mock(spec=User, unique_id=UID, auth_status=auth)
-        self.server = Mock()
-        self.server.get_user.side_effect = self._get_user
+        self.server = Mock(users=MagicMock())
+        self.server.users.__getitem__.side_effect = self._get_user
 
     def _get_user(self, uid: int) -> User:
         # The server is no user, so the dispatcher must not look it up.
@@ -266,7 +267,7 @@ class Chat:
         self.client.calls.clear()
         self.client.send_error_reply.reset_mock()
         user = Mock(spec=User, unique_id=uid, auth_status=auth)
-        self.client.server.get_user = Mock(return_value=user)
+        self.client.server.users = {uid: user}
 
         await self.dispatcher.dispatch(uid, line)
 

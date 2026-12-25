@@ -527,7 +527,7 @@ async def test_heartbeat(server: FakeRoRServer) -> None:
         elapsed = time.monotonic() - start_time
         assert 0.4 <= animation_time <= elapsed + 0.05
         # Spawning isn't walking.
-        assert connection.get_user(BOT_UID).stats.meters_walked == 0
+        assert connection.users[BOT_UID].stats.meters_walked == 0
 
 
 async def test_bot_returns_to_the_spawn_when_it_reconnects(
@@ -630,10 +630,8 @@ async def test_own_registrations_keep_position_and_rotation(
     )
 
     async with connected(connection):
-        streams = [
-            connection.get_stream(BOT_UID, sid)
-            for sid in connection.stream_ids
-        ]
+        bot = connection.users[BOT_UID]
+        streams = [bot.get_stream(sid) for sid in bot.stream_ids]
         # The first stream data makes the server send the registrations back.
         await connection.move_bot(position)
         await connection.rotate_bot(0.75)
@@ -643,10 +641,10 @@ async def test_own_registrations_keep_position_and_rotation(
         assert connection.character.position == position
         assert connection.character.rotation == 0.75
         # Moving the bot isn't walking.
-        assert connection.get_user(BOT_UID).stats.meters_walked == 0
+        assert bot.stats.meters_walked == 0
         for stream in streams:
             sid = stream.register.origin_stream_id
-            assert connection.get_stream(BOT_UID, sid) is stream
+            assert bot.get_stream(sid) is stream
         assert events == []
 
 
@@ -1090,7 +1088,7 @@ async def test_user_leave_removes_user(
         await server.send(Frame(MessageType.USER_LEAVE, reason, PLAYER_UID))
         await expect_chat(server, chats)
 
-        assert connection.user_ids == [BOT_UID]
+        assert list(connection.users) == [BOT_UID]
 
 
 async def test_own_user_leave_ends_connection(
@@ -1148,7 +1146,7 @@ async def test_unusual_stream_is_registered(
         _, stream = streams  # The first is the player's character.
         assert stream.register.type is stream_type
         assert stream.register.name == name.replace('\udcef', '\ufffd')
-        assert connection.get_stream(PLAYER_UID, 12) is stream
+        assert connection.users[PLAYER_UID].get_stream(12) is stream
         assert stream.actor_type is None
 
 
@@ -1171,7 +1169,7 @@ async def test_ai_stream_data_is_accepted(
         )
         await expect_chat(server, chats)
 
-        assert connection.get_position(PLAYER_UID, 12) is None
+        assert connection.users[PLAYER_UID].get_position(12) is None
         assert get_problems(caplog) == []
 
 
@@ -1203,9 +1201,14 @@ async def test_attempt_after_failed_handshake_starts_fresh(
         if 'RoRConnection' in repr(task.get_coro())
     }
 
+    # The bot joined once in the failed attempt.
+    assert connection.users.stats.user_count == 1
+
     async with connected(connection):
-        assert connection.user_ids == [BOT_UID]
-        assert connection.stream_ids == [10, 11]
+        assert list(connection.users) == [BOT_UID]
+        assert connection.user_count == 0
+        assert connection.users.stats.user_count == 2
+        assert connection.users[BOT_UID].stream_ids == [10, 11]
         assert connection._net_quality == 0
 
     first = await server.receive(MessageType.USER_INFO)
@@ -1233,6 +1236,25 @@ async def test_chat_fits_the_protocol(
     assert text.startswith(frame.payload.decode())
     is_cut = len(text.encode()) > RORNET_MAX_PAYLOAD_LENGTH
     assert ('Cut a message' in caplog.text) == is_cut
+
+
+async def test_passenger_is_in_the_drivers_vehicle(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]]
+) -> None:
+    driver_uid = 9
+    attach = struct.pack('<iiii', 2, driver_uid, 12, 1)
+
+    async with connected(connection):
+        await send_player(server)
+        await server.send(
+            Frame(MessageType.STREAM_DATA, attach, PLAYER_UID, CHARACTER_SID)
+        )
+        await expect_chat(server, chats)
+
+        current = connection.users[PLAYER_UID].current_stream
+        assert (current.unique_id, current.stream_id) == (driver_uid, 12)
 
 
 async def test_handlers_emit_events(
@@ -1265,17 +1287,18 @@ async def test_handlers_emit_events(
             await server.send(frame)
         await expect_chat(server, chats)
 
-        user = connection.get_user(PLAYER_UID)
-        character = connection.get_stream(PLAYER_UID, CHARACTER_SID)
-        vehicle = connection.get_stream(PLAYER_UID, 12)
-        assert connection.get_current_stream(PLAYER_UID) is vehicle
-        assert connection.get_position(PLAYER_UID, CHARACTER_SID) == Vector3(
+        assert connection.user_count == 1
+        user = connection.users[PLAYER_UID]
+        character = user.get_stream(CHARACTER_SID)
+        vehicle = user.get_stream(12)
+        assert user.get_current_stream() is vehicle
+        assert user.get_position(CHARACTER_SID) == Vector3(
             x=1.5,
             y=2.5,
             z=3.5
         )
-        assert connection.get_rotation(PLAYER_UID, CHARACTER_SID) == 0.75
-        assert connection.get_position(PLAYER_UID, 12) == Vector3(
+        assert user.get_rotation(CHARACTER_SID) == 0.75
+        assert user.get_position(12) == Vector3(
             x=4.5,
             y=5.5,
             z=6.5

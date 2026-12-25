@@ -431,7 +431,9 @@ class StreamRecorder:
         stream_id: int,
         filename: Path | None = None,
     ) -> None:
-        stream = self.server.get_stream(user.unique_id, stream_id).register
+        stream = (
+            self.server.users[user.unique_id].get_stream(stream_id).register
+        )
 
         if not isinstance(stream, ActorStreamRegister):
             raise StreamRecordingError(
@@ -462,7 +464,7 @@ class StreamRecorder:
         user_recordings = self.recordings[uid]
 
         if sid is None:
-            stream = self.server.get_current_stream(uid)
+            stream = self.server.users[uid].get_current_stream()
             sid = stream.register.origin_stream_id
 
         if sid not in user_recordings:

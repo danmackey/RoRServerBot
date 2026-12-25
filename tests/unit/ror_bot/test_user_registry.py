@@ -1,0 +1,154 @@
+import pytest
+
+from ror_server_bot.ror_bot.enums import AuthStatus
+from ror_server_bot.ror_bot.models import GlobalStats, UserInfo
+from ror_server_bot.ror_bot.ror_connection import SERVER_UID
+from ror_server_bot.ror_bot.user_registry import (
+    UserAlreadyExistsError,
+    UserNotFoundError,
+    UserRegistry,
+)
+
+
+def make_info(uid: int, username: str = 'player') -> UserInfo:
+    return UserInfo(
+        unique_id=uid,
+        auth_status=AuthStatus.NONE,
+        username=username,
+        user_token='',
+        server_password='',
+        language='en-US',
+        client_name='RoR',
+        client_version='2022.12',
+        client_guid='',
+        session_type='normal',
+        session_options='',
+    )
+
+
+def set_distances(users: UserRegistry, uid: int, scale: int) -> None:
+    """Set a different distance for each way to travel"""
+    stats = users[uid].stats
+    stats.meters_driven = 1 * scale
+    stats.meters_sailed = 2 * scale
+    stats.meters_walked = 3 * scale
+    stats.meters_flown = 4 * scale
+
+
+def get_distances(stats: GlobalStats) -> tuple[float, float, float, float]:
+    return (
+        stats.meters_driven,
+        stats.meters_sailed,
+        stats.meters_walked,
+        stats.meters_flown,
+    )
+
+
+@pytest.fixture
+def users() -> UserRegistry:
+    """A registry with two users"""
+    users = UserRegistry()
+    users.add(make_info(1, 'first'))
+    users.add(make_info(2, 'second'))
+    return users
+
+
+def test_mapping_access(users: UserRegistry) -> None:
+    assert list(users) == [1, 2]
+    assert len(users) == 2
+    assert users[2].username == 'second'
+    assert users.get(2) is users[2]
+    assert [user.username for user in users.values()] == ['first', 'second']
+
+
+@pytest.mark.parametrize('uid', [SERVER_UID, 3])
+def test_unknown_uid(users: UserRegistry, uid: int) -> None:
+    assert uid not in users
+    assert users.get(uid) is None
+    with pytest.raises(UserNotFoundError, match=f'uid={uid} not found'):
+        users[uid]
+    with pytest.raises(UserNotFoundError, match=f'uid={uid} not found'):
+        users.delete(uid)
+    assert users.stats.connection_times == []
+
+
+def test_add_keeps_user_with_same_uid(users: UserRegistry) -> None:
+    user = users[1]
+
+    with pytest.raises(UserAlreadyExistsError, match='uid=1 already exists'):
+        users.add(make_info(1, 'other'))
+
+    assert users[1] is user
+    assert user.username == 'first'
+    assert users.stats.usernames == {'first', 'second'}
+    assert users.stats.user_count == 2
+
+
+def test_update_replaces_only_the_info(users: UserRegistry) -> None:
+    user = users[1]
+    set_distances(users, 1, 1)
+
+    users.update(make_info(1, 'renamed'))
+
+    assert users[1] is user
+    assert user.username == 'renamed'
+    assert user.stats.meters_walked == 3
+    assert users.stats.user_count == 2
+
+
+def test_update_adds_new_user(users: UserRegistry) -> None:
+    users.update(make_info(3, 'third'))
+
+    assert users[3].username == 'third'
+    assert users.stats.user_count == 3
+
+
+def test_delete_adds_statistics_to_the_total(users: UserRegistry) -> None:
+    set_distances(users, 1, 1)
+    set_distances(users, 2, 10)
+
+    users.delete(1)
+    assert list(users) == [2]
+    assert get_distances(users.stats) == (1, 2, 3, 4)
+    assert len(users.stats.connection_times) == 1
+
+    users.delete(2)
+    assert list(users) == []
+    assert get_distances(users.stats) == (11, 22, 33, 44)
+    assert len(users.stats.connection_times) == 2
+    assert users.stats.user_count == 2
+
+
+def test_rejoined_user_starts_fresh(users: UserRegistry) -> None:
+    user = users[1]
+    set_distances(users, 1, 1)
+    users.delete(1)
+
+    users.add(make_info(1, 'first'))
+
+    assert users[1] is not user
+    assert users[1].stats.meters_walked == 0
+    assert users.stats.meters_walked == 3
+    assert users.stats.usernames == {'first', 'second'}
+    assert users.stats.user_count == 3
+
+
+def test_by_username(users: UserRegistry) -> None:
+    users.add(make_info(3, 'second'))
+
+    assert users.by_username('second') is users[2]
+    users.delete(2)
+    assert users.by_username('second') is users[3]
+    assert users.by_username('nobody') is None
+
+
+def test_clear_keeps_statistics(users: UserRegistry) -> None:
+    set_distances(users, 1, 1)
+    users.delete(1)
+
+    users.clear()
+
+    assert len(users) == 0
+    assert get_distances(users.stats) == (1, 2, 3, 4)
+    assert users.stats.usernames == {'first', 'second'}
+    assert users.stats.user_count == 2

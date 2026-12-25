@@ -16,8 +16,9 @@ from .commands import (
     InvalidArgumentsError,
 )
 from .enums import AuthStatus
-from .ror_connection import SERVER_UID, UserNotFoundError
+from .ror_connection import SERVER_UID
 from .user import User
+from .user_registry import UserNotFoundError
 
 if TYPE_CHECKING:
     from .ror_client import RoRClient
@@ -107,7 +108,7 @@ class CommandDispatcher:
         await asyncio.sleep(REPLY_DELAY_SEC)
 
         try:
-            user = self._client.server.get_user(uid)
+            user = self._client.server.users[uid]
         except UserNotFoundError:
             logger.debug('[CMD] Ignored unknown uid=%d %r', uid, message)
             return

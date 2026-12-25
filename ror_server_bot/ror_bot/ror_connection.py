@@ -7,14 +7,12 @@ import struct
 import time
 from collections.abc import Callable
 from datetime import datetime
-from itertools import chain
 from types import TracebackType
 from typing import overload
 
 from pyee.asyncio import AsyncIOEventEmitter
 
 from ror_server_bot import RORNET_MAX_PAYLOAD_LENGTH, RORNET_VERSION
-from ror_server_bot.logging import pformat
 
 from .bot_character import BotCharacter
 from .chat import cut_text
@@ -48,7 +46,6 @@ from .models import (
     CharacterPositionStreamData,
     CharacterStreamRegister,
     ChatStreamRegister,
-    GlobalStats,
     Packet,
     ServerInfo,
     stream_data_factory,
@@ -61,7 +58,8 @@ from .models import (
 from .models.messages import pack_text_struct
 from .packet_handlers import get_packet_handlers, handles
 from .ror_transport import RoRTransport
-from .user import Stream, StreamNotFoundError, User
+from .user import StreamNotFoundError
+from .user_registry import UserNotFoundError, UserRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -81,14 +79,6 @@ def hash_password(password: str) -> str:
 
 class ConnectionRejectedError(ConnectionError):
     """Raised when the server refuses to let the client join."""
-
-
-class UserNotFoundError(Exception):
-    """Raised when a user is not found."""
-
-
-class UserAlreadyExistsError(Exception):
-    """Raised when a user already exists."""
 
 
 class RoRConnection:
@@ -151,7 +141,8 @@ class RoRConnection:
         self._spawn_rotation = spawn_rotation
         self._pending_replies: dict[MessageType, asyncio.Future[None]] = {}
 
-        self._global_stats = GlobalStats()
+        self.users = UserRegistry()
+        """The users on the server, including the client."""
 
         self._event_emitter = AsyncIOEventEmitter()
         self._event_emitter.add_listener('new_listener', self._new_listener)
@@ -178,7 +169,7 @@ class RoRConnection:
         self._net_quality = 0
         self._stream_id = 10  # stream ids under 10 are reserved
         self._is_connected = False
-        self._users: dict[int, User] = {}
+        self.users.clear()
         self._server_info: ServerInfo | None = None
         # The server's reply replaces this.
         self._user_info = self._requested_user_info.model_copy()
@@ -210,29 +201,17 @@ class RoRConnection:
     @property
     def character_sid(self) -> int:
         """Gets the stream id of the character stream."""
-        return self.get_character_sid(self.unique_id)
+        return self.users[self.unique_id].character_stream_id
 
     @property
     def chat_sid(self) -> int:
         """Gets the stream id of the chat stream."""
-        return self.get_chat_sid(self.unique_id)
+        return self.users[self.unique_id].chat_stream_id
 
     @property
     def user_count(self) -> int:
-        """Gets the number of users."""
-        return len(self._users) - 1  # subtract 1 for the server client
-
-    @property
-    def user_ids(self) -> list[int]:
-        """Gets the ids of the users."""
-        return list(self._users.keys())
-
-    @property
-    def stream_ids(self) -> list[int]:
-        """Gets the ids of every stream for every user."""
-        return list(chain.from_iterable(
-            user.stream_ids for user in self._users.values()
-        ))
+        """Gets the number of users, without the client."""
+        return sum(uid != self.unique_id for uid in self.users)
 
     async def __aenter__(self) -> 'RoRConnection':
         """Connects to the server. This can be called again after an
@@ -491,7 +470,7 @@ class RoRConnection:
         character_sid = await self.register_stream(char_stream_reg)
 
         self.character = BotCharacter(
-            self.get_stream(self.unique_id, character_sid),
+            self.users[self.unique_id].get_stream(character_sid),
             self.send_stream_data,
             position=self._spawn_position,
             rotation=self._spawn_rotation
@@ -590,7 +569,7 @@ class RoRConnection:
     async def _on_welcome(self, packet: Packet) -> None:
         self._user_info = UserInfo.from_bytes(packet.payload)
         logger.info('Received User Info: %s', self._user_info)
-        self.add_user(self._user_info)
+        self.users.add(self._user_info)
         self.__accept(MessageType.WELCOME)
 
     @handles(MessageType.SERVER_FULL)
@@ -653,7 +632,7 @@ class RoRConnection:
             packet.source
         )
 
-        self.add_user(user_info)
+        self.users.add(user_info)
 
         self._emit(UserJoinEvent(packet.source, user_info))
 
@@ -661,11 +640,11 @@ class RoRConnection:
     async def _on_user_info(self, packet: Packet) -> None:
         user_info = UserInfo.from_bytes(packet.payload)
 
-        self.update_user(user_info)
+        self.users.update(user_info)
 
         logger.info(
             'Recieved user info from user %r uid=%d',
-            self.get_username(packet.source),
+            self.users[packet.source].username,
             packet.source
         )
 
@@ -682,7 +661,7 @@ class RoRConnection:
                 f'Disconnected from the server: {reason!r}'
             )
 
-        user = self.get_user(packet.source)
+        user = self.users[packet.source]
 
         logger.info(
             'User %r with uid %d left with reason: %r',
@@ -691,7 +670,7 @@ class RoRConnection:
             reason
         )
 
-        self.delete_user(packet.source)
+        self.users.delete(packet.source)
 
         self._emit(UserLeaveEvent(packet.source, user))
 
@@ -747,11 +726,12 @@ class RoRConnection:
                 f'Stream belongs to another user: {register.origin_source_id}'
             )
 
-        stream = self.add_stream(register)
+        user = self.users[packet.source]
+        stream = user.add_stream(register)
 
         logger.info(
             'User %r with uid=%d registered a new %s stream with sid=%d',
-            self.get_username(packet.source),
+            user.username,
             packet.source,
             register.type.name.lower(),
             register.origin_stream_id
@@ -771,7 +751,7 @@ class RoRConnection:
 
         logger.info(
             'User %r with uid=%d has registered a %s stream with sid=%d',
-            self.get_username(packet.source),
+            self.users[packet.source].username,
             packet.source,
             register.type.name.lower(),
             register.origin_stream_id
@@ -784,12 +764,13 @@ class RoRConnection:
         if packet.source == self.unique_id:
             return
 
-        stream = self.get_stream(packet.source, packet.stream_id)
+        user = self.users[packet.source]
+        stream = user.get_stream(packet.stream_id)
         register = stream.register
 
         logger.debug(
             'User %r with uid=%d sent data for %s stream with sid=%d',
-            self.get_username(packet.source),
+            user.username,
             packet.source,
             register.type.name.lower(),
             register.origin_stream_id
@@ -799,29 +780,16 @@ class RoRConnection:
         if register.type in (StreamType.CHARACTER, StreamType.ACTOR):
             stream_data = stream_data_factory(register.type, packet.payload)
             if isinstance(stream_data, CharacterPositionStreamData):
-                self.set_rotation(
-                    packet.source,
-                    packet.stream_id,
-                    stream_data.rotation
-                )
+                user.set_rotation(packet.stream_id, stream_data.rotation)
 
             if isinstance(
                 stream_data,
                 CharacterPositionStreamData | ActorStreamData
             ):
-                self.set_position(
-                    packet.source,
-                    packet.stream_id,
-                    stream_data.position
-                )
-                self.set_current_stream(
-                    packet.source,
-                    packet.source,
-                    packet.stream_id
-                )
+                user.set_position(packet.stream_id, stream_data.position)
+                user.set_current_stream(packet.source, packet.stream_id)
             elif isinstance(stream_data, CharacterAttachStreamData):
-                self.set_current_stream(
-                    packet.source,
+                user.set_current_stream(
                     stream_data.source_id,
                     stream_data.stream_id
                 )
@@ -838,11 +806,12 @@ class RoRConnection:
         if len(packet.payload) != 0:
             raise ValueError('Stream unregister packet has data')
 
-        self.delete_stream(packet.source, packet.stream_id)
+        user = self.users[packet.source]
+        user.delete_stream(packet.stream_id)
 
         logger.info(
             'User %r with uid=%d unregistered a stream with sid=%d',
-            self.get_username(packet.source),
+            user.username,
             packet.source,
             packet.stream_id
         )
@@ -980,7 +949,7 @@ class RoRConnection:
             stream_id=stream.origin_stream_id
         )
 
-        self.add_stream(stream)
+        self.users[self.unique_id].add_stream(stream)
         self._stream_id += 1
 
         return stream.origin_stream_id
@@ -1102,290 +1071,6 @@ class RoRConnection:
         :raises ValueError: If the rotation isn't a finite 32-bit float.
         """
         await self.character.rotate(rotation)
-
-    def get_uid_by_username(self, username: str) -> int | None:
-        """Gets the uid of the user by their username.
-
-        :param username: The username of the user.
-        :return: The uid of the user.
-        """
-        for uid, user in self._users.items():
-            if user.username == username:
-                return uid
-        return None
-
-    def get_user(self, uid: int) -> User:
-        """Gets a user from the stream manager.
-
-        :param uid: The uid of the user.
-        :return: The user.
-        """
-        try:
-            return self._users[uid]
-        except KeyError as e:
-            logger.debug(
-                '[USER] uid=%d not found in users %s',
-                uid,
-                pformat(self._users)
-            )
-            raise UserNotFoundError(f'User uid={uid} not found') from e
-
-    def add_user(self, user_info: UserInfo) -> None:
-        """Adds a client to the stream manager.
-
-        :param user_info: The user info of the client to add.
-        """
-        if user_info.unique_id in self._users:
-            raise UserAlreadyExistsError(
-                f'User uid={user_info.unique_id} already exists'
-            )
-
-        self._users[user_info.unique_id] = User(info=user_info)
-
-        self._global_stats.add_user(user_info.username)
-
-        logger.debug(
-            '[USER] Added username=%r uid=%d %s',
-            user_info.username,
-            user_info.unique_id,
-            user_info
-        )
-
-    def update_user(self, user_info: UserInfo) -> None:
-        """Updates a client in the stream manager.
-
-        :param user_info: The user info of the client to update.
-        """
-        if user_info.unique_id not in self._users:
-            self.add_user(user_info)
-        else:
-            self._users[user_info.unique_id].info = user_info
-
-        logger.debug(
-            '[USER] Updated username=%r uid=%d %s',
-            user_info.username,
-            user_info.unique_id,
-            user_info
-        )
-
-    def delete_user(self, uid: int) -> None:
-        """Deletes a client from the stream manager.
-
-        :param uid: The uid of the client to delete.
-        """
-        user = self._users.pop(uid)
-
-        self._global_stats.meters_driven += user.stats.meters_driven
-        self._global_stats.meters_sailed += user.stats.meters_sailed
-        self._global_stats.meters_walked += user.stats.meters_walked
-        self._global_stats.meters_flown += user.stats.meters_flown
-
-        self._global_stats.connection_times.append(
-            datetime.now() - user.stats.online_since
-        )
-
-        logger.debug(
-            '[USER] Deleted username=%r uid=%d %s',
-            user.username,
-            uid,
-            user
-        )
-
-    def add_stream(self, register: StreamRegister) -> Stream:
-        """Adds a stream to the stream manager.
-
-        :param register: The registration of the stream to add.
-        :return: The added stream.
-        """
-        return self.get_user(register.origin_source_id).add_stream(register)
-
-    def delete_stream(self, uid: int, sid: int) -> None:
-        """Deletes a stream from the stream manager.
-
-        :param uid: The uid of the stream to delete.
-        :param sid: The sid of the stream to delete.
-        """
-        self.get_user(uid).delete_stream(sid)
-
-    def get_stream(self, uid: int, sid: int) -> Stream:
-        """Gets a stream from the stream manager.
-
-        :param uid: The uid of the stream.
-        :param sid: The sid of the stream.
-        :return: The stream.
-        """
-        return self.get_user(uid).get_stream(sid)
-
-    def get_current_stream(self, uid: int) -> Stream:
-        """Gets the current stream of the user.
-
-        :param uid: The uid of the user.
-        :return: The current stream of the user.
-        """
-        return self.get_user(uid).get_current_stream()
-
-    def set_current_stream(self, uid: int, stream_uid: int, sid: int) -> None:
-        """Sets the current stream of the user.
-
-        :param uid: The uid of the user.
-        :param stream_uid: The uid of the user this stream belongs to.
-        :param sid: The sid of the stream.
-        """
-        self.get_user(uid).set_current_stream(stream_uid, sid)
-
-    def set_character_sid(self, uid: int, sid: int) -> None:
-        """Sets the character stream id of the user.
-
-        :param uid: The uid of the user.
-        :param sid: The sid of the character stream.
-        """
-        self.get_user(uid).character_stream_id = sid
-
-    def get_character_sid(self, uid: int) -> int:
-        """Gets the character stream id of the user.
-
-        :param uid: The uid of the user.
-        :return: The character stream id of the user.
-        """
-        return self.get_user(uid).character_stream_id
-
-    def set_chat_sid(self, uid: int, sid: int) -> None:
-        """Sets the chat stream id of the user.
-
-        :param uid: The uid of the user.
-        :param sid: The sid of the chat stream.
-        """
-        self.get_user(uid).chat_stream_id = sid
-
-    def get_chat_sid(self, uid: int) -> int:
-        """Gets the chat stream id of the user.
-
-        :param uid: The uid of the user.
-        :return: The chat stream id of the user.
-        """
-        return self.get_user(uid).chat_stream_id
-
-    def set_position(self, uid: int, sid: int, position: Vector3) -> None:
-        """Sets the position of the stream.
-
-        :param uid: The uid of the user.
-        :param sid: The sid of the stream.
-        :param position: The position to set.
-        """
-        self.get_user(uid).set_position(sid, position)
-
-    def get_position(self, uid: int, sid: int | None = None) -> Vector3 | None:
-        """Gets the position of the stream. If sid is None, the current
-        stream of the user is used. If the current stream is a chat
-        stream, None is returned.
-
-        :param uid: The uid of the user.
-        :param sid: The sid of the stream, defaults to None
-        :return: The position of the stream, if available.
-        """
-        if sid is None:
-            stream = self.get_current_stream(uid)
-        else:
-            stream = self.get_user(uid).get_stream(sid)
-
-        return stream.position
-
-    def set_rotation(self, uid: int, sid: int, rotation: float) -> None:
-        """Sets the rotation of the stream.
-
-        :param uid: The uid of the user.
-        :param sid: The sid of the stream.
-        :param rotation: The rotation to set in radians.
-        """
-        self.get_user(uid).set_rotation(sid, rotation)
-
-    def get_rotation(self, uid: int, sid: int | None = None) -> float | None:
-        """Gets the rotation of the stream. If sid is None, the current
-        stream of the user is used. If the current stream is a chat
-        stream, None is returned.
-
-        :param uid: The uid of the user.
-        :param sid: The sid of the stream, defaults to -1
-        :return: The rotation of the stream in radians, if available.
-        """
-        if sid is None:
-            stream = self.get_current_stream(uid)
-        else:
-            stream = self.get_user(uid).get_stream(sid)
-
-        return stream.rotation
-
-    def get_online_since(self, uid: int) -> datetime:
-        """Gets the online since of the user.
-
-        :param uid: The uid of the user.
-        :return: The online since of the user.
-        """
-        return self.get_user(uid).stats.online_since
-
-    def total_streams(self, uid: int) -> int:
-        """Gets the total number of streams.
-
-        :param uid: The uid of the user.
-        :return: The total number of streams.
-        """
-        return self.get_user(uid).total_streams
-
-    def get_username(self, uid: int) -> str:
-        """Gets the username of the user.
-
-        :param uid: The uid of the user.
-        :return: The username of the user.
-        """
-        return self.get_user(uid).username
-
-    def get_username_colored(self, uid: int) -> str:
-        """Gets the username of the user with color.
-
-        :param uid: The uid of the user.
-        :return: The username of the user with color.
-        """
-        return self.get_user(uid).username_colored
-
-    def get_language(self, uid: int) -> str:
-        """Gets the language of the user.
-
-        :param uid: The uid of the user.
-        :return: The language of the user.
-        """
-        return self.get_user(uid).language
-
-    def get_client_name(self, uid: int) -> str:
-        """Gets the client name of the user.
-
-        :param uid: The uid of the user.
-        :return: The client name of the user.
-        """
-        return self.get_user(uid).client_name
-
-    def get_client_version(self, uid: int) -> str:
-        """Gets the client version of the user.
-
-        :param uid: The uid of the user.
-        :return: The client version of the user.
-        """
-        return self.get_user(uid).client_version
-
-    def get_client_guid(self, uid: int) -> str:
-        """Gets the client guid of the user.
-
-        :param uid: The uid of the user.
-        :return: The client guid of the user.
-        """
-        return self.get_user(uid).client_guid
-
-    def get_auth_status(self, uid: int) -> AuthStatus:
-        """Gets the authentication status of the user.
-
-        :param uid: The uid of the user.
-        :return: The authentication status of the user.
-        """
-        return self.get_user(uid).auth_status
 
 
 _PACKET_HANDLERS = get_packet_handlers(RoRConnection)
