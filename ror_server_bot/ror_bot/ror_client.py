@@ -384,7 +384,9 @@ class RoRClient:
             await self.send_chat('The countdown must be at least 1 second')
             return
 
-        username = self.server.get_username(uid)
+        # The color code in front keeps the server from running a name such
+        # as `!kick 5 x` as a command. See docs/protocol.md.
+        username = self.server.get_username_colored(uid)
         await self.send_chat(
             f'{username} started a {seconds} second countdown!'
         )
