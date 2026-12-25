@@ -108,26 +108,33 @@ def test_stream_without_a_place(user: User, sid: int) -> None:
     assert get_distances(user) == {}
 
 
+@pytest.mark.parametrize('first', [Vector3(), Vector3(x=500, y=20)])
 @pytest.mark.parametrize(('register', 'stat'), [
     (None, 'meters_walked'),
     (make_actor('a.truck'), 'meters_driven'),
     (make_actor('a.boat'), 'meters_sailed'),
     (make_actor('a.airplane'), 'meters_flown'),
 ])
-def test_moving_counts_the_distance(
+def test_distance_counts_from_the_first_position(
     user: User,
     register: StreamRegister | None,
-    stat: str
+    stat: str,
+    first: Vector3
 ) -> None:
     sid = CHARACTER_SID
     if register is not None:
         sid = user.add_stream(register).register.origin_stream_id
 
-    # A stream starts at the origin.
-    assert user.get_position(sid) == Vector3()
+    assert user.get_position(sid) is None
     assert user.get_rotation(sid) == 0.0
-    user.set_position(sid, Vector3(x=3, y=4))
-    assert user.get_position(sid) == Vector3(x=3, y=4)
+
+    user.set_position(sid, first)
+    assert user.get_position(sid) == first
+    assert get_distances(user) == {}
+
+    second = Vector3(x=first.x + 3, y=first.y + 4)
+    user.set_position(sid, second)
+    assert user.get_position(sid) == second
     assert get_distances(user) == {stat: 5.0}
 
 

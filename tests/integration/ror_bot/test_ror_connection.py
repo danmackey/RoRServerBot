@@ -1430,8 +1430,8 @@ async def test_riding_does_not_count_as_a_distance(
 
         passenger = connection.users[PLAYER_UID].stats
         driver = connection.users[DRIVER_UID].stats
-        assert (passenger.meters_walked, passenger.meters_driven) == (15, 0)
-        assert (driver.meters_walked, driver.meters_driven) == (0, 35)
+        assert (passenger.meters_walked, passenger.meters_driven) == (5, 0)
+        assert (driver.meters_walked, driver.meters_driven) == (0, 5)
 
 
 async def test_current_stream_of_the_bot(

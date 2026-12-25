@@ -393,17 +393,18 @@ async def test_getpos_of_a_stream(client: RoRClient) -> None:
         name='default',
         reg_data='',
     ))
-    position = Vector3(x=1, y=2, z=3)
-    user.set_position(5, position)
 
     await client._on_chat(ChatEvent(UID, '>getpos 5'))
-    client._dispatcher.forget_user(UID)
-    await client._on_chat(ChatEvent(UID, '>getpos 6'))
+    user.set_position(5, Vector3(x=1, y=2, z=3))
+    for sid in 5, 6:
+        client._dispatcher.forget_user(UID)
+        await client._on_chat(ChatEvent(UID, f'>getpos {sid}'))
 
     assert isinstance(client.server.send_chat, AsyncMock)
     assert client.server.send_chat.await_args_list == [
+        call('Could not get the position of that stream'),
         call('The position of stream 5 is: (1.00, 2.00, 3.00)'),
-        call('That stream has no position'),
+        call('Could not get the position of that stream'),
     ]
 
 

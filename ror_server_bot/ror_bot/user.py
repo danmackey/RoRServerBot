@@ -26,7 +26,8 @@ class Stream:
     register: StreamRegister
     """The registration, as it is on the wire."""
     position: Vector3 | None = None
-    """The position in meters, or None if the stream can't have one."""
+    """The position in meters, or None if the stream hasn't sent one or
+    can't have one."""
     rotation: float | None = None
     """The rotation in radians, or None if the stream can't have one."""
     actor_type: ActorType | None = None
@@ -34,8 +35,8 @@ class Stream:
 
     @classmethod
     def from_register(cls, register: StreamRegister) -> Self:
-        """Creates a stream that hasn't moved yet. Only characters and
-        actors have a position and a rotation.
+        """Creates a stream that hasn't sent a position yet. Only characters
+        and actors have a rotation.
 
         :param register: The registration of the stream.
         :return: The stream.
@@ -45,9 +46,13 @@ class Stream:
                 load_truck_names(),
                 register.name
             )
-            return cls(register, Vector3(), 0.0, truck_file.type)
+            return cls(
+                register,
+                rotation=0.0,
+                actor_type=truck_file.type
+            )
         if register.type is StreamType.CHARACTER:
-            return cls(register, Vector3(), 0.0)
+            return cls(register, rotation=0.0)
         return cls(register)
 
 
@@ -183,19 +188,28 @@ class User(BaseModel):
         )
 
     def set_position(self, sid: int, position: Vector3) -> None:
-        """Sets the position of the user.
+        """Sets the position of a stream, and counts the distance from its
+        previous position. Only characters and actors have a position.
 
         :param sid: The sid of the stream.
-        :param position: The position of the user.
+        :param position: The position of the stream, in meters.
         """
         stream = self.streams[sid]
 
-        if stream.position is None:
+        if stream.register.type not in (
+            StreamType.CHARACTER,
+            StreamType.ACTOR
+        ):
             return
 
-        distance_meters = position.distance(stream.position)
-
+        previous_position = stream.position
         stream.position = position
+
+        # The first position isn't a move.
+        if previous_position is None:
+            return
+
+        distance_meters = position.distance(previous_position)
 
         if stream.register.type is StreamType.CHARACTER:
             self.stats.meters_walked += distance_meters
@@ -215,8 +229,8 @@ class User(BaseModel):
         """Gets the position of a stream.
 
         :param sid: The sid of the stream.
-        :return: The position in meters, or None if the stream can't have
-        one.
+        :return: The position in meters, or None if the stream hasn't sent
+        one or can't have one.
         :raises StreamNotFoundError: If the user has no stream `sid`.
         """
         return self.get_stream(sid).position
