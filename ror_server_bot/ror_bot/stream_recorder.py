@@ -80,7 +80,12 @@ class PlaybackStatus(Enum):
 
 
 class Recording(BaseModel):
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    # `hide_input_in_errors` has to be set here too, because the setting on
+    # `UserInfo` doesn't apply when it is validated as part of a recording.
+    model_config = ConfigDict(
+        arbitrary_types_allowed=True,
+        hide_input_in_errors=True,
+    )
 
     server: RoRConnection
     user: UserInfo
@@ -146,7 +151,14 @@ class Recording(BaseModel):
             raise StreamRecordingError('ERROR-NO_RECORDING_FOUND')
 
         with open(recording_path, 'rb') as file:
-            contents = file.read().decode()
+            try:
+                contents = file.read().decode()
+            except UnicodeDecodeError:
+                # The original error holds the contents of the file, which
+                # can include a token and a password in older recordings.
+                raise StreamRecordingError(
+                    'ERROR-INVALID_RECORDING'
+                ) from None
 
         data = json.loads(contents)
 
@@ -230,13 +242,16 @@ class Recording(BaseModel):
                     self._last_frame_idx = 0
 
     def save(self) -> None:
-        """Save the recording to a file."""
+        """Save the recording to a file, without the user's token and
+        password."""
         if not self.frames:
             raise StreamRecordingError('ERROR-NO_DATA_RECORDED')
 
         logger.info('[REC] Saving recording %s', self.filename)
 
         recording = self.model_dump(mode='json', exclude={'server', 'frames'})
+        # Playback doesn't need these, but loading expects the fields.
+        recording['user'] |= {'user_token': '', 'server_password': ''}
         recording['frames'] = [frame.hex() for frame in self.frames]
 
         data = {

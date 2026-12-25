@@ -1,4 +1,6 @@
+import json
 import os
+import traceback
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -22,6 +24,9 @@ from ror_server_bot.ror_bot.stream_recorder import (
 
 UID = 1
 SID = 10
+
+TOKEN = 'FAKE-TOKEN'  # noqa: S105
+PASSWORD = 'FAKE-PASSWORD'  # noqa: S105
 
 REJECTED_NAMES = [
     # Path traversal
@@ -122,6 +127,17 @@ def save_recording(path: Path) -> None:
         frames=[b'frame'],
         filename=path,
     ).save()
+
+
+def save_old_recording(path: Path) -> None:
+    """Save a recording the way older versions did, with the secrets"""
+    save_recording(path)
+    data = json.loads(path.read_bytes())
+    data['recording']['user'] |= {
+        'user_token': TOKEN,
+        'server_password': PASSWORD,
+    }
+    path.write_bytes(json.dumps(data).encode())
 
 
 def plant_recordings(folder: Path) -> None:
@@ -248,6 +264,76 @@ async def test_plays_recording_that_just_stopped(
     assert (recordings / name).is_file()
     assert recorder.last_recording == name
     assert recorder.playlist[0].frames == [b'new frame']
+
+
+def test_saved_file_has_no_secrets(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_old_recording(recordings / 'old.rec')
+    source = Recording.load('old.rec', connection)
+    connection.get_stream.return_value = source.stream
+
+    recorder = StreamRecorder(connection)
+    recorder.start_recording(source.user, SID)
+    recorder.recordings[UID][SID].frames.append(b'frame')
+    name = recorder.stop_recording(UID, SID)
+
+    contents = (recordings / name).read_text()
+    assert TOKEN not in contents
+    assert PASSWORD not in contents
+    # The user in the session keeps them.
+    assert source.user.user_token == TOKEN
+    assert source.user.server_password == PASSWORD
+
+    loaded = Recording.load(name, connection)
+    assert loaded.stream == source.stream
+    assert loaded.frames == [b'frame']
+
+
+async def test_plays_old_recording(recordings: Path, connection: Mock) -> None:
+    path = recordings / 'old.rec'
+    save_old_recording(path)
+    contents = path.read_bytes()
+
+    recorder = StreamRecorder(connection)
+    await recorder.play_recording('old.rec')
+
+    assert recorder.playlist[0].frames == [b'frame']
+    assert path.read_bytes() == contents
+
+
+@pytest.mark.parametrize(('old', 'new'), [
+    # A secret that is too long
+    (TOKEN, TOKEN * 5),
+    (PASSWORD, PASSWORD * 5),
+    # A user without one of its fields, and a user that isn't an object
+    ('"username"', '"other"'),
+    ('"user": {', '"user": "FAKE-TOKEN", "other": {'),
+    # A truncated file, and one that isn't UTF-8
+    (']}}', ''),
+    ('"frames"', '"\udcff"'),
+])
+def test_load_error_hides_secrets(
+    recordings: Path,
+    connection: Mock,
+    old: str,
+    new: str
+) -> None:
+    path = recordings / 'old.rec'
+    save_old_recording(path)
+    contents = path.read_text()
+    assert old in contents
+    path.write_bytes(
+        contents.replace(old, new).encode(errors='surrogateescape')
+    )
+
+    with pytest.raises((StreamRecordingError, ValueError)) as error:
+        Recording.load('old.rec', connection)
+
+    text = ''.join(traceback.format_exception(error.value))
+    text += repr(error.value)
+    assert 'FAKE' not in text
 
 
 @pytest.mark.parametrize(('name', 'plays'), [
