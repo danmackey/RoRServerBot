@@ -22,13 +22,13 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 - `task check:ruff`, `task check:isort`, `task check:types` — the individual checks. `task check:lint` runs all three, and `task check:all` runs `check:lint` and then `task test`. Both stop at the first failure and exit non-zero.
 - `task dev:run` — runs `uv run python -m ror_server_bot`. Run it from the repo root (see "Running the bot"). It ignores errors and always exits 0, so read its output to see whether the bot failed.
 - `task server:start` and `task server:stop` — run a local RoRnet 2.45 server for live checks. See `docs/testing.md`.
-- Never run `ruff format`; its output is not the house style. Match the surrounding code by hand (for example, wrapped signatures put one parameter per line) and let `task check:ruff` enforce style. Fix import order with `uv run isort ror_server_bot tests`.
+- Never run `ruff format`; its output is not the house style. Match the surrounding code by hand (for example, wrapped signatures put one parameter per line) and let `task check:ruff` enforce style. Fix import order with `uv run isort ror_server_bot tests tools`.
 - `task test` — runs pytest with coverage. Arguments after `--` go to pytest: `task test -- -m unit`. Tests live in `tests/unit/` and `tests/integration/`, mirroring the package tree; `tests/conftest.py` marks each test by its folder.
 - CI (`.github/workflows/ci.yml`) runs `task check:lint` and `task test` on Linux for every push and pull request to `master`.
 
 ## Scope
 
-- All work happens in the `ror_server_bot/` package and `tests/`. The `check:` tasks cover both.
+- All work happens in the `ror_server_bot/` package, `tests/`, and `tools/`. The `check:` tasks cover all three.
 - The root-level scripts (`RoR_client.py`, `RoRnet.py`, `services_start.py`, `TruckToName.py`, `cr_dict.py`) are the legacy bot from the upstream fork. Read them as a reference when porting behaviour; never edit them.
 - The Discord bridge is not implemented in the new package yet; the legacy scripts are the reference for it.
 
