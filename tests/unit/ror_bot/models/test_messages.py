@@ -465,6 +465,24 @@ def test_stream_register_factory(
 
 
 @pytest.mark.parametrize(
+    'data',
+    [
+        pytest.param(ACTOR_REGISTER_BYTES, id='actor'),
+        pytest.param(CHARACTER_REGISTER_BYTES, id='character'),
+    ],
+)
+def test_stream_registers_do_not_share_position(data: bytes) -> None:
+    first = stream_register_factory(data)
+    second = stream_register_factory(data)
+    assert not isinstance(first, ChatStreamRegister)
+    assert not isinstance(second, ChatStreamRegister)
+
+    assert first.position is not second.position
+    first.position[0] = 1.5
+    assert second.position == Vector3()
+
+
+@pytest.mark.parametrize(
     ('stream_type', 'error'),
     [
         pytest.param(2, 'Invalid stream type', id='ai'),
