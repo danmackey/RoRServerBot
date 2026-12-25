@@ -33,14 +33,17 @@ def pack_stream(
     uid: int = PLAYER_UID,
     sid: int = 12
 ) -> bytes:
-    """Pack a stream registration with an empty data buffer"""
+    """Pack a stream registration with an empty data buffer
+
+    A lone surrogate in the name stands for a byte that isn't UTF-8.
+    """
     return struct.pack(
         '<iiii128s128s',
         stream_type,
         1,
         uid,
         sid,
-        name.encode(),
+        name.encode(errors='surrogateescape'),
         b''
     )
 
@@ -474,6 +477,7 @@ async def test_own_user_leave_ends_connection(
     (StreamType.CHAT, 'other'),
     (StreamType.CHARACTER, 'other'),
     (StreamType.AI, 'traffic'),
+    (StreamType.CHARACTER, 'cut\udcef'),
     # Names that `TruckFile` can't get an actor type from.
     (StreamType.ACTOR, 'thing.machine'),
     (StreamType.ACTOR, 'no-extension'),
@@ -503,7 +507,8 @@ async def test_unusual_stream_is_registered(
         await expect_chat(server, chats)
 
         _, stream = streams  # The first is the player's character.
-        assert (stream.type, stream.name) == (stream_type, name)
+        assert stream.type is stream_type
+        assert stream.name == name.replace('\udcef', '\ufffd')
         assert connection.get_stream(PLAYER_UID, 12) is stream
         assert getattr(stream, 'actor_type', None) is None
 

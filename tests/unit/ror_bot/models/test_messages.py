@@ -430,6 +430,18 @@ def test_text_ends_at_first_nul(
     assert type(message).from_bytes(dirty) == message
 
 
+def test_cut_username_is_readable() -> None:
+    """The server cuts long names, which can split a character"""
+    values = list(USER_INFO.model_dump().values())
+    data = struct.pack(
+        UserInfo.STRUCT_FORMAT,
+        *(v.encode() if isinstance(v, str) else v for v in values[:4]),
+        'ж'.encode() * 19 + b'\xef',
+        *(v.encode() if isinstance(v, str) else v for v in values[5:]),
+    )
+    assert UserInfo.from_bytes(data).username == 'ж' * 19 + '\ufffd'
+
+
 def test_c_string_validator_rejects_unknown_field() -> None:
     with pytest.raises(PydanticUserError, match='incorrect fields'):
         class Model(BaseModel):

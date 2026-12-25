@@ -30,11 +30,12 @@ def c_string_validator(*fields: str) -> Callable[[Any], Any]:
     character.
 
     It runs before the bytes are decoded, because the bytes after the
-    null character can be anything.
+    null character can be anything. Invalid UTF-8 is replaced, because
+    the server can cut a long name in the middle of a character.
     """
     def __end_at_null(v: Any) -> Any:
         if isinstance(v, bytes):
-            return v.split(b'\x00', 1)[0]
+            return v.split(b'\x00', 1)[0].decode(errors='replace')
         if isinstance(v, str):
             return v.split('\x00', 1)[0]
         return v
@@ -232,11 +233,7 @@ class BaseStreamRegister(BaseModel):
     name: str = Field(max_length=128)
     """The name of the stream."""
 
-    @field_validator('name', mode='before')
-    def __strip_null_character(cls, v: str | bytes) -> str:
-        if isinstance(v, bytes):
-            return v.split(b'\x00', 1)[0].decode()
-        return v
+    _strip_name_nulls = c_string_validator('name')
 
 
 class GenericStreamRegister(Message, BaseStreamRegister):
