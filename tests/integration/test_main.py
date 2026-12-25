@@ -37,7 +37,11 @@ async def config_server() -> AsyncIterator[FakeRoRServer]:
     for case, has_joined in (('joining', False), ('joined', True))
 ] + [
     pytest.param(
-        Frame(MessageType.USER_LEAVE, 'пока'.encode(), BOT_UID),
+        Frame(
+            MessageType.USER_LEAVE,
+            '\u043f\u043e\u043a\u0430'.encode(),
+            BOT_UID
+        ),
         True,
         'Connection to {address} ended: '
         'ConnectionError("Disconnected from the server: '

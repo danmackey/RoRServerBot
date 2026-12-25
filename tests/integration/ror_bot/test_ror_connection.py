@@ -508,36 +508,41 @@ async def test_dropped_connection_is_cleaned_up(
     )
 
 
-@pytest.mark.parametrize(('reader_error', 'expected'), [
-    (ConnectionError('first'), "ended: ConnectionError('first')"),
-    (ConnectionRejectedError('first'), None),
+@pytest.mark.parametrize(('reader_error', 'is_reader_first', 'cause'), [
+    (ConnectionError('read'), True, "ConnectionError('read')"),
+    (ConnectionError('read'), False, "ConnectionResetError('send')"),
+    # The rejection itself is logged elsewhere.
+    (ConnectionRejectedError('read'), True, None),
+    (ConnectionRejectedError('read'), False, None),
 ])
 async def test_drop_that_two_tasks_notice_is_logged_once(
     connection: RoRConnection,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     reader_error: ConnectionError,
-    expected: str | None
+    is_reader_first: bool,
+    cause: str | None
 ) -> None:
     async def fail_to_send(_: object) -> None:
         if connection._reader.exception() is None:
-            # The reader fails first, which cancels the heartbeat here.
             connection._reader.set_exception(reader_error)
-            with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.sleep(5)
-        raise ConnectionResetError('second')
+            if is_reader_first:
+                # The reader's failure cancels the heartbeat here.
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.sleep(5)
+        raise ConnectionResetError('send')
 
     with pytest.RaisesGroup(
-        pytest.RaisesExc(type(reader_error), match='first'),
-        pytest.RaisesExc(ConnectionResetError, match='second')
+        pytest.RaisesExc(type(reader_error), match='read'),
+        pytest.RaisesExc(ConnectionResetError, match='send')
     ):
         async with connected(connection):
             monkeypatch.setattr(connection, '_send', fail_to_send)
             await asyncio.sleep(5)
 
     assert get_errors(caplog) == (
-        [] if expected is None
-        else [f'Connection to {connection.address} {expected}']
+        [] if cause is None
+        else [f'Connection to {connection.address} ended: {cause}']
     )
 
 
