@@ -34,6 +34,7 @@ from ror_server_bot.ror_bot.models import (
     ActorStreamRegister,
     CharacterAttachStreamData,
     CharacterPositionStreamData,
+    Packet,
     stream_register_factory,
     StreamRegister,
     UserInfo,
@@ -1074,10 +1075,53 @@ async def test_bad_packet_is_logged_and_skipped(
         await expect_chat(server, chats)
 
         (problem,) = get_problems(caplog)
-        assert problem == (
-            f'[PCKT] Skipped type={frame.type} uid={frame.source} '
-            f'sid={frame.stream_id} size={len(frame.payload)}'
+        assert problem.startswith(
+            f'[PCKT] Skipped unreadable type={frame.type} uid={frame.source} '
+            f'sid={frame.stream_id} size={len(frame.payload)}: '
         )
+
+
+async def test_leaving_logs_the_unreadable_packets_that_are_left(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    async with connected(connection):
+        await send_player(server)
+        for _ in range(3):
+            await server.send(Frame(MessageType.USER_INFO, b'', PLAYER_UID))
+        await expect_chat(server, chats)
+        assert len(get_problems(caplog)) == 1
+
+    _, summary = get_problems(caplog)
+    assert summary == (
+        f'[PCKT] Skipped 2 more unreadable type={int(MessageType.USER_INFO)} '
+        f'uid={PLAYER_UID}'
+    )
+
+
+async def test_failed_attempt_logs_the_unreadable_packets_that_are_left(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    connection._unreadable_packets.add(
+        packet := Packet(MessageType.HELLO, -1, 0),
+        ValueError('Bad')
+    )
+    connection._unreadable_packets.add(packet, ValueError('Bad'))
+    connection._handshake_timeout = 0.1
+    server.hello_reply = None
+
+    with pytest.raises(ConnectionError, match='did not reply'):
+        await connection.__aenter__()
+
+    _, summary = get_problems(caplog)
+    assert summary == (
+        f'[PCKT] Skipped 1 more unreadable type={int(MessageType.HELLO)} '
+        'uid=-1'
+    )
 
 
 @pytest.mark.parametrize('frame', [

@@ -59,6 +59,7 @@ from .models import (
 from .models.messages import pack_text_struct
 from .packet_handlers import get_packet_handlers, handles
 from .ror_transport import RoRTransport
+from .unreadable_packets import UnreadablePacketLog
 from .user import StreamNotFoundError
 from .user_registry import UserNotFoundError, UserRegistry
 
@@ -152,6 +153,8 @@ class RoRConnection:
 
         self.users = UserRegistry()
         """The users on the server, including the client."""
+
+        self._unreadable_packets = UnreadablePacketLog()
 
         self._event_emitter = AsyncIOEventEmitter()
         self._event_emitter.add_listener('new_listener', self._new_listener)
@@ -284,6 +287,7 @@ class RoRConnection:
         handshake only sees that as a cancellation.
         """
         self._reader_task.cancel()
+        self._unreadable_packets.close()
         self._transport.close()
 
         try:
@@ -318,6 +322,7 @@ class RoRConnection:
         self._reader_task.cancel()
         self._heartbeat_task.cancel()
         self._frame_step_task.cancel()
+        self._unreadable_packets.close()
         # The emitter's own cancel() forgets the listeners, so that nothing
         # could wait for them.
         for listener in self._event_emitter._waiting:
@@ -541,6 +546,9 @@ class RoRConnection:
                 packet.stream_id,
                 exc
             )
+        except (struct.error, ValueError) as exc:
+            # This includes pydantic's `ValidationError`.
+            self._unreadable_packets.add(packet, exc)
         except Exception:
             logger.exception(
                 '[PCKT] Skipped type=%d uid=%d sid=%d size=%d',
