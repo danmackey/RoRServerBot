@@ -1,13 +1,33 @@
 # Sample config for the bot.
 #
 # Copy this file to config.yaml, set the host of your server, and start the
-# bot from the root of the repository. Git ignores config.yaml, so your
-# token and passwords stay out of the repository.
+# bot from the root of the repository.
 #
-# Relative paths start at the folder you run the bot from.
+# Relative paths start at the folder that this file is in.
+#
+# To share the file without its secrets, leave the passwords and tokens as ''
+# and set these environment variables instead. MY_SERVER stands for the id of
+# the client below, in uppercase. A single _ replaces each group of other
+# characters than letters from A to Z and digits.
+#
+#   ROR_BOT_CLIENT_MY_SERVER_PASSWORD  Password of the server
+#   ROR_BOT_CLIENT_MY_SERVER_TOKEN     User token
+#   ROR_BOT_DISCORD_CLIENT_TOKEN       Token of the Discord bot
+#
+# You can also put them in a file named .env in the same folder as this one,
+# which Git ignores. Use one line for each, with the value in single quotes:
+#
+#   ROR_BOT_CLIENT_MY_SERVER_PASSWORD='the password'
+#
+# Inside the quotes, write ' as \' and \ as \\.
+# A .env file replaces ${NAME} with the value of that variable, even in quotes.
+# Set a value that contains ${ as an environment variable.
+#
+# Environment variables take priority over the .env file, and both take
+# priority over this file. An empty variable counts as not set.
 
-# JSON file with a list of the truck filenames to ban. The file must exist.
-# The bot doesn't enforce the list yet.
+# JSON file with a list of the truck filenames to ban. Not used yet: the bot
+# doesn't enforce the list.
 truck_blacklist: ror_server_bot/truck_blacklist.json
 
 # Folder for recordings. The bot creates it, but doesn't save recordings
@@ -35,13 +55,16 @@ log_file_max_bytes: 10000000
 # How many of those old files to keep. The bot deletes the oldest. At least 1.
 log_file_backup_count: 5
 
-# Token of the Discord bot. Not used yet.
+# Token of the Discord bot, in quotes. Not used yet. It can come from
+# ROR_BOT_DISCORD_CLIENT_TOKEN instead.
 discord_client_token: ''
 
 # The game servers to connect to, with one entry for each. At least one is
 # required.
 ror_clients:
-  # A name of your choice that identifies this entry.
+  # A name of your choice that identifies this entry. It's also part of the
+  # names of the environment variables, so ids that differ only in case or
+  # punctuation aren't allowed.
   - id: my-server
 
     # Whether to connect to this server. Not used yet: the bot connects to
@@ -50,13 +73,14 @@ ror_clients:
 
     # The game server to connect to.
     server:
-      # IPv4 address of the server, or localhost. Hostnames don't work yet.
+      # Hostname or IPv4 address of the server, without the port.
       host: 127.0.0.1
 
-      # Port of the server, from 12000 to 12999.
+      # Port of the server. Most use one from 12000 to 12999.
       port: 12000
 
-      # Password of the server, in quotes. Leave it as '' if there is none.
+      # Password of the server, in quotes. Leave it as '' if there is none, or
+      # if it comes from ROR_BOT_CLIENT_MY_SERVER_PASSWORD.
       password: ''
 
     # The user that the bot joins as.
@@ -66,7 +90,8 @@ ror_clients:
 
       # User token that the server uses to recognize the bot, in quotes. Put
       # the plain token here: the bot encodes it before sending it. Leave it
-      # as '' to join without one.
+      # as '' to join without one, or if it comes from
+      # ROR_BOT_CLIENT_MY_SERVER_TOKEN.
       token: ''
 
       # Language of the bot. Not used yet: the bot always sends en-US.
@@ -90,9 +115,8 @@ ror_clients:
       # Seconds between two messages.
       delay: 300
 
-      # Color of the messages: a color name, or a hex value in quotes such
-      # as '#FFFF00'.
-      color: yellow
+      # Color of the messages, as a hex value in quotes.
+      color: '#FFFF00'
 
       # The messages, in the order to send them.
       messages:
