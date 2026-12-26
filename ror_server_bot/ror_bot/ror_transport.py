@@ -61,9 +61,12 @@ class RoRTransport:
 
             self._writer.write(data)
             try:
-                async with asyncio.timeout(self._send_timeout):
+                async with asyncio.timeout(self._send_timeout) as timeout:
                     await self._writer.drain()
             except TimeoutError as exc:
+                if not timeout.expired():
+                    raise  # The operating system gave up on the connection.
+
                 error = ConnectionError(
                     'Server did not read a message within '
                     f'{self._send_timeout} seconds'

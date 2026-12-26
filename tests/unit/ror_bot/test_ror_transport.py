@@ -258,6 +258,16 @@ async def test_stalled_send_ends_connection(
     writer.transport.abort.assert_called_once_with()
 
 
+async def test_timeout_of_the_socket_keeps_its_error(
+    transport: RoRTransport,
+    writer: Mock
+) -> None:
+    writer.drain.side_effect = TimeoutError('mine')
+
+    with pytest.raises(TimeoutError, match='mine'):
+        await transport.send(make_chat(b'hello'))
+
+
 def test_default_send_timeout(transport: RoRTransport) -> None:
     assert transport._send_timeout == 5
 
