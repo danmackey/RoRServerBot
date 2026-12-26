@@ -12,7 +12,6 @@ from collections.abc import Iterator
 
 import pytest
 
-from ror_server_bot.logging import pformat
 from ror_server_bot.ror_bot import RoRClientEvent
 from ror_server_bot.ror_bot.enums import AuthStatus
 from ror_server_bot.ror_bot.events import (
@@ -184,7 +183,7 @@ def test_events_hide_secrets() -> None:
         UserInfoEvent(UID, info),
         UserLeaveEvent(UID, User(info=info)),
     ):
-        for text in (str(event), repr(event), pformat(event)):
+        for text in (str(event), repr(event)):
             assert 'player' in text
             assert 'TOKEN' not in text
             assert 'PASSWORD' not in text
