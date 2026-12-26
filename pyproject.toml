@@ -19,6 +19,9 @@ dependencies = [
 ]
 dynamic = ["version"]
 
+[project.scripts]
+ror-server-bot = "ror_server_bot.__main__:main"
+
 [project.urls]
 "Source code" = "https://github.com/danmackey/RoRServerBot"
 

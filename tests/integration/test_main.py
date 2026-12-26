@@ -1,11 +1,12 @@
 import asyncio
 import contextlib
 import json
+import shutil
 import signal
 import struct
 import subprocess
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,9 @@ if sys.platform == 'win32':
 else:
     CREATION_FLAGS = 0
     STOP_SIGNALS = [signal.SIGINT, signal.SIGTERM]
+
+MODULE = (sys.executable, '-X', 'dev', '-m', 'ror_server_bot')
+COMMAND = shutil.which('ror-server-bot', path=Path(sys.executable).parent)
 
 PLAYER_UID = 8
 CHARACTER_SID = 11
@@ -132,15 +136,17 @@ def write_config(
 
 @contextlib.asynccontextmanager
 async def bot_process(
-    folder: Path
+    folder: Path,
+    command: Sequence[str] = MODULE
 ) -> AsyncIterator[asyncio.subprocess.Process]:
     """Run the bot as a process, and kill it if it's still there at the end
 
-    :param folder: The folder with the config.
+    :param folder: The folder to start in.
+    :param command: The command that starts the bot.
     :return: The process, whose output is in `stdout`.
     """
     process = await asyncio.create_subprocess_exec(
-        sys.executable, '-X', 'dev', '-m', 'ror_server_bot',
+        *command,
         cwd=folder,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
@@ -158,16 +164,18 @@ async def bot_process(
 async def run_bot(
     folder: Path,
     server: FakeRoRServer,
-    *frames: Frame
+    *frames: Frame,
+    command: Sequence[str] = MODULE
 ) -> tuple[int | None, str]:
     """Run the bot as a process until it ends
 
-    :param folder: The folder with the config.
+    :param folder: The folder to start in.
     :param server: The server that the bot connects to.
     :param frames: What to send to the bot after the handshake.
+    :param command: The command that starts the bot.
     :return: The exit code and the output.
     """
-    async with bot_process(folder) as process:
+    async with bot_process(folder, command) as process:
         if frames:
             # The bot sends this only after the handshake.
             await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
@@ -409,6 +417,28 @@ async def test_secrets_reach_only_the_server(
             assert hash_secret(secret) not in text
     # Loading the config doesn't create this folder, so the start does.
     assert (tmp_path / 'recordings').is_dir()
+
+
+async def test_command_starts_from_another_directory(
+    config_server: FakeRoRServer,
+    tmp_path: Path
+) -> None:
+    folder = tmp_path / 'some' / 'other'
+    folder.mkdir(parents=True)
+    write_config(folder, config_server, log_folder='logs')
+    config_server.user_info_reply = Frame(MessageType.NO_RANK)
+
+    assert COMMAND is not None, 'Run `uv sync` to install the command'
+    returncode, output = await run_bot(
+        tmp_path,
+        config_server,
+        command=(COMMAND, '--config', 'some/other/config.yaml')
+    )
+
+    assert 'Rejected by' in output
+    assert returncode == 1
+    assert (folder / 'logs').is_dir()
+    assert [path.name for path in tmp_path.iterdir()] == ['some']
 
 
 async def test_starts_from_another_directory(

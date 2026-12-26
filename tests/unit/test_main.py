@@ -1,0 +1,71 @@
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ror_server_bot.__main__ import main
+
+
+@pytest.fixture(autouse=True)
+def _in_empty_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start in a new folder, without the arguments of pytest"""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr('sys.argv', ['ror-server-bot'])
+
+
+def test_invalid_config_lists_every_problem(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    client: dict[str, Any] = {
+        'id': 'test',
+        'enabled': True,
+        'server': {'host': 'http://localhost', 'password': 987654},
+        'user': {},
+    }
+    # JSON is also valid YAML.
+    Path('config.yaml').write_text(json.dumps({'ror_clients': [client]}))
+
+    assert main() == 2
+
+    output = capsys.readouterr()
+    assert output.out == ''
+    assert output.err.splitlines() == [
+        'Could not load config.yaml:',
+        (
+            '  ror_clients.0.server.host: Expected a hostname or an IPv4 '
+            'address, without a port or "http://"'
+        ),
+        '  ror_clients.0.server.password: Input should be a valid string',
+        '  ror_clients.0.discord_channel_id: Field required',
+    ]
+    # Nothing starts, so nothing is created either.
+    assert [path.name for path in Path().iterdir()] == ['config.yaml']
+
+
+@pytest.mark.parametrize(('name', 'content', 'expected'), [
+    pytest.param('config.yaml', None, 'No such file', id='missing'),
+    pytest.param('config.xml', b'', 'Unsupported config file', id='suffix'),
+    pytest.param('config.yaml', b'', 'valid dictionary', id='empty'),
+    pytest.param('config.yaml', b'a: "b', 'at line 1', id='syntax'),
+    pytest.param('config.yaml', b'a: \x01', 'not valid YAML', id='control'),
+    pytest.param('config.yaml', b'a: 2026-13-01', 'not valid YAML', id='date'),
+    pytest.param('config.yaml', b'\xff\xfea\0', "'utf-8' codec", id='utf-16'),
+    pytest.param('config.json', b'{', 'Invalid JSON', id='json'),
+])
+def test_unreadable_config(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    content: bytes | None,
+    expected: str
+) -> None:
+    if content is not None:
+        Path(name).write_bytes(content)
+    monkeypatch.setattr('sys.argv', ['ror-server-bot', '--config', name])
+
+    assert main() == 2
+
+    title, problem = capsys.readouterr().err.splitlines()
+    assert title == f'Could not load {name}:'
+    assert expected in problem

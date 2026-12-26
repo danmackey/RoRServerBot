@@ -1,7 +1,11 @@
 # Sample config for the bot.
 #
 # Copy this file to config.yaml, set the host of your server, and start the
-# bot from the root of the repository.
+# bot from the root of the repository with this command:
+#
+#   uv run ror-server-bot
+#
+# To use a config file somewhere else, add --config and its path.
 #
 # Relative paths start at the folder that this file is in.
 #

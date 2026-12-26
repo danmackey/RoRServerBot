@@ -13,16 +13,16 @@ def parse_yaml(file_path: Path) -> Config:
     :return: The Config object.
     :raises ValueError: If the file isn't valid.
     """
+    text = file_path.read_text('utf-8')
     try:
-        data = yaml.safe_load(file_path.read_text('utf-8'))
-    except yaml.MarkedYAMLError as e:
-        # The original error quotes the line, which can hold a secret.
+        data = yaml.safe_load(text)
+    # PyYAML also lets plain errors through, such as for an impossible date.
+    except Exception as e:
+        # The original error can quote the line, which can hold a secret.
         position = ''
-        if e.problem_mark is not None:
-            position = (
-                f' at line {e.problem_mark.line + 1}, '
-                f'column {e.problem_mark.column + 1}'
-            )
+        mark = getattr(e, 'problem_mark', None)
+        if mark is not None:
+            position = f' at line {mark.line + 1}, column {mark.column + 1}'
         raise ValueError(
             f'{file_path} is not valid YAML{position}. '
             'Check the quotes and the indentation'
@@ -66,7 +66,7 @@ def parse_file(file_path: Path) -> Config:
     :param file_path: The path to the config file.
     :return: The Config object.
     :raises ValueError: If the file's suffix isn't supported, or the file
-    isn't valid.
+    or the `.env` file isn't valid.
     """
     match file_path.suffix:
         case '.json':
@@ -84,6 +84,10 @@ def parse_file(file_path: Path) -> Config:
     config.recordings_folder = folder / config.recordings_folder
     config.log_folder = folder / config.log_folder
 
-    _apply_secrets(config, folder / '.env')
+    env_file = folder / '.env'
+    try:
+        _apply_secrets(config, env_file)
+    except UnicodeDecodeError:
+        raise ValueError(f'{env_file} is not a UTF-8 text file') from None
 
     return config
