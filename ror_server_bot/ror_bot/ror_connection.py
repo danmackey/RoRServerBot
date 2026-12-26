@@ -122,12 +122,12 @@ class _Listener:
         """
         try:
             result = self.function(event)
+            if not asyncio.iscoroutine(result):
+                return None
+            task = asyncio.create_task(result)
         except Exception as exc:
             self.on_error(self.event, self.name, exc)
             return None
-        if not asyncio.iscoroutine(result):
-            return None
-        task = asyncio.create_task(result)
         task.add_done_callback(self._on_done)
         return task
 

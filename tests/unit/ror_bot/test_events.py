@@ -204,6 +204,20 @@ async def test_cancelled_listener_is_not_an_error(
     assert [*get_messages(caplog, '[EVENT] error')] == []
 
 
+@pytest.mark.filterwarnings('ignore:coroutine .* was never awaited')
+def test_listener_that_cannot_start_is_logged(
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    async def listen(_: ChatEvent) -> None: ...
+
+    connection.on(ChatEvent, listen)
+    connection._emit(ChatEvent(UID, 'hello'))  # No event loop is running.
+
+    (message,) = get_messages(caplog, '[EVENT] error')
+    assert 'no running event loop' in message
+
+
 async def test_listener_without_a_name(
     connection: RoRConnection,
     caplog: pytest.LogCaptureFixture
