@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import struct
@@ -607,6 +608,58 @@ async def test_playback_sends_frames_when_they_are_due(
         assert connection.send_actor_stream_data.await_args_list == [
             call(SID, frame) for frame in frames[:sent]
         ]
+
+
+@pytest.mark.usefixtures('recordings')
+async def test_playback_waits_for_pending_send(connection: Mock) -> None:
+    save_recording(Path('source.rec'))
+    recording = Recording.load('source.rec', connection)
+    frames = [make_actor_data(time) for time in (0, 100, 200)]
+    recording.frames[:] = [frame.pack() for frame in frames]
+    await recording.play()
+
+    can_send = asyncio.Event()
+
+    async def send(*_: object) -> None:
+        await can_send.wait()
+
+    connection.send_actor_stream_data.side_effect = send
+
+    # The connection runs each step as a task of its own.
+    async with asyncio.TaskGroup() as tasks:
+        for _ in range(5):
+            tasks.create_task(recording._on_frame_step(FrameStepEvent(0.1)))
+            await asyncio.sleep(0)
+        assert connection.send_actor_stream_data.call_args_list == [
+            call(SID, frames[0])
+        ]
+        assert recording.curr_frame == frames[1]
+        can_send.set()
+
+    # The next frame is overdue, but the one after it isn't.
+    for sent in (2, 2, 3):
+        await recording._on_frame_step(FrameStepEvent(0.0625))
+        assert connection.send_actor_stream_data.call_args_list == [
+            call(SID, frame) for frame in frames[:sent]
+        ]
+
+
+@pytest.mark.usefixtures('recordings')
+async def test_playback_goes_on_after_failed_send(connection: Mock) -> None:
+    save_recording(Path('source.rec'))
+    recording = Recording.load('source.rec', connection)
+    frames = [make_actor_data(time) for time in (0, 100)]
+    recording.frames[:] = [frame.pack() for frame in frames]
+    await recording.play()
+
+    connection.send_actor_stream_data.side_effect = [ValueError('mine'), None]
+    with pytest.raises(ValueError, match='mine'):
+        await recording._on_frame_step(FrameStepEvent(0.1))
+    await recording._on_frame_step(FrameStepEvent(0.1))
+
+    assert connection.send_actor_stream_data.call_args_list == [
+        call(SID, frame) for frame in frames
+    ]
 
 
 async def test_failed_save_does_not_stop_the_end_of_a_session(

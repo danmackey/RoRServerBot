@@ -763,6 +763,43 @@ async def test_dropped_connection_is_cleaned_up(
     )
 
 
+async def test_server_that_stops_reading_ends_connection(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    # The emitter only logs a listener's error.
+    async def on_chat(_: ChatEvent) -> None:
+        while True:
+            await connection.send_chat('a' * RORNET_MAX_PAYLOAD_LENGTH)
+
+    connection.on(ChatEvent, on_chat)
+    reason = 'Server did not read a message within 0.2 seconds'
+    loop = asyncio.get_running_loop()
+
+    with pytest.RaisesGroup(pytest.RaisesExc(ConnectionError, match=reason)):
+        async with connected(connection):
+            connection._transport._send_timeout = 0.2
+            # Each message starts a listener, so that sends have to queue.
+            for _ in range(3):
+                await server.send(
+                    Frame(MessageType.CHAT, b'hello', PLAYER_UID)
+                )
+            server.stop_reading()
+            # Without this, a bot that waits for the server would hang the run.
+            resume = loop.call_later(3, server.resume_reading)
+            await asyncio.sleep(5)
+
+    assert loop.time() < resume.when()
+    resume.cancel()
+    assert not bot_tasks()
+    assert not connection.is_connected
+    assert get_errors(caplog)[-1] == (
+        f'Connection to {connection.address} ended: '
+        f"ConnectionError('{reason}')"
+    )
+
+
 @pytest.mark.parametrize(('reader_error', 'is_reader_first', 'cause'), [
     (ConnectionError('read'), True, "ConnectionError('read')"),
     (ConnectionError('read'), False, "ConnectionResetError('send')"),

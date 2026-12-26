@@ -994,8 +994,12 @@ class RoRConnection:
         :param stream: The stream being registered.
         :return: The stream id of the stream.
         """
+        # Another stream can be registered while this one is being sent.
+        stream_id = self._stream_id
+        self._stream_id += 1
+
         stream.origin_source_id = self.unique_id
-        stream.origin_stream_id = self._stream_id
+        stream.origin_stream_id = stream_id
 
         if isinstance(stream, ActorStreamRegister):
             stream.timestamp = -1
@@ -1003,13 +1007,12 @@ class RoRConnection:
         await self.send(
             MessageType.STREAM_REGISTER,
             stream.pack(),
-            stream_id=stream.origin_stream_id
+            stream_id=stream_id
         )
 
         self.users[self.unique_id].add_stream(stream)
-        self._stream_id += 1
 
-        return stream.origin_stream_id
+        return stream_id
 
     async def unregister_stream(self, stream_id: int) -> None:
         """Unregisters a stream with the server as the client.

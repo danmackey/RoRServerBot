@@ -18,7 +18,7 @@ These are outside the goal:
 
 | Component | Responsibility |
 |---|---|
-| `RoRTransport` | The socket, framing, `send`, and the loop that reads packets. It knows nothing about users or streams |
+| `RoRTransport` | The socket, framing, `send` with a time limit, and the loop that reads packets. It knows nothing about users or streams |
 | `RoRConnection` | Handshake, packet handlers, and events. It opens a new `RoRTransport` for each attempt |
 | `UserRegistry` | The users on the server by uid, as `User` objects, the lookup of the stream that a user is using, and the statistics of everyone who joined. A new attempt clears the users and keeps the statistics |
 | `BotCharacter` | The bot's position, rotation, and heartbeat. The values are stored on the bot's own `Stream`. Each connection gets a new one, at the spawn position from the config |

@@ -99,6 +99,7 @@ class Recording(BaseModel):
     _last_frame_idx: int = 0
     _curr_frame_idx: int = 0
     _stream_id: int | None = None
+    _is_sending: bool = False
 
     @model_validator(mode='after')
     def _default_filename(self) -> Self:
@@ -211,9 +212,13 @@ class Recording(BaseModel):
         self.frames.append(event.data.pack())
 
     async def _on_frame_step(self, event: FrameStepEvent) -> None:
-        """Advance the recording by one frame."""
+        """Send the next frame if it is due. Each step runs as a task of its
+        own, so a step can come while an earlier one is still sending."""
         if self._playback is PlaybackStatus.PLAYING:
             self._time_delta += event.delta
+
+            if self._is_sending:
+                return
 
             exp_delta = (self.curr_frame.time - self.last_frame.time) / 1000
 
@@ -223,11 +228,7 @@ class Recording(BaseModel):
                 if self._stream_id is None:
                     raise StreamRecordingError('ERROR-NO_STREAM_ID')
 
-                # stream the frame
-                await self.server.send_actor_stream_data(
-                    self._stream_id,
-                    self.curr_frame,
-                )
+                frame = self.curr_frame
 
                 # advance 1 frame in index
                 self._last_frame_idx = self._curr_frame_idx
@@ -235,6 +236,16 @@ class Recording(BaseModel):
                 if self._curr_frame_idx > len(self.frames) - 1:
                     self._curr_frame_idx = 1
                     self._last_frame_idx = 0
+
+                # stream the frame
+                self._is_sending = True
+                try:
+                    await self.server.send_actor_stream_data(
+                        self._stream_id,
+                        frame,
+                    )
+                finally:
+                    self._is_sending = False
 
     def save(self) -> None:
         """Save the recording to a file, without the user's token and
