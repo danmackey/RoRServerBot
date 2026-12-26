@@ -67,7 +67,9 @@ Messages about a user or stream that the bot doesn't know are normal just after 
 
 Players send vehicle and character positions as `STREAM_DATA_DISCARDABLE`, but the server passes them on as `STREAM_DATA`. The bot therefore ignores `STREAM_DATA_DISCARDABLE`.
 
-When a client sends its first stream data, the server sends it every client's stream registrations, including its own. The bot ignores its own, because they would replace streams that already have a position and rotation. The stream id in a registration's payload must equal the one in its header, and the bot skips a registration if they differ.
+When a client sends its first stream data, the server sends it every client's `USER_INFO` and stream registrations, including its own. The bot ignores its own registrations, because they would replace streams that already have a position and rotation. The stream id in a registration's payload must equal the one in its header, and the bot skips a registration if they differ.
+
+A server script can also change a client's rights later, and then send everyone that client's `USER_INFO`. The bot applies a `USER_INFO` about itself to its entry in the user registry, which is where `auth_status` reads its rights. It doesn't emit a `UserInfoEvent` for it. It keeps its own token and password, rather than those in the message.
 
 The header of a `STREAM_UNREGISTER` names the stream to remove. `RoRnet.h` declares a 4-byte payload, `StreamUnRegister`, but the game sends none and doesn't read one that it receives. The bot ignores it too.
 
