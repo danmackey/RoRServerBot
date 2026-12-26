@@ -220,7 +220,7 @@ async def test_streams_registered_together_get_different_ids(
         await can_send.wait()
 
     monkeypatch.setattr(connection._transport, 'send', send)
-    connection.users.add(connection._user_info)
+    connection.users.add(connection._requested_user_info)
     streams = [
         ChatStreamRegister(
             type=StreamType.CHAT,
