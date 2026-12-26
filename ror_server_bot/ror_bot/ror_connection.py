@@ -152,7 +152,8 @@ class RoRConnection:
         self._pending_replies: dict[MessageType, asyncio.Future[None]] = {}
 
         self.users = UserRegistry()
-        """The users on the server, including the client."""
+        """The users on the server, including the client. It's empty while
+        the client isn't connected, and keeps the statistics."""
 
         self._unreadable_packets = UnreadablePacketLog()
 
@@ -181,7 +182,6 @@ class RoRConnection:
         self._net_quality = 0
         self._stream_id = 10  # stream ids under 10 are reserved
         self._is_connected = False
-        self.users.clear()
         self._server_info: ServerInfo | None = None
         self._unique_id = 0  # the server assigns it
 
@@ -289,6 +289,7 @@ class RoRConnection:
         self._reader_task.cancel()
         self._unreadable_packets.close()
         self._transport.close()
+        self.users.clear()
 
         try:
             await self._task_group.__aexit__(None, None, None)
@@ -337,6 +338,8 @@ class RoRConnection:
         finally:
             self._is_connected = False
             self._transport.close()
+            # Not at the next attempt, which can be minutes away.
+            self.users.clear()
             try:
                 await self._event_emitter.wait_for_complete()
                 with contextlib.suppress(OSError):
@@ -597,7 +600,7 @@ class RoRConnection:
     async def _on_welcome(self, packet: Packet) -> None:
         user_info = UserInfo.from_bytes(packet.payload)
         logger.info('Received User Info: %s', user_info)
-        self.users.add(user_info)
+        self.users.add(user_info, is_bot=True)
         self._unique_id = user_info.unique_id
         self._accept(MessageType.WELCOME)
 

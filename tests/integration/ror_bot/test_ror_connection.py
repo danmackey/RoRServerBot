@@ -1395,13 +1395,12 @@ async def test_attempt_after_failed_handshake_starts_fresh(
         if 'RoRConnection' in repr(task.get_coro())
     }
 
-    # The bot joined once in the failed attempt.
-    assert connection.users.stats.user_count == 1
+    assert len(connection.users) == 0
 
     async with connected(connection):
         assert list(connection.users) == [BOT_UID]
         assert connection.user_count == 0
-        assert connection.users.stats.user_count == 2
+        assert connection.users.stats.user_count == 0
         assert connection.users[BOT_UID].stream_ids == [10, 11]
         assert connection._net_quality == 0
 
