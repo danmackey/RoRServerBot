@@ -36,6 +36,17 @@ from tests.integration.fake_server import (
 )
 from tests.integration.helpers import ask
 
+# mypy narrows the platform only in a statement.
+if sys.platform == 'win32':
+    # A signal on Windows goes to the whole group.
+    CREATION_FLAGS = subprocess.CREATE_NEW_PROCESS_GROUP
+    # Windows can only send Control+C to a whole console, which would stop
+    # the tests too. Control+Break takes the same path as SIGTERM.
+    STOP_SIGNALS = [signal.CTRL_BREAK_EVENT]
+else:
+    CREATION_FLAGS = 0
+    STOP_SIGNALS = [signal.SIGINT, signal.SIGTERM]
+
 PLAYER_UID = 8
 CHARACTER_SID = 11
 ACTOR_SID = 12
@@ -132,11 +143,7 @@ async def bot_process(
         cwd=folder,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
-        # A signal on Windows goes to the whole group.
-        creationflags=(
-            subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == 'win32'
-            else 0
-        ),
+        creationflags=CREATION_FLAGS,
     )
     try:
         async with asyncio.timeout(30):
@@ -267,14 +274,7 @@ async def test_unreachable_server_does_not_affect_the_other(
         assert process.returncode is None
 
 
-# Windows can only send Control+C to a whole console, which would stop the
-# tests too. Control+Break takes the same path as SIGTERM.
-@pytest.mark.parametrize('stop_signal', [
-    signal.CTRL_BREAK_EVENT,
-] if sys.platform == 'win32' else [
-    signal.SIGINT,
-    signal.SIGTERM,
-])
+@pytest.mark.parametrize('stop_signal', STOP_SIGNALS)
 async def test_signal_leaves_every_server(
     config_server: FakeRoRServer,
     other_server: FakeRoRServer,

@@ -383,6 +383,34 @@ async def test_other_servers_stay_up(
     assert banned.states == [CONNECTING, STOPPED]
 
 
+async def test_bug_in_one_client_leaves_the_other_connected(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other_server = FakeRoRServer()
+    await other_server.start()
+    try:
+        run = Run(server)
+        broken = Run(other_server)
+        monkeypatch.setattr(
+            broken.client.server,
+            '_frame_step_loop',
+            AsyncMock(side_effect=KeyError('bug'), __name__='loop')
+        )
+        async with asyncio.timeout(10), asyncio.TaskGroup() as tg:
+            tasks = [
+                tg.create_task(item.supervisor.run()) for item in (broken, run)
+            ]
+            await tasks[0]
+            await run.wait_for(CONNECTED)
+            await join(server)
+            assert await ask(server, 8, b'>ping') == b'pong'
+            tasks[1].cancel()
+    finally:
+        await other_server.stop()
+    assert broken.states[-1] is STOPPED
+
+
 async def test_cancel_while_connected(
     server: FakeRoRServer,
     delays: list[tuple[int, bool]]
