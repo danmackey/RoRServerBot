@@ -405,7 +405,6 @@ async def test_secrets_are_not_logged(
         auth_status=AuthStatus.NONE,
         username='player',
         user_token=player_token,
-        # The real server sends the other users' password hashes.
         server_password=password_hash,
         language='en-US',
         client_name='RoR',
