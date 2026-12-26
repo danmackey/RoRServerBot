@@ -13,9 +13,17 @@ from .models import (
     Vector3,
 )
 
+MAX_STREAMS_PER_USER = 20 + 2 + 10
+"""The most streams that one user can have: ror-server's default vehicle
+limit, its non-vehicle streams (chat and character), and a margin."""
+
 
 class StreamNotFoundError(Exception):
     """Raised when a stream is not found."""
+
+
+class TooManyStreamsError(ValueError):
+    """Raised when a user can't have another stream."""
 
 
 @dataclass
@@ -132,7 +140,17 @@ class User(BaseModel):
 
         :param register: The registration of the stream to add.
         :return: The added stream.
+        :raises TooManyStreamsError: If the stream is new and the user
+        already has `MAX_STREAMS_PER_USER` streams.
         """
+        if (
+            register.origin_stream_id not in self.streams
+            and self.total_streams >= MAX_STREAMS_PER_USER
+        ):
+            raise TooManyStreamsError(
+                f'User has too many streams: {self.total_streams}'
+            )
+
         stream = Stream.from_register(register)
         if register.type is StreamType.CHARACTER:
             self.character_stream_id = register.origin_stream_id

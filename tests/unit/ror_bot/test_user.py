@@ -15,7 +15,12 @@ from ror_server_bot.ror_bot.models import (
     UserInfo,
     Vector3,
 )
-from ror_server_bot.ror_bot.user import StreamNotFoundError, User
+from ror_server_bot.ror_bot.user import (
+    MAX_STREAMS_PER_USER,
+    StreamNotFoundError,
+    TooManyStreamsError,
+    User,
+)
 
 CHAT_SID = 10
 CHARACTER_SID = 11
@@ -158,6 +163,26 @@ def test_add_stream_sets_actor_type(
     assert user.get_stream(ACTOR_SID) is stream
     assert stream.register is register
     assert stream.actor_type is actor_type
+
+
+def test_add_stream_limits_the_streams(user: User) -> None:
+    register = make_actor('a.truck')
+    for sid in range(100, 100 + MAX_STREAMS_PER_USER - user.total_streams):
+        user.add_stream(register.model_copy(update={'origin_stream_id': sid}))
+    stream_ids = user.stream_ids
+
+    with pytest.raises(TooManyStreamsError):
+        user.add_stream(register)
+    assert user.stream_ids == stream_ids
+
+    # A registration that the server repeats replaces the stream.
+    repeated = register.model_copy(update={'origin_stream_id': 100})
+    assert user.add_stream(repeated).register is repeated
+    assert user.stream_ids == stream_ids
+
+    user.delete_stream(100)
+    user.add_stream(register)
+    assert user.total_streams == MAX_STREAMS_PER_USER
 
 
 def test_deleting_the_current_stream_forgets_it(user: User) -> None:
