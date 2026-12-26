@@ -24,6 +24,7 @@ from ror_server_bot.ror_bot.models import (
     load_truck_names,
     UserInfo,
 )
+from ror_server_bot.ror_bot.ror_connection import hash_secret
 from ror_server_bot.ror_bot.user import Stream
 from tests.integration.fake_server import (
     BOT_UID,
@@ -253,6 +254,39 @@ async def test_log_file_limits_come_from_config(
         'ror_server_bot.log.1',
         'ror_server_bot.log.2',
     }
+
+
+async def test_secrets_reach_only_the_server(
+    config_server: FakeRoRServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_config(
+        tmp_path,
+        config_server,
+        console_log_level='DEBUG',
+        file_log_level='DEBUG'
+    )
+    (tmp_path / '.env').write_text('ROR_BOT_CLIENT_TEST_PASSWORD=made-up-1')
+    monkeypatch.setenv('ROR_BOT_CLIENT_TEST_TOKEN', 'made-up-2')
+    config_server.user_info_reply = Frame(MessageType.NO_RANK)
+
+    _, output = await run_bot(tmp_path, config_server)
+
+    sent = UserInfo.from_bytes(
+        (await config_server.receive(MessageType.USER_INFO)).payload
+    )
+    assert sent.server_password == hash_secret('made-up-1')
+    assert sent.user_token == hash_secret('made-up-2')
+
+    (log_file,) = (tmp_path / 'logs').iterdir()
+    for text in (output, log_file.read_text(encoding='utf-8')):
+        assert '| DEBUG |' in text
+        for secret in ('made-up-1', 'made-up-2'):
+            assert secret not in text
+            assert hash_secret(secret) not in text
+    # Loading the config doesn't create this folder, so the start does.
+    assert (tmp_path / 'recordings').is_dir()
 
 
 async def test_starts_from_another_directory(

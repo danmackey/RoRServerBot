@@ -17,6 +17,7 @@ if __name__ == '__main__':
         log_file_backup_count=config.log_file_backup_count,
         log_dir=config.log_folder,
     )
+    config.recordings_folder.mkdir(parents=True, exist_ok=True)
 
     clients = [RoRClient(client_cfg) for client_cfg in config.ror_clients]
 

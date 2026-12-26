@@ -31,7 +31,7 @@ These are outside the goal:
 | `events.py` | A dataclass for each event that `RoRConnection` emits |
 | `ror_bot/models/` | Packets, message structs, and stream data. The models hold only what's in the packet |
 | `User` and `Stream` | A player, and each of their streams: the stream register, with the position, rotation, and actor type that aren't in the packet |
-| `config/` | Config models and file parsers |
+| `config/` | Config models, file parsers, and the secrets from the environment. Loading a config only reads. `__main__.py` and `configure_logging` create the folders |
 
 `RoRConnection` publishes the events in `ror_bot/events.py`. Each one is a frozen dataclass, such as `ChatEvent`, and a listener takes that object as its only argument. The `on`, `once`, and `remove_listener` methods are a typed facade over a pyee `AsyncIOEventEmitter`, so mypy rejects a listener for the wrong event. `RoRClient` and `StreamRecorder` subscribe to it. This separation is the main design decision of the rewrite: the recorder and the Discord bridge can each listen to a connection without changing it.
 
@@ -72,7 +72,7 @@ Open decisions are issues with the `type: decision` label.
 | Multi-line and long replies | One chat message per line, with at most 100 characters of text. Later messages start with `\| `. Error replies are always one message of at most 255 bytes | The game doesn't wrap long lines, and the marker keeps a player's text from running a server command. A player can't make the bot flood the chat with an error that repeats a long line |
 | Events | pyee, behind a thin typed facade | It's a small step, and the facade makes a later switch cheap |
 | Reconnecting | The bot gives up after `reconnection_tries` failures in a row. `0` means it retries forever | It keeps the legacy behavior and covers both cases |
-| Secrets | Environment variables, then a `.env` file beside the config | The config file can be shared without them |
+| Secrets | Environment variables, then a `.env` file beside the config, then the config file. The names contain the client's id, such as `ROR_BOT_CLIENT_MY_SERVER_PASSWORD` | The config file can be shared without them. An id stays the same when the order of the clients changes |
 | Compressed logs | Dropped | Rotation already limits the size, with `log_file_max_bytes` and `log_file_backup_count` |
 | Recording | Staff can record any player's vehicle or character | It goes beyond the legacy bot, by choice |
 | Playbacks after a reconnect | They stay stopped until staff restart them | Nothing appears on the server without someone asking for it |

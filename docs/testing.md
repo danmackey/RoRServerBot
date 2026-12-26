@@ -47,11 +47,11 @@ Use the smallest server that proves the point:
 | [Local](#local-server), in Docker or from a Windows executable | The handshake, reconnecting, commands, and moderation |
 | The owner's password-protected test server | Checks over a real network, and checks that need players |
 
-Ask the owner for the test server's address and password. Never put them in the repository or an issue.
+Ask the owner for the test server's address and password. Never put them in the repository or an issue. Keep the password in a `.env` file or an environment variable.
 
 ### Local server
 
-To start a server and wait until it answers, run `task server:start`. It needs Docker, and builds the server from a pinned commit the first time. The output shows the address to put in the bot's `config.yaml`, and where the server's log is. If you don't have a `config.yaml` yet, copy `config.example.yaml`. To stop the server, run `task server:stop`.
+To start a server and wait until it answers, run `task server:start`. It needs Docker, and builds the server from a pinned commit the first time. The output shows the address to put in the bot's `config.yaml`, and where the server's log is. If you don't have a `config.yaml` yet, copy `config.example.yaml`. The sample also explains how to keep the password and token in a `.env` file. To stop the server, run `task server:stop`.
 
 Each worktree has its own server on a free port, so several can run at once. If you start the server again, it replaces the one that the worktree already has and clears its bans and log. If you ask for a different port and it's in use, the start fails and the running server stays up.
 

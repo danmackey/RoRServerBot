@@ -1,10 +1,14 @@
 import json
+import os
+import subprocess
+import sys
+import traceback
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from ror_server_bot.config import parse_file
 
@@ -27,18 +31,248 @@ def _key_paths(value: Any, prefix: str = '') -> set[str]:
     return set()
 
 
-def test_sample_config_matches_schema(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The sample's paths are relative to the repo root.
-    monkeypatch.chdir(_REPO_ROOT)
-    sample = Path('config.example.yaml')
+@pytest.fixture(autouse=True)
+def _no_secrets_in_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the variables of the machine out of the tests"""
+    for name in list(os.environ):
+        if name.upper().startswith('ROR_BOT_'):
+            monkeypatch.delenv(name)
 
-    # Validation creates the folders that the config names.
-    with patch.object(Path, 'mkdir'):
-        config = parse_file(sample)
+
+def write_config(
+    folder: Path,
+    *,
+    suffix: str = '.yaml',
+    server: dict[str, Any] | None = None,
+    user: dict[str, Any] | None = None,
+    **fields: Any
+) -> Path:
+    """Write a config with a client named `my-server`"""
+    path = folder / f'config{suffix}'
+    # JSON is also valid YAML.
+    path.write_text(json.dumps({
+        'ror_clients': [{
+            'id': 'my-server',
+            'enabled': True,
+            'server': {'host': '127.0.0.1'} | (server or {}),
+            'user': user or {},
+            'discord_channel_id': 0,
+        }],
+        **fields,
+    }))
+    return path
+
+
+def test_sample_config_matches_schema() -> None:
+    sample = _REPO_ROOT / 'config.example.yaml'
+    config = parse_file(sample)
 
     # Unknown keys are dropped and missing ones get a default, both silently.
     sample_keys = _key_paths(yaml.safe_load(sample.read_text()))
     assert sample_keys == _key_paths(config.model_dump())
+    # Validation doesn't look for the file.
+    assert config.truck_blacklist.is_file()
+
+
+def test_import_creates_nothing(tmp_path: Path) -> None:
+    subprocess.run(
+        [sys.executable, '-c', 'import ror_server_bot.config'],
+        cwd=tmp_path,
+        check=True,
+    )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_relative_paths_start_at_the_config_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / 'bot'
+    folder.mkdir()
+    write_config(folder, log_folder='data/logs')
+    monkeypatch.chdir(tmp_path)
+
+    config = parse_file(Path('bot/config.yaml'))
+    # A later change of directory makes no difference.
+    monkeypatch.chdir(folder)
+
+    assert config.truck_blacklist == folder / 'truck_blacklist.json'
+    assert config.recordings_folder == folder / 'recordings'
+    assert config.log_folder == folder / 'data' / 'logs'
+    assert [path.name for path in folder.iterdir()] == ['config.yaml']
+
+
+def test_absolute_path_stays(tmp_path: Path) -> None:
+    logs = tmp_path / 'logs'
+    folder = tmp_path / 'bot'
+    folder.mkdir()
+    config = parse_file(write_config(folder, log_folder=str(logs)))
+    assert config.log_folder == logs
+
+
+@pytest.mark.parametrize(
+    ('in_environment', 'in_env_file', 'in_config', 'expected'),
+    [
+        ('environment', 'env-file', 'config', 'environment'),
+        (None, 'env-file', 'config', 'env-file'),
+        (None, None, 'config', 'config'),
+        (None, None, None, ''),
+        # An empty variable counts as not set.
+        ('', 'env-file', 'config', 'env-file'),
+        ('', '', 'config', 'config'),
+    ]
+)
+def test_secret_priority(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    in_environment: str | None,
+    in_env_file: str | None,
+    in_config: str | None,
+    expected: str
+) -> None:
+    path = write_config(
+        tmp_path,
+        server={'password': in_config},
+        user={'token': in_config},
+        discord_client_token=in_config
+    )
+    names = (
+        'ROR_BOT_CLIENT_MY_SERVER_PASSWORD',
+        'ROR_BOT_CLIENT_MY_SERVER_TOKEN',
+        'ROR_BOT_DISCORD_CLIENT_TOKEN',
+    )
+    if in_env_file is not None:
+        (tmp_path / '.env').write_text(
+            ''.join(f'{name}={in_env_file}\n' for name in names)
+        )
+    if in_environment is not None:
+        for name in names:
+            monkeypatch.setenv(name, in_environment)
+
+    config = parse_file(path)
+
+    client = config.ror_clients[0]
+    for secret in (
+        client.server.password,
+        client.user.token,
+        config.discord_client_token,
+    ):
+        assert secret.get_secret_value() == expected
+
+
+def test_env_file_is_read_from_the_config_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / 'bot'
+    folder.mkdir()
+    path = write_config(folder)
+    name = 'ROR_BOT_CLIENT_MY_SERVER_PASSWORD'
+    (folder / '.env').write_text(f'{name}=right')
+    (tmp_path / '.env').write_text(f'{name}=wrong')
+    monkeypatch.chdir(tmp_path)
+
+    password = parse_file(path).ror_clients[0].server.password
+    assert password.get_secret_value() == 'right'
+
+
+def test_each_client_gets_its_own_secrets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = {
+        'enabled': True,
+        'server': {'host': '127.0.0.1'},
+        'user': {},
+        'discord_channel_id': 0,
+    }
+    path = write_config(tmp_path, ror_clients=[
+        client | {'id': id} for id in ('one', 'one-more', 'other')
+    ])
+    monkeypatch.setenv('ROR_BOT_CLIENT_ONE_PASSWORD', 'first')
+    monkeypatch.setenv('ROR_BOT_CLIENT_ONE_MORE_PASSWORD', 'second')
+
+    assert [
+        client.server.password.get_secret_value()
+        for client in parse_file(path).ror_clients
+    ] == ['first', 'second', '']
+
+
+@pytest.mark.parametrize('secret', [
+    '12345',
+    'true',
+    'null',
+    '{"a": 1}',
+    'with space',
+    'a#b #c',
+    '$HOME',
+    'p\u00e4ss',
+])
+@pytest.mark.parametrize('source', ['environment', 'env file'])
+def test_secret_is_taken_literally(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    secret: str,
+    source: str
+) -> None:
+    path = write_config(tmp_path)
+    name = 'ROR_BOT_CLIENT_MY_SERVER_PASSWORD'
+    if source == 'environment':
+        monkeypatch.setenv(name, secret)
+    else:
+        (tmp_path / '.env').write_text(f"{name}='{secret}'", 'utf-8')
+
+    password = parse_file(path).ror_clients[0].server.password
+    assert password.get_secret_value() == secret
+
+
+@pytest.mark.parametrize('suffix', ['.yaml', '.json'])
+@pytest.mark.parametrize(('fields', 'location'), [
+    ({'server': {'password': 987654}}, 'ror_clients.0.server.password'),
+    ({'user': {'token': 987654}}, 'ror_clients.0.user.token'),
+    ({'discord_client_token': 987654}, 'discord_client_token'),
+])
+def test_validation_error_hides_secret(
+    tmp_path: Path,
+    suffix: str,
+    fields: dict[str, Any],
+    location: str
+) -> None:
+    path = write_config(tmp_path, suffix=suffix, **fields)
+    with pytest.raises(ValidationError) as exc_info:
+        parse_file(path)
+
+    message = str(exc_info.value)
+    assert location in message
+    assert 'should be a valid string' in message
+    assert '987654' not in message
+
+
+@pytest.mark.parametrize('value', [
+    'SECRET: 1',
+    '"SECRET',
+    '*SECRET',
+    '!SECRET',
+    '@SECRET',
+])
+def test_yaml_error_hides_secret(tmp_path: Path, value: str) -> None:
+    path = tmp_path / 'config.yaml'
+    path.write_text(f'log_folder: logs\ndiscord_client_token: {value}\n')
+    with pytest.raises(ValueError, match='not valid YAML at line') as exc_info:
+        parse_file(path)
+
+    text = ''.join(traceback.format_exception(exc_info.value))
+    assert 'config.yaml' in text
+    assert 'SECRET' not in text
+
+
+def test_json_syntax_error_hides_secret(tmp_path: Path) -> None:
+    path = tmp_path / 'config.json'
+    path.write_text('{"discord_client_token": "SECRET}')
+    with pytest.raises(ValidationError, match='Invalid JSON') as exc_info:
+        parse_file(path)
+    assert 'SECRET' not in str(exc_info.value)
 
 
 @pytest.mark.parametrize('suffix', ['.yaml', '.yml', '.json'])
