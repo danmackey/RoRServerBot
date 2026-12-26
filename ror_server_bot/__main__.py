@@ -12,7 +12,9 @@ if __name__ == '__main__':
     configure_logging(
         console_log_level=config.console_log_level,
         console_style=config.console_style,
-        file_type=config.log_file_type,
+        file_log_level=config.file_log_level,
+        log_file_max_bytes=config.log_file_max_bytes,
+        log_file_backup_count=config.log_file_backup_count,
         log_dir=config.log_folder,
     )
 
