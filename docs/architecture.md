@@ -22,7 +22,8 @@ These are outside the goal:
 | `RoRConnection` | Handshake, packet handlers, and events. It opens a new `RoRTransport` for each attempt |
 | `UserRegistry` | The users on the server by uid, as `User` objects, the lookup of the stream that a user is using, and the statistics of everyone who joined. A new attempt clears the users and keeps the statistics |
 | `BotCharacter` | The bot's position, rotation, and heartbeat. The values are stored on the bot's own `Stream`. Each connection gets a new one, at the spawn position from the config |
-| `RoRClient` | Chat command handlers, announcements, and connection attempts for one server |
+| `ClientSupervisor` | Connects the client of one server, and reconnects it with backoff until the server rejects it or too many attempts in a row fail. It reports its state to listeners |
+| `RoRClient` | Chat command handlers and announcements for one server. It can connect again after a drop, and forgets cooldowns, playbacks, and recordings in between |
 | `CommandRegistry` | Finds the `@command(...)` methods of `RoRClient`, with their usage, permission, and argument limits |
 | `CommandDispatcher` | Checks cooldowns, permissions, and arguments, calls the command's handler, and answers errors |
 | `packet_handlers.py` | Finds the `@handles(MessageType.X)` methods of `RoRConnection`, one for each message type |
@@ -41,7 +42,6 @@ The connection layer has its target structure: `RoRTransport`, `RoRConnection`, 
 
 | Component | Responsibility | Replaces |
 |---|---|---|
-| `ClientSupervisor` | Reconnecting with backoff, one per server | The retry loop in `RoRClient` |
 | `StreamRecorder` | Recording and playback | The same class, repaired |
 | `DiscordBridge` | Chat relay and Discord commands | `Discord_Layer` and `Main` in the legacy bot |
 
@@ -71,7 +71,9 @@ Open decisions are issues with the `type: decision` label.
 | Command errors | Private replies, sent with the server's `!say` command. Public chat where the bot isn't a moderator or admin | Private replies are quieter on a busy server, and RoRnet private messages don't reach the recipient |
 | Multi-line and long replies | One chat message per line, with at most 100 characters of text. Later messages start with `\| `. Error replies are always one message of at most 255 bytes | The game doesn't wrap long lines, and the marker keeps a player's text from running a server command. A player can't make the bot flood the chat with an error that repeats a long line |
 | Events | pyee, behind a thin typed facade | It's a small step, and the facade makes a later switch cheap |
-| Reconnecting | The bot gives up after `reconnection_tries` failures in a row. `0` means it retries forever | It keeps the legacy behavior and covers both cases |
+| Reconnecting | The bot gives up after `reconnection_tries` failures in a row. `0` means it retries forever. The default is 10, about 20 minutes. A connection that lasts a minute ends the row | It keeps the legacy behavior and covers both cases |
+| Connection objects | A reconnect resets the `RoRConnection` instead of building a new one | Listeners and statistics carry over |
+| Rejections | `SERVER_FULL` is retried, after at least a minute. The other rejections stop the client. A kick is retried, because the server sends it like any other disconnect | Only a full server changes by itself |
 | Secrets | Environment variables, then a `.env` file beside the config | The config file can be shared without them |
 | Compressed logs | Dropped | Rotation already limits the size, with `log_file_max_bytes` and `log_file_backup_count` |
 | Recording | Staff can record any player's vehicle or character | It goes beyond the legacy bot, by choice |

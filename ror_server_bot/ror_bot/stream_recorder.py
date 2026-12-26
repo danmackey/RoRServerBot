@@ -354,6 +354,10 @@ class UserRecordings(dict[int, Recording]):
         if stream.origin_source_id != user.unique_id:
             raise StreamRecordingError('ERROR-STREAM_USER_MISMATCH')
 
+        # Replacing the other recording would leave its listener behind.
+        if stream.origin_stream_id in self:
+            raise StreamRecordingError('ERROR-ALREADY_RECORDING')
+
         if filename is not None:
             recording = Recording(
                 server=server,
@@ -406,9 +410,10 @@ class UserRecordings(dict[int, Recording]):
         recordings = list(self.values()) if sid is None else [self[sid]]
 
         for recording in recordings:
+            # Saving can fail, such as when nothing was recorded.
+            self.pop(recording.stream.origin_stream_id)
             recording.stop_recording()
             recording.save()
-            self.pop(recording.stream.origin_stream_id)
 
         return recordings[-1]
 
@@ -494,6 +499,35 @@ class StreamRecorder:
             self.recordings.pop(uid)
 
         return self.last_recording
+
+    def end_session(self) -> None:
+        """Stop every playback, and stop and save every recording, after the
+        connection ended. The user and stream ids mean nothing on the next
+        connection."""
+        for playback in self.playlist:
+            playback.pause_playback()
+            self.server.remove_listener(
+                FrameStepEvent,
+                playback._on_frame_step
+            )
+        self.playlist.clear()
+
+        for user_recordings in self.recordings.values():
+            for recording in user_recordings.values():
+                try:
+                    recording.stop_recording()
+                    if not recording.frames:
+                        continue
+                    recording.save()
+                except Exception:
+                    # The bot still has to reconnect.
+                    logger.exception(
+                        '[REC] Could not save recording %s',
+                        recording.filename
+                    )
+                else:
+                    self.last_recording = recording.filename.name
+        self.recordings.clear()
 
     def pause_recording(self, uid: int, stream_id: int | None = None) -> None:
         if uid not in self.recordings:

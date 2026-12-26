@@ -18,7 +18,7 @@ The `audit` skill and its agents read this file. It holds what is specific to th
 - You may read the two upstream repositories with `gh api repos/RigsOfRods/<repo>/contents/<path>`, or a local clone if the baseline names one. Never write to them or to `tritonas00/RoRServerBot`.
 - Don't start the bot or a server, and don't connect to one.
 - Never open `config.yaml`, log files or recordings. They can hold a server's address, tokens and password hashes.
-- The Discord bridge, reconnecting and moderation are planned for later milestones. Their absence isn't a finding.
+- The Discord bridge and moderation are planned for later milestones. Their absence isn't a finding.
 - Everything from the network is untrusted: the server's messages, and other players' names, chat, streams and vehicle filenames.
 
 ## Severity
@@ -42,7 +42,7 @@ The `audit` skill and its agents read this file. It holds what is specific to th
 
 ### design: Architecture and operations
 
-Whether the modules under `ror_bot/` own what `docs/architecture.md` says they own; coupling, circular imports and duplicated logic; whether the connection, registry, transport, events and commands can carry the next milestones (reconnecting and supervision, the recorder rework, the Discord bridge) without rework. Startup and shutdown, several clients in one process, exit codes, logging that explains a failure, config validation and its side effects, packaging, and whether CI covers what runs in production.
+Whether the modules under `ror_bot/` own what `docs/architecture.md` says they own; coupling, circular imports and duplicated logic; whether the connection, registry, transport, events and commands can carry the next milestones (the recorder rework, the Discord bridge) without rework. Startup and shutdown, several clients in one process, exit codes, logging that explains a failure, config validation and its side effects, packaging, and whether CI covers what runs in production.
 
 ### protocol: RoRnet conformance
 

@@ -83,6 +83,11 @@ class ConnectionRejectedError(ConnectionError):
     """Raised when the server refuses to let the client join."""
 
 
+class ServerFullError(ConnectionRejectedError):
+    """Raised when the server has no room for the client. Unlike the other
+    rejections, this one can end by itself."""
+
+
 class RoRConnection:
     """A connection to a server: the handshake, the packet handlers, and the
     events that they emit. Use it with the `async with` statement.
@@ -433,10 +438,15 @@ class RoRConnection:
         if reply is not None and not reply.done():
             reply.set_result(None)
 
-    def _reject(self, reason: str) -> None:
+    def _reject(
+        self,
+        reason: str,
+        error_type: type[ConnectionRejectedError] = ConnectionRejectedError
+    ) -> None:
         """Log that the server rejected the client, and fail the handshake.
 
         :param reason: The reason for the rejection.
+        :param error_type: The class of the error.
         :raises ConnectionRejectedError: If no handshake is waiting for a
         reply.
         """
@@ -444,7 +454,7 @@ class RoRConnection:
         # cancelled.
         logger.error('Rejected by %s: %s', self.address, reason)
 
-        error = ConnectionRejectedError(reason)
+        error = error_type(reason)
         pending = [
             reply for reply in self._pending_replies.values()
             if not reply.done()
@@ -593,7 +603,7 @@ class RoRConnection:
 
     @handles(MessageType.SERVER_FULL)
     async def _on_server_full(self, _: Packet) -> None:
-        self._reject('Server is full')
+        self._reject('Server is full', ServerFullError)
 
     @handles(MessageType.WRONG_PASSWORD)
     async def _on_wrong_password(self, _: Packet) -> None:

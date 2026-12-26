@@ -71,9 +71,13 @@ async def config_server() -> AsyncIterator[FakeRoRServer]:
 def write_config(
     folder: Path,
     server: FakeRoRServer,
+    tries: int = 1,
     **fields: Any
 ) -> Path:
-    """Write a config for the fake server, with every path in `folder`"""
+    """Write a config for the fake server, with every path in `folder`
+
+    By default, the bot ends with the first connection.
+    """
     blacklist = folder / 'blacklist.json'
     blacklist.write_text('[]')
     path = folder / 'config.yaml'
@@ -89,6 +93,8 @@ def write_config(
             'server': {'host': server.host, 'port': server.port},
             'user': {},
             'discord_channel_id': 0,
+            'reconnection_interval': 0,
+            'reconnection_tries': tries,
         }],
         **fields,
     }))
@@ -174,8 +180,35 @@ async def test_reason_is_logged_before_exit(
     address = f'{config_server.host}:{config_server.port}'
     (log_file,) = (tmp_path / 'logs').iterdir()
     for text in (output, log_file.read_text(encoding='utf-8')):
-        (error,) = (line for line in text.splitlines() if '| ERROR |' in line)
+        error, *others = (
+            line for line in text.splitlines() if '| ERROR |' in line
+        )
         assert error.endswith(expected.format(address=address))
+        # A rejection says enough, but giving up is an error of its own.
+        assert len(others) == (frame.type == MessageType.USER_LEAVE)
+    assert returncode == 1
+
+
+async def test_reconnects_after_a_kick(
+    config_server: FakeRoRServer,
+    tmp_path: Path
+) -> None:
+    write_config(tmp_path, config_server, tries=2)
+
+    async with asyncio.TaskGroup() as tg:
+        bot = tg.create_task(run_bot(
+            tmp_path,
+            config_server,
+            Frame(MessageType.USER_LEAVE, b'kicked', BOT_UID)
+        ))
+        async with asyncio.timeout(20):
+            await config_server._received[MessageType.HELLO].get()
+        # The server has already answered the first one.
+        config_server.hello_reply = Frame(MessageType.BANNED)
+
+    returncode, output = bot.result()
+    assert "Disconnected from the server: 'kicked'" in output
+    assert 'RoR Client is banned' in output
     assert returncode == 1
 
 
