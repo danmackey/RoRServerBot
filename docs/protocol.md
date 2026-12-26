@@ -67,6 +67,8 @@ Messages about a user or stream that the bot doesn't know are normal just after 
 
 Players send vehicle and character positions as `STREAM_DATA_DISCARDABLE`, but the server passes them on as `STREAM_DATA`. The bot therefore ignores `STREAM_DATA_DISCARDABLE`.
 
+The bot sends its own position and the frames of a playback as `STREAM_DATA_DISCARDABLE` too. If an older frame of the stream is still in the server's queue for a player, the server replaces it with the new one, so the stream doesn't lag on a slow connection. `STREAM_DATA` is for data that must arrive, such as when a character gets into or out of a vehicle.
+
 When a client sends its first stream data, the server sends it every client's `USER_INFO` and stream registrations, including its own. The bot ignores its own registrations, because they would replace streams that already have a position and rotation. The stream id in a registration's payload must equal the one in its header, and the bot skips a registration if they differ.
 
 A server script can also change a client's rights later, and then send everyone that client's `USER_INFO`. The bot applies a `USER_INFO` about itself to its entry in the user registry, which is where `auth_status` reads its rights. It doesn't emit a `UserInfoEvent` for it. It keeps its own token and password, rather than those in the message.

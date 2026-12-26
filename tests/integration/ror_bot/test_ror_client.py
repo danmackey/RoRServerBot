@@ -308,7 +308,7 @@ async def test_refused_move_keeps_the_bot_in_place(
         # Long enough for heartbeats that follow the reply.
         end = asyncio.get_running_loop().time() + 0.5
         while asyncio.get_running_loop().time() < end:
-            frame = await server.receive(MessageType.STREAM_DATA)
+            frame = await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
             data = CharacterPositionStreamData.from_bytes(frame.payload)
             assert data.position == position
             assert data.rotation == pytest.approx(rotation)

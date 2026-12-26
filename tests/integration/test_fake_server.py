@@ -47,7 +47,14 @@ async def test_scripted_replies(
         second.close()
 
 
-async def test_bot_is_introduced_to_itself_once(server: FakeRoRServer) -> None:
+@pytest.mark.parametrize('data_type', [
+    MessageType.STREAM_DATA,
+    MessageType.STREAM_DATA_DISCARDABLE,
+])
+async def test_bot_is_introduced_to_itself_once(
+    server: FakeRoRServer,
+    data_type: MessageType
+) -> None:
     server.bot_auth = AuthStatus.MOD
     requested = UserInfo(
         auth_status=AuthStatus.BOT,
@@ -66,7 +73,7 @@ async def test_bot_is_introduced_to_itself_once(server: FakeRoRServer) -> None:
         Frame(MessageType.STREAM_REGISTER, b'character', 7, 11),
     ]
     late = Frame(MessageType.STREAM_REGISTER, b'actor', 7, 12)
-    data = Frame(MessageType.STREAM_DATA, b'data', 7, 11)
+    data = Frame(data_type, b'data', 7, 11)
     async with asyncio.timeout(5):
         reader, writer = await asyncio.open_connection(
             server.host,

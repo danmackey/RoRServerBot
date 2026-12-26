@@ -117,7 +117,7 @@ async def run_bot(
         async with asyncio.timeout(30):
             if frames:
                 # The bot sends this only after the handshake.
-                await server.receive(MessageType.STREAM_DATA)
+                await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
                 for frame in frames:
                     await server.send(frame)
             output, _ = await process.communicate()

@@ -158,7 +158,10 @@ class FakeRoRServer:
                 if message_type == MessageType.STREAM_REGISTER:
                     registrations.append(frame)
                 elif (
-                    message_type == MessageType.STREAM_DATA
+                    message_type in (
+                        MessageType.STREAM_DATA,
+                        MessageType.STREAM_DATA_DISCARDABLE,
+                    )
                     and not has_introduced_bot
                 ):
                     has_introduced_bot = True
