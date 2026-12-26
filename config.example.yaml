@@ -108,8 +108,11 @@ ror_clients:
     # in a vehicle.
     spawn_rotation: 0
 
-    # Seconds to wait before the bot tries to connect again.
+    # Seconds to wait before the bot tries to connect again. The wait doubles
+    # after each further failure, up to 5 minutes. A longer interval stays as
+    # it is. If the server is full, the wait is at least a minute.
     reconnection_interval: 5
 
-    # How many times the bot tries to connect before it gives up.
-    reconnection_tries: 3
+    # The bot gives up after this many failures in a row. A connection that
+    # ends within a minute is a failure too. With 0, it never gives up.
+    reconnection_tries: 10

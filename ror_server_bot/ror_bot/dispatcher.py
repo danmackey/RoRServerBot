@@ -129,6 +129,11 @@ class CommandDispatcher:
         """
         self._cooldowns.pop(uid, None)
 
+    def forget_all_users(self) -> None:
+        """Drop what is stored about every player, after the connection
+        ended."""
+        self._cooldowns.clear()
+
     def _start_cooldown(self, user: User, spec: CommandSpec) -> bool:
         """Start the cooldown of a command, unless the player still has to
         wait for an earlier one.

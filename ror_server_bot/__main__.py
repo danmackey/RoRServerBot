@@ -1,10 +1,11 @@
 import asyncio
+import sys
 from pathlib import Path
 
 from ror_server_bot.logging import configure_logging
 
 from .config import parse_file
-from .ror_bot import RoRClient
+from .ror_bot import ClientSupervisor
 
 if __name__ == '__main__':
     config = parse_file(Path('config.yaml'))
@@ -18,11 +19,13 @@ if __name__ == '__main__':
         log_dir=config.log_folder,
     )
 
-    clients = [RoRClient(client_cfg) for client_cfg in config.ror_clients]
+    supervisors = [ClientSupervisor(cfg) for cfg in config.ror_clients]
 
     async def main() -> None:
         async with asyncio.TaskGroup() as tg:
-            for client in clients:
-                tg.create_task(client.start())
+            for supervisor in supervisors:
+                tg.create_task(supervisor.run())
 
     asyncio.run(main())
+    # Every supervisor gave up or was rejected.
+    sys.exit(1)

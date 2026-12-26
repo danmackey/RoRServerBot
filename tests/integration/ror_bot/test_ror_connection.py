@@ -35,6 +35,7 @@ from ror_server_bot.ror_bot.models import (
     CharacterAttachStreamData,
     CharacterDetachStreamData,
     CharacterPositionStreamData,
+    Packet,
     stream_register_factory,
     StreamRegister,
     UserInfo,
@@ -763,6 +764,43 @@ async def test_dropped_connection_is_cleaned_up(
     )
 
 
+async def test_server_that_stops_reading_ends_connection(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    # The emitter only logs a listener's error.
+    async def on_chat(_: ChatEvent) -> None:
+        while True:
+            await connection.send_chat('a' * RORNET_MAX_PAYLOAD_LENGTH)
+
+    connection.on(ChatEvent, on_chat)
+    reason = 'Server did not read a message within 0.2 seconds'
+    loop = asyncio.get_running_loop()
+
+    with pytest.RaisesGroup(pytest.RaisesExc(ConnectionError, match=reason)):
+        async with connected(connection):
+            connection._transport._send_timeout = 0.2
+            # Each message starts a listener, so that sends have to queue.
+            for _ in range(3):
+                await server.send(
+                    Frame(MessageType.CHAT, b'hello', PLAYER_UID)
+                )
+            server.stop_reading()
+            # Without this, a bot that waits for the server would hang the run.
+            resume = loop.call_later(3, server.resume_reading)
+            await asyncio.sleep(5)
+
+    assert loop.time() < resume.when()
+    resume.cancel()
+    assert not bot_tasks()
+    assert not connection.is_connected
+    assert get_errors(caplog)[-1] == (
+        f'Connection to {connection.address} ended: '
+        f"ConnectionError('{reason}')"
+    )
+
+
 @pytest.mark.parametrize(('reader_error', 'is_reader_first', 'cause'), [
     (ConnectionError('read'), True, "ConnectionError('read')"),
     (ConnectionError('read'), False, "ConnectionResetError('send')"),
@@ -1075,10 +1113,53 @@ async def test_bad_packet_is_logged_and_skipped(
         await expect_chat(server, chats)
 
         (problem,) = get_problems(caplog)
-        assert problem == (
-            f'[PCKT] Skipped type={frame.type} uid={frame.source} '
-            f'sid={frame.stream_id} size={len(frame.payload)}'
+        assert problem.startswith(
+            f'[PCKT] Skipped unreadable type={frame.type} uid={frame.source} '
+            f'sid={frame.stream_id} size={len(frame.payload)}: '
         )
+
+
+async def test_leaving_logs_the_unreadable_packets_that_are_left(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    async with connected(connection):
+        await send_player(server)
+        for _ in range(3):
+            await server.send(Frame(MessageType.USER_INFO, b'', PLAYER_UID))
+        await expect_chat(server, chats)
+        assert len(get_problems(caplog)) == 1
+
+    _, summary = get_problems(caplog)
+    assert summary == (
+        f'[PCKT] Skipped 2 more unreadable type={int(MessageType.USER_INFO)} '
+        f'uid={PLAYER_UID}'
+    )
+
+
+async def test_failed_attempt_logs_the_unreadable_packets_that_are_left(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    connection._unreadable_packets.add(
+        packet := Packet(MessageType.HELLO, -1, 0),
+        ValueError('Bad')
+    )
+    connection._unreadable_packets.add(packet, ValueError('Bad'))
+    connection._handshake_timeout = 0.1
+    server.hello_reply = None
+
+    with pytest.raises(ConnectionError, match='did not reply'):
+        await connection.__aenter__()
+
+    _, summary = get_problems(caplog)
+    assert summary == (
+        f'[PCKT] Skipped 1 more unreadable type={int(MessageType.HELLO)} '
+        'uid=-1'
+    )
 
 
 @pytest.mark.parametrize('frame', [

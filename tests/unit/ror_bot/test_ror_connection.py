@@ -7,7 +7,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from ror_server_bot.ror_bot.enums import MessageType, StreamType
+from ror_server_bot.ror_bot.enums import (
+    CharacterCommand,
+    MessageType,
+    StreamType,
+)
+from ror_server_bot.ror_bot.models import ChatStreamRegister, Packet
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 from ror_server_bot.ror_bot.ror_transport import RoRTransport
 
@@ -207,3 +212,123 @@ async def test_join_logs_username(
     assert (
         r"User 'Player\nfake line' with uid 8 joined the server"
     ) in caplog.messages
+
+
+async def test_streams_registered_together_get_different_ids(
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    can_send = asyncio.Event()
+
+    async def send(_: object) -> None:
+        await can_send.wait()
+
+    monkeypatch.setattr(connection._transport, 'send', send)
+    connection.users.add(connection._requested_user_info)
+    streams = [
+        ChatStreamRegister(
+            type=StreamType.CHAT,
+            status=0,
+            origin_source_id=0,
+            origin_stream_id=0,
+            name=name,
+            reg_data='',
+        )
+        for name in ('first', 'second')
+    ]
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        registrations = [
+            tasks.create_task(connection.register_stream(stream))
+            for stream in streams
+        ]
+        await asyncio.sleep(0)
+        can_send.set()
+
+    assert [task.result() for task in registrations] == [10, 11]
+    assert [stream.origin_stream_id for stream in streams] == [10, 11]
+    user = connection.users[connection.unique_id]
+    assert [user.get_stream(sid).register for sid in (10, 11)] == streams
+
+
+async def add_player_with_character(connection: RoRConnection) -> None:
+    """Add a player whose character is stream 3"""
+    connection.users.add(
+        connection._requested_user_info.model_copy(
+            update={'unique_id': PLAYER_UID}
+        )
+    )
+    await connection._handle_packet(Packet(
+        MessageType.STREAM_REGISTER,
+        PLAYER_UID,
+        3,
+        struct.pack(
+            '<iiii128s128s',
+            StreamType.CHARACTER,
+            0,
+            PLAYER_UID,
+            3,
+            b'default',
+            b'\x02'
+        )
+    ))
+
+
+@pytest.mark.parametrize(('payload', 'reason'), [
+    pytest.param(b'x', 'unpack requires', id='struct error'),
+    pytest.param(
+        struct.pack('<i', 99),
+        '99 is not a valid CharacterCommand',
+        id='value error'
+    ),
+    pytest.param(
+        struct.pack(
+            '<i5f10s',
+            CharacterCommand.POSITION,
+            0, 0, 0, 0, 0,
+            b'No_mode'
+        ),
+        'animation_mode: Input should be',
+        id='validation error'
+    ),
+])
+async def test_unreadable_packets_write_few_lines(
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture,
+    payload: bytes,
+    reason: str,
+) -> None:
+    await add_player_with_character(connection)
+    packet = Packet(MessageType.STREAM_DATA, PLAYER_UID, 3, payload)
+
+    for _ in range(1000):
+        await connection._handle_packet(packet)
+    connection._unreadable_packets.close()
+
+    assert reason in caplog.messages[0]
+    # A slow run can have more than one interval.
+    assert 2 <= len(caplog.records) <= 10
+    for record in caplog.records:
+        assert record.levelno == logging.WARNING
+        assert record.exc_info is None
+        assert '\n' not in record.message
+
+
+async def test_other_errors_are_logged_with_a_traceback(
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await add_player_with_character(connection)
+    monkeypatch.setattr(
+        'ror_server_bot.ror_bot.ror_connection.stream_data_factory',
+        Mock(side_effect=TypeError('A bug'))
+    )
+
+    await connection._handle_packet(
+        Packet(MessageType.STREAM_DATA, PLAYER_UID, 3, b'')
+    )
+
+    record, = caplog.records
+    assert record.levelno == logging.ERROR
+    assert record.exc_info is not None

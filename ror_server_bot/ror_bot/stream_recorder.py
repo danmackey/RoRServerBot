@@ -99,6 +99,7 @@ class Recording(BaseModel):
     _last_frame_idx: int = 0
     _curr_frame_idx: int = 0
     _stream_id: int | None = None
+    _is_sending: bool = False
 
     @model_validator(mode='after')
     def _default_filename(self) -> Self:
@@ -211,9 +212,13 @@ class Recording(BaseModel):
         self.frames.append(event.data.pack())
 
     async def _on_frame_step(self, event: FrameStepEvent) -> None:
-        """Advance the recording by one frame."""
+        """Send the next frame if it is due. Each step runs as a task of its
+        own, so a step can come while an earlier one is still sending."""
         if self._playback is PlaybackStatus.PLAYING:
             self._time_delta += event.delta
+
+            if self._is_sending:
+                return
 
             exp_delta = (self.curr_frame.time - self.last_frame.time) / 1000
 
@@ -223,11 +228,7 @@ class Recording(BaseModel):
                 if self._stream_id is None:
                     raise StreamRecordingError('ERROR-NO_STREAM_ID')
 
-                # stream the frame
-                await self.server.send_actor_stream_data(
-                    self._stream_id,
-                    self.curr_frame,
-                )
+                frame = self.curr_frame
 
                 # advance 1 frame in index
                 self._last_frame_idx = self._curr_frame_idx
@@ -235,6 +236,16 @@ class Recording(BaseModel):
                 if self._curr_frame_idx > len(self.frames) - 1:
                     self._curr_frame_idx = 1
                     self._last_frame_idx = 0
+
+                # stream the frame
+                self._is_sending = True
+                try:
+                    await self.server.send_actor_stream_data(
+                        self._stream_id,
+                        frame,
+                    )
+                finally:
+                    self._is_sending = False
 
     def save(self) -> None:
         """Save the recording to a file, without the user's token and
@@ -343,6 +354,10 @@ class UserRecordings(dict[int, Recording]):
         if stream.origin_source_id != user.unique_id:
             raise StreamRecordingError('ERROR-STREAM_USER_MISMATCH')
 
+        # Replacing the other recording would leave its listener behind.
+        if stream.origin_stream_id in self:
+            raise StreamRecordingError('ERROR-ALREADY_RECORDING')
+
         if filename is not None:
             recording = Recording(
                 server=server,
@@ -395,9 +410,10 @@ class UserRecordings(dict[int, Recording]):
         recordings = list(self.values()) if sid is None else [self[sid]]
 
         for recording in recordings:
+            # Saving can fail, such as when nothing was recorded.
+            self.pop(recording.stream.origin_stream_id)
             recording.stop_recording()
             recording.save()
-            self.pop(recording.stream.origin_stream_id)
 
         return recordings[-1]
 
@@ -483,6 +499,35 @@ class StreamRecorder:
             self.recordings.pop(uid)
 
         return self.last_recording
+
+    def end_session(self) -> None:
+        """Stop every playback, and stop and save every recording, after the
+        connection ended. The user and stream ids mean nothing on the next
+        connection."""
+        for playback in self.playlist:
+            playback.pause_playback()
+            self.server.remove_listener(
+                FrameStepEvent,
+                playback._on_frame_step
+            )
+        self.playlist.clear()
+
+        for user_recordings in self.recordings.values():
+            for recording in user_recordings.values():
+                try:
+                    recording.stop_recording()
+                    if not recording.frames:
+                        continue
+                    recording.save()
+                except Exception:
+                    # The bot still has to reconnect.
+                    logger.exception(
+                        '[REC] Could not save recording %s',
+                        recording.filename
+                    )
+                else:
+                    self.last_recording = recording.filename.name
+        self.recordings.clear()
 
     def pause_recording(self, uid: int, stream_id: int | None = None) -> None:
         if uid not in self.recordings:

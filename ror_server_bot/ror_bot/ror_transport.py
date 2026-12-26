@@ -17,15 +17,20 @@ class RoRTransport:
     def __init__(
         self,
         reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter
+        writer: asyncio.StreamWriter,
+        send_timeout: float = 5.0
     ) -> None:
         """Create a transport from streams that are already open.
 
         :param reader: The stream to read packets from.
         :param writer: The stream to write packets to.
+        :param send_timeout: The time, in seconds, that a send can wait for
+        the write buffer to empty, defaults to 5.0. A connection that is too
+        slow for what the bot sends fails too, not only one that stalled.
         """
         self._reader = reader
         self._writer = writer
+        self._send_timeout = send_timeout
         self._writer_lock = asyncio.Lock()
 
     @classmethod
@@ -40,9 +45,12 @@ class RoRTransport:
         return cls(*await asyncio.open_connection(host, port))
 
     async def send(self, packet: Packet) -> None:
-        """Send a packet to the server.
+        """Send a packet to the server. A send that times out ends the
+        connection, so `read_packets` fails too.
 
         :param packet: The packet to send.
+        :raises ConnectionError: If the server doesn't read fast enough.
+        :raises OSError: If the connection is lost.
         """
         async with self._writer_lock:
             logger.debug('[SEND] %s', packet)
@@ -53,7 +61,23 @@ class RoRTransport:
                 logger.debug('[SEND] %s', data)
 
             self._writer.write(data)
-            await self._writer.drain()
+            try:
+                async with asyncio.timeout(self._send_timeout) as timeout:
+                    await self._writer.drain()
+            except TimeoutError as exc:
+                if not timeout.expired():
+                    raise  # The operating system gave up on the connection.
+
+                error = ConnectionError(
+                    'Server did not read a message within '
+                    f'{self._send_timeout} seconds'
+                )
+                # The reader and the senders in the queue raise this too. The
+                # caller can be a listener, whose error is only logged.
+                self._reader.set_exception(error)
+                # `close` would wait until the server reads the rest.
+                self._writer.transport.abort()
+                raise error from exc
 
     async def read_packets(
         self,
