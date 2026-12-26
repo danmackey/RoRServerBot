@@ -47,8 +47,8 @@ class FakeRoRServer:
     """A server for one bot at a time, which can reconnect
 
     It answers the handshake by itself. When the bot sends its first stream
-    data, it sends the bot's stream registrations back, like the real server.
-    Everything else is up to the test.
+    data, it sends the bot its own user info and stream registrations, like
+    the real server. Everything else is up to the test.
     """
 
     def __init__(self, port: int = 0) -> None:
@@ -79,10 +79,11 @@ class FakeRoRServer:
         )
         """The reply to `HELLO`. Set a rejection, or `None` for no reply."""
         self.bot_auth = AuthStatus.NONE
-        """The authentication status that `WELCOME` gives the bot."""
+        """The authentication status that the server gives the bot."""
         self.user_info_reply: Frame | Literal['welcome'] | None = 'welcome'
         """The reply to `USER_INFO`. Set a rejection, or `None` for no
         reply."""
+        self._bot_info: UserInfo
 
     async def start(self) -> None:
         """Start to accept connections"""
@@ -119,6 +120,20 @@ class FakeRoRServer:
         async with asyncio.timeout(_TIMEOUT):
             return await self._received[message_type].get()
 
+    def make_bot_info(self) -> Frame:
+        """Make the `USER_INFO` about the bot, with the current `bot_auth`
+
+        It has no secrets, so that a test can check that the bot keeps its
+        own.
+        """
+        user_info = self._bot_info.model_copy(update={
+            'auth_status': self.bot_auth,
+            'user_token': '',
+            'server_password': '',
+            'client_guid': '',
+        })
+        return Frame(MessageType.USER_INFO, user_info.pack(), BOT_UID)
+
     async def _serve(
         self,
         reader: asyncio.StreamReader,
@@ -126,7 +141,7 @@ class FakeRoRServer:
     ) -> None:
         self._writer = writer
         registrations: list[Frame] = []
-        has_sent_registrations = False
+        has_introduced_bot = False
         # The bot can close the connection at any point.
         with contextlib.suppress(asyncio.IncompleteReadError, ConnectionError):
             while True:
@@ -144,9 +159,10 @@ class FakeRoRServer:
                     registrations.append(frame)
                 elif (
                     message_type == MessageType.STREAM_DATA
-                    and not has_sent_registrations
+                    and not has_introduced_bot
                 ):
-                    has_sent_registrations = True
+                    has_introduced_bot = True
+                    writer.write(self.make_bot_info().pack())
                     for registration in registrations:
                         writer.write(registration.pack())
                     await writer.drain()
@@ -174,6 +190,7 @@ class FakeRoRServer:
         user_info.unique_id = BOT_UID
         user_info.auth_status = self.bot_auth
         user_info.color_num = 0
+        self._bot_info = user_info
         return Frame(
             MessageType.WELCOME,
             user_info.pack(),

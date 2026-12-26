@@ -178,12 +178,14 @@ class RoRConnection:
         self._is_connected = False
         self.users.clear()
         self._server_info: ServerInfo | None = None
-        # The server's reply replaces this.
-        self._user_info = self._requested_user_info.model_copy()
+        self._unique_id = 0  # the server assigns it
 
     @property
     def auth_status(self) -> AuthStatus:
-        return self._user_info.auth_status
+        """Gets the client's authentication status, which the server can
+        change at any time. It's `NONE` until the client has joined."""
+        user = self.users.get(self.unique_id)
+        return AuthStatus.NONE if user is None else user.auth_status
 
     @property
     def is_connected(self) -> bool:
@@ -203,7 +205,7 @@ class RoRConnection:
     @property
     def unique_id(self) -> int:
         """Gets the unique id of the client."""
-        return self._user_info.unique_id
+        return self._unique_id
 
     @property
     def character_sid(self) -> int:
@@ -376,11 +378,11 @@ class RoRConnection:
         )
 
     async def _send_welcome(self) -> None:
-        logger.info('Sending User Info: %s', self._user_info)
+        logger.info('Sending User Info: %s', self._requested_user_info)
 
         await self._send_and_wait(
             MessageType.USER_INFO,
-            self._user_info.pack(),
+            self._requested_user_info.pack(),
             reply_type=MessageType.WELCOME
         )
 
@@ -583,9 +585,10 @@ class RoRConnection:
 
     @handles(MessageType.WELCOME)
     async def _on_welcome(self, packet: Packet) -> None:
-        self._user_info = UserInfo.from_bytes(packet.payload)
-        logger.info('Received User Info: %s', self._user_info)
-        self.users.add(self._user_info)
+        user_info = UserInfo.from_bytes(packet.payload)
+        logger.info('Received User Info: %s', user_info)
+        self.users.add(user_info)
+        self._unique_id = user_info.unique_id
         self._accept(MessageType.WELCOME)
 
     @handles(MessageType.SERVER_FULL)
@@ -655,6 +658,14 @@ class RoRConnection:
     @handles(MessageType.USER_INFO)
     async def _on_user_info(self, packet: Packet) -> None:
         user_info = UserInfo.from_bytes(packet.payload)
+        is_own = packet.source == self.unique_id
+
+        if is_own:
+            # The server blanks the token in the info that it sends later.
+            user_info.user_token = self._requested_user_info.user_token
+            user_info.server_password = (
+                self._requested_user_info.server_password
+            )
 
         self.users.update(user_info)
 
@@ -664,7 +675,8 @@ class RoRConnection:
             packet.source
         )
 
-        self._emit(UserInfoEvent(packet.source, user_info))
+        if not is_own:
+            self._emit(UserInfoEvent(packet.source, user_info))
 
     @handles(MessageType.USER_LEAVE)
     async def _on_user_leave(self, packet: Packet) -> None:
