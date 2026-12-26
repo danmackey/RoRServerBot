@@ -1,6 +1,9 @@
 import asyncio
+import contextlib
 import json
+import signal
 import struct
+import subprocess
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -31,6 +34,18 @@ from tests.integration.fake_server import (
     FakeRoRServer,
     Frame,
 )
+from tests.integration.helpers import ask
+
+# mypy narrows the platform only in a statement.
+if sys.platform == 'win32':
+    # A signal on Windows goes to the whole group.
+    CREATION_FLAGS = subprocess.CREATE_NEW_PROCESS_GROUP
+    # Windows can only send Control+C to a whole console, which would stop
+    # the tests too. Control+Break takes the same path as SIGTERM.
+    STOP_SIGNALS = [signal.CTRL_BREAK_EVENT]
+else:
+    CREATION_FLAGS = 0
+    STOP_SIGNALS = [signal.SIGINT, signal.SIGTERM]
 
 PLAYER_UID = 8
 CHARACTER_SID = 11
@@ -51,30 +66,43 @@ PLAYER = UserInfo(
 )
 
 
+def reserve_server() -> FakeRoRServer:
+    """A fake RoR server on a port that the config accepts
+
+    It refuses connections until it is started.
+    """
+    for port in range(12000, 13000):
+        try:
+            return FakeRoRServer(port)
+        except OSError:
+            continue
+    pytest.fail('Every port from 12000 to 12999 is in use')
+
+
 @pytest.fixture
 async def config_server() -> AsyncIterator[FakeRoRServer]:
     """A fake RoR server on a port that the config accepts"""
-    for port in range(12000, 13000):
-        try:
-            server = FakeRoRServer(port)
-        except OSError:
-            continue
-        break
-    else:
-        pytest.fail('Every port from 12000 to 12999 is in use')
-
+    server = reserve_server()
     await server.start()
+    yield server
+    await server.stop()
+
+
+@pytest.fixture
+async def other_server() -> AsyncIterator[FakeRoRServer]:
+    """A second one, which refuses connections until it is started"""
+    server = reserve_server()
     yield server
     await server.stop()
 
 
 def write_config(
     folder: Path,
-    server: FakeRoRServer,
+    *servers: FakeRoRServer,
     tries: int = 1,
     **fields: Any
 ) -> Path:
-    """Write a config for the fake server, with every path in `folder`
+    """Write a config for the fake servers, with every path in `folder`
 
     By default, the bot ends with the first connection.
     """
@@ -88,17 +116,42 @@ def write_config(
         'log_folder': str(folder / 'logs'),
         'console_style': 'basic',
         'ror_clients': [{
-            'id': 'test',
+            'id': f'test-{number}',
             'enabled': True,
             'server': {'host': server.host, 'port': server.port},
             'user': {},
             'discord_channel_id': 0,
             'reconnection_interval': 0,
             'reconnection_tries': tries,
-        }],
+        } for number, server in enumerate(servers)],
         **fields,
     }))
     return path
+
+
+@contextlib.asynccontextmanager
+async def bot_process(
+    folder: Path
+) -> AsyncIterator[asyncio.subprocess.Process]:
+    """Run the bot as a process, and kill it if it's still there at the end
+
+    :param folder: The folder with the config.
+    :return: The process, whose output is in `stdout`.
+    """
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, '-X', 'dev', '-m', 'ror_server_bot',
+        cwd=folder,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        creationflags=CREATION_FLAGS,
+    )
+    try:
+        async with asyncio.timeout(30):
+            yield process
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
 
 
 async def run_bot(
@@ -113,24 +166,13 @@ async def run_bot(
     :param frames: What to send to the bot after the handshake.
     :return: The exit code and the output.
     """
-    process = await asyncio.create_subprocess_exec(
-        sys.executable, '-m', 'ror_server_bot',
-        cwd=folder,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
-    try:
-        async with asyncio.timeout(30):
-            if frames:
-                # The bot sends this only after the handshake.
-                await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
-                for frame in frames:
-                    await server.send(frame)
-            output, _ = await process.communicate()
-    finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
+    async with bot_process(folder) as process:
+        if frames:
+            # The bot sends this only after the handshake.
+            await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
+            for frame in frames:
+                await server.send(frame)
+        output, _ = await process.communicate()
     return process.returncode, output.decode()
 
 
@@ -210,6 +252,53 @@ async def test_reconnects_after_a_kick(
     assert "Disconnected from the server: 'kicked'" in output
     assert 'RoR Client is banned' in output
     assert returncode == 1
+
+
+async def test_unreachable_server_does_not_affect_the_other(
+    config_server: FakeRoRServer,
+    other_server: FakeRoRServer,
+    tmp_path: Path
+) -> None:
+    write_config(tmp_path, other_server, config_server, tries=0)
+
+    async with bot_process(tmp_path) as process:
+        assert process.stdout is not None
+        async for line in process.stdout:
+            if b'Could not connect' in line:
+                break
+        await config_server.receive(MessageType.STREAM_DATA_DISCARDABLE)
+        await config_server.send(
+            Frame(MessageType.USER_INFO, PLAYER.pack(), PLAYER_UID)
+        )
+        assert await ask(config_server, PLAYER_UID, b'-ping') == b'pong'
+        assert process.returncode is None
+
+
+@pytest.mark.parametrize('stop_signal', STOP_SIGNALS)
+async def test_signal_leaves_every_server(
+    config_server: FakeRoRServer,
+    other_server: FakeRoRServer,
+    tmp_path: Path,
+    stop_signal: signal.Signals
+) -> None:
+    servers = (config_server, other_server)
+    await other_server.start()
+    write_config(tmp_path, *servers, tries=0)
+
+    async with bot_process(tmp_path) as process:
+        for server in servers:
+            await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
+        process.send_signal(stop_signal)
+        async with asyncio.timeout(5):
+            output, _ = await process.communicate()
+        for server in servers:
+            await server.receive(MessageType.USER_LEAVE)
+
+    text = output.decode()
+    assert text.count('Disconnecting from') == len(servers)
+    for problem in ('Traceback', 'was destroyed', '| ERROR |', 'Warning:'):
+        assert problem not in text
+    assert process.returncode == 0
 
 
 @pytest.mark.parametrize(('fields', 'has_packet_lines'), [
