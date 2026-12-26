@@ -201,7 +201,8 @@ async def test_cancelled_listener_is_not_an_error(
     await asyncio.sleep(0)
 
     assert connection._event_emitter.complete
-    assert [*get_messages(caplog, '[EVENT] error')] == []
+    # asyncio would log an error in the callback of the task.
+    assert all(record.levelno < logging.ERROR for record in caplog.records)
 
 
 @pytest.mark.filterwarnings('ignore:coroutine .* was never awaited')
