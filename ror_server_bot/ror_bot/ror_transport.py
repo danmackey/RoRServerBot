@@ -138,6 +138,11 @@ class RoRTransport:
         """Start to close the socket."""
         self._writer.close()
 
+    def abort(self) -> None:
+        """Close the socket now, without sending what is still in the write
+        buffer. This ends a send or a `wait_closed` that is waiting."""
+        self._writer.transport.abort()
+
     async def wait_closed(self) -> None:
         """Wait until the socket is closed.
 

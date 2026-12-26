@@ -65,6 +65,9 @@ from .user_registry import UserNotFoundError, UserRegistry
 
 logger = logging.getLogger(__name__)
 
+LEAVE_TIMEOUT_SEC = 3.0
+"""The longest time to wait for the server when the bot leaves."""
+
 SERVER_UID = -1
 """The source of the server's own messages. It isn't a user, so don't look
 it up as one."""
@@ -329,6 +332,12 @@ class RoRConnection:
         for listener in self._event_emitter._waiting:
             listener.cancel()
 
+        # A server that doesn't read would hold up both the send and the
+        # close, which waits until the write buffer is empty.
+        abort_timer = asyncio.get_running_loop().call_later(
+            LEAVE_TIMEOUT_SEC,
+            self._transport.abort
+        )
         try:
             with contextlib.suppress(OSError):
                 await self.send(
@@ -345,6 +354,7 @@ class RoRConnection:
                 with contextlib.suppress(OSError):
                     await self._transport.wait_closed()
             finally:
+                abort_timer.cancel()
                 # This comes last, because a cancellation at a later await
                 # would replace the errors that it raises.
                 try:
@@ -1049,11 +1059,20 @@ class RoRConnection:
     ) -> None:
         """Sends stream data to the server.
 
+        Positions and actor frames are discardable, as in the game: the
+        server can replace one that it still has to pass on with a newer one.
+
         :param sid: The stream id of the stream to send data to.
         :param stream_data: The stream data to send.
         """
+        is_discardable = isinstance(
+            stream_data,
+            CharacterPositionStreamData | ActorStreamData
+        )
         await self.send(
-            MessageType.STREAM_DATA,
+            MessageType.STREAM_DATA_DISCARDABLE
+            if is_discardable
+            else MessageType.STREAM_DATA,
             stream_data.pack(),
             stream_id=sid
         )
