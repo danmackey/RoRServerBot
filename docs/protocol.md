@@ -69,6 +69,8 @@ Players send vehicle and character positions as `STREAM_DATA_DISCARDABLE`, but t
 
 When a client sends its first stream data, the server sends it every client's stream registrations, including its own. The bot ignores its own, because they would replace streams that already have a position and rotation. The stream id in a registration's payload must equal the one in its header, and the bot skips a registration if they differ.
 
+The header of a `STREAM_UNREGISTER` names the stream to remove. `RoRnet.h` declares a 4-byte payload, `StreamUnRegister`, but the game sends none and doesn't read one that it receives. The bot ignores it too.
+
 ## Private messages
 
 A 2.45 server returns a private message (`UTF8_PRIVCHAT`) to its sender, because it looks up the sender's id instead of the recipient's. The recipient gets nothing.
