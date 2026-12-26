@@ -1046,11 +1046,20 @@ class RoRConnection:
     ) -> None:
         """Sends stream data to the server.
 
+        Positions and actor frames are discardable, as in the game: the
+        server can replace one that it still has to pass on with a newer one.
+
         :param sid: The stream id of the stream to send data to.
         :param stream_data: The stream data to send.
         """
+        is_discardable = isinstance(
+            stream_data,
+            CharacterPositionStreamData | ActorStreamData
+        )
         await self.send(
-            MessageType.STREAM_DATA,
+            MessageType.STREAM_DATA_DISCARDABLE
+            if is_discardable
+            else MessageType.STREAM_DATA,
             stream_data.pack(),
             stream_id=sid
         )
