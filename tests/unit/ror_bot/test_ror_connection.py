@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from ror_server_bot.ror_bot.enums import MessageType, StreamType
+from ror_server_bot.ror_bot.models import ChatStreamRegister
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 from ror_server_bot.ror_bot.ror_transport import RoRTransport
 
@@ -203,3 +204,40 @@ async def test_join_logs_username(
     assert (
         r"User 'Player\nfake line' with uid 8 joined the server"
     ) in caplog.messages
+
+
+async def test_streams_registered_together_get_different_ids(
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    can_send = asyncio.Event()
+
+    async def send(_: object) -> None:
+        await can_send.wait()
+
+    monkeypatch.setattr(connection._transport, 'send', send)
+    connection.users.add(connection._user_info)
+    streams = [
+        ChatStreamRegister(
+            type=StreamType.CHAT,
+            status=0,
+            origin_source_id=0,
+            origin_stream_id=0,
+            name=name,
+            reg_data='',
+        )
+        for name in ('first', 'second')
+    ]
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        registrations = [
+            tasks.create_task(connection.register_stream(stream))
+            for stream in streams
+        ]
+        await asyncio.sleep(0)
+        can_send.set()
+
+    assert [task.result() for task in registrations] == [10, 11]
+    assert [stream.origin_stream_id for stream in streams] == [10, 11]
+    user = connection.users[connection.unique_id]
+    assert [user.get_stream(sid).register for sid in (10, 11)] == streams
