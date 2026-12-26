@@ -69,13 +69,13 @@ SERVER_UID = -1
 it up as one."""
 
 
-def hash_password(password: str) -> str:
-    """Hashes a password using the SHA1 algorithm.
+def hash_secret(secret: str) -> str:
+    """Encodes a password or a user token in the form that the game sends.
 
-    :param password: The password to hash.
-    :return: The hashed password.
+    :param secret: The plain text, which can be empty.
+    :return: The SHA-1 hash of the text in uppercase hex.
     """
-    return hashlib.sha1(password.encode()).hexdigest().upper()  # noqa: S324
+    return hashlib.sha1(secret.encode()).hexdigest().upper()  # noqa: S324
 
 
 class ConnectionRejectedError(ConnectionError):
@@ -111,7 +111,7 @@ class RoRConnection:
         """Creates a connection, without connecting yet.
 
         :param username: The username to connect with.
-        :param user_token: The user token to connect with.
+        :param user_token: The user token to connect with in plain text.
         :param password: The password to the server in plain text.
         :param host: The IP address of the server.
         :param port: The port the server is running on.
@@ -137,7 +137,7 @@ class RoRConnection:
 
         self._host = host
         self._port = port
-        self._password = hash_password(password)
+        self._password = hash_secret(password)
 
         self._heartbeat_interval = heartbeat_interval
         self._handshake_timeout = handshake_timeout
@@ -156,7 +156,7 @@ class RoRConnection:
             auth_status=AuthStatus.BOT,
             slot_num=-2,
             username=username,
-            user_token=user_token,
+            user_token=hash_secret(user_token),
             server_password=self._password,
             language='en-US',
             client_name='bot',

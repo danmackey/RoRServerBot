@@ -76,8 +76,7 @@ def parse_args() -> argparse.Namespace:
     )
     start.add_argument(
         '--admin-token',
-        type=user_token,
-        help='user token of 40 characters to give admin rights to',
+        help="user token to give admin rights to, as in the bot's config",
     )
 
     commands.add_parser('stop', help='stop the server')
@@ -104,13 +103,6 @@ def config_value(value: str) -> str:
         raise argparse.ArgumentTypeError(
             'must be 1 to 249 bytes, without "=" or surrounding spaces'
         )
-    return value
-
-
-def user_token(value: str) -> str:
-    """Check that a token can match an entry in the authorization file."""
-    if len(value) != 40 or not value.isascii() or not value.isalnum():
-        raise argparse.ArgumentTypeError('must be 40 letters and digits')
     return value
 
 
@@ -178,7 +170,11 @@ def write_config(args: argparse.Namespace, port: int) -> None:
         encoding='utf-8',
     )
 
-    auth = f'1 {args.admin_token}\n' if args.admin_token else ''
+    auth = ''
+    if args.admin_token:
+        # The bot and the game send this form of a token, not the token.
+        digest = hashlib.sha1(args.admin_token.encode())  # noqa: S324
+        auth = f'1 {digest.hexdigest().upper()}\n'
     (RUN_DIR / 'server.auth').write_text(auth, encoding='utf-8')
 
 

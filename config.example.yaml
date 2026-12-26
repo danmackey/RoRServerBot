@@ -56,8 +56,9 @@ ror_clients:
       # Name that the bot has in the game.
       name: RoR Server Bot
 
-      # User token that the server uses to recognize the bot, in quotes.
-      # Leave it as '' to join without one.
+      # User token that the server uses to recognize the bot, in quotes. Put
+      # the plain token here: the bot encodes it before sending it. Leave it
+      # as '' to join without one.
       token: ''
 
       # Language of the bot. Not used yet: the bot always sends en-US.

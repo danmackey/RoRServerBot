@@ -40,6 +40,8 @@ In a `WELCOME` packet, the source is the user id that the server assigned to the
 3. The client sends `USER_INFO`.
 4. The server replies with `WELCOME` and the final `UserInfo`, or with a rejection.
 
+In `USER_INFO`, both the user token and the server password travel as uppercase SHA-1 hex, never as plain text. The game encodes an empty value too, so a client without a token sends the hash of the empty string. The server's authorization file lists tokens in the same form.
+
 These replies are rejections:
 
 - **`SERVER_FULL`**: no free slot. Trying again later can work.

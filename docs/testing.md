@@ -65,7 +65,7 @@ Pass options after `--`, for example `task server:start -- --max-clients 2`:
 | `--admin-token <token>` | Makes the user with this token an admin, which moderation commands need. Admins can also join a ranked-only server |
 | `--port <port>` | Uses a fixed port from 12000 to 12999, for example to restart the server under a running bot |
 
-The admin token is any 40 letters and digits that you make up. Set the same value as the bot's `token`. Don't use a real user token.
+The admin token is any text that you make up. Set the same value as the bot's `token`. The server's authorization file holds the token in the [form that the bot sends](protocol.md#handshake), not the plain text. Don't use a real user token.
 
 To run a Windows build of the server instead of Docker, set the `ROR_SERVER_EXE` environment variable to the path of a RoRnet 2.45 `rorserver.exe`. That server listens on every network interface and announces itself on the local network, while the Docker one is reachable only from your machine.
 
