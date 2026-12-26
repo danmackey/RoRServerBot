@@ -45,7 +45,11 @@ from ror_server_bot.ror_bot.ror_connection import (
     RoRConnection,
     SERVER_UID,
 )
-from ror_server_bot.ror_bot.user import Stream, StreamNotFoundError
+from ror_server_bot.ror_bot.user import (
+    MAX_STREAMS_PER_USER,
+    Stream,
+    StreamNotFoundError,
+)
 from tests.integration.fake_server import (
     BOT_UID,
     connected,
@@ -985,6 +989,15 @@ async def test_unknown_message_type_is_skipped(
         assert chat == (PLAYER_UID, 'hello')
 
 
+# A player with a character stream has room for the streams of `FULL`. The
+# bot gets them before `ONE_TOO_MANY`.
+FULL = tuple(
+    make_spawn(PLAYER_UID, sid)
+    for sid in range(100, 100 + MAX_STREAMS_PER_USER - 1)
+)
+ONE_TOO_MANY = make_spawn(PLAYER_UID, 99)
+
+
 @pytest.mark.parametrize('frame', [
     pytest.param(frame, id=f'{MessageType(frame.type).name}-{case}')
     for case, frame in (
@@ -1025,6 +1038,16 @@ async def test_unknown_message_type_is_skipped(
                 CHARACTER_SID
             )
         ),
+        (
+            'other-stream-id',
+            Frame(
+                MessageType.STREAM_REGISTER,
+                pack_stream(StreamType.CHAT, 'chat', sid=13),
+                PLAYER_UID,
+                12
+            )
+        ),
+        ('too-many', ONE_TOO_MANY),
     )
 ])
 async def test_bad_packet_is_logged_and_skipped(
@@ -1036,6 +1059,8 @@ async def test_bad_packet_is_logged_and_skipped(
 ) -> None:
     async with connected(connection):
         await send_player(server)
+        for earlier in FULL if frame is ONE_TOO_MANY else ():
+            await server.send(earlier)
         await server.send(frame)
         await expect_chat(server, chats)
 

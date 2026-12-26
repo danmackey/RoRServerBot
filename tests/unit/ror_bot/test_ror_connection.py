@@ -63,9 +63,13 @@ async def test_secrets_are_sent_as_sha1_hex(secret: str, sent: bytes) -> None:
     assert payload[96:136] == sent
 
 
-def pack_header(message_type: MessageType, size: int) -> bytes:
+def pack_header(
+    message_type: MessageType,
+    size: int,
+    stream_id: int = 0
+) -> bytes:
     """Pack a header from a player"""
-    return struct.pack('<IiII', message_type, PLAYER_UID, 0, size)
+    return struct.pack('<IiII', message_type, PLAYER_UID, stream_id, size)
 
 
 async def read_until_error(connection: RoRConnection) -> None:
@@ -139,7 +143,7 @@ async def test_failed_reply_ends_connection(
         b''
     )
     connection._transport._reader.feed_data(
-        pack_header(MessageType.STREAM_REGISTER, len(payload)) + payload
+        pack_header(MessageType.STREAM_REGISTER, len(payload), 12) + payload
     )
 
     with pytest.raises(ConnectionResetError, match='Connection lost'):
