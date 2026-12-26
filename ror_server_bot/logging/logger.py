@@ -1,7 +1,9 @@
 import logging
 import logging.config
+import logging.handlers
+import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, override
 
 from pathvalidate import sanitize_filepath
 
@@ -30,6 +32,28 @@ KEYWORDS = [
 
 LogLevel = Literal['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
 ConsoleStyle = Literal['rich', 'basic']
+
+
+class LogFileHandler(logging.handlers.RotatingFileHandler):
+    """A rotating file handler that keeps writing if it can't rotate
+
+    Windows doesn't rename a file that another program has open. The base
+    class then drops the line, after it has already removed an old file.
+    """
+
+    @override
+    def doRollover(self) -> None:
+        """Start a new file, or stay with this one until the next line"""
+        if self.stream:
+            self.stream.close()
+            # The base class opens the file again when it writes the line.
+            self.stream = None  # type: ignore[assignment]
+        try:
+            # This fails if the file is in use, before anything has moved.
+            os.rename(self.baseFilename, self.baseFilename)
+            super().doRollover()
+        except OSError:
+            pass
 
 
 def _get_console_handler(
@@ -90,7 +114,7 @@ def configure_logging(
         log_dir.mkdir(parents=True, exist_ok=True)
 
         handlers['file'] = {
-            'class': 'logging.handlers.RotatingFileHandler',
+            '()': LogFileHandler,
             'level': file_log_level,
             'formatter': 'line',
             # The name stays the same for every start, because the backup

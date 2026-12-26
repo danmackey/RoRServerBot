@@ -1,8 +1,10 @@
 import logging
+import os
 import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from rich.logging import RichHandler
@@ -108,6 +110,32 @@ def test_log_file_rotates(tmp_path: Path) -> None:
     # On Windows, each line ends with one more byte than the handler counts.
     assert max(sizes.values()) <= max_bytes * 1.05
     assert 'start 1 line 99\n' in read_log(tmp_path)
+
+
+def test_failed_rotation_loses_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old_file = tmp_path / f'{LOG_FILE_NAME}.1'
+    old_file.write_text('old')
+    configure(tmp_path, log_file_max_bytes=200, log_file_backup_count=1)
+    logger = logging.getLogger('ror_server_bot.test')
+
+    # What Windows does while another program has the file open.
+    rename = Mock(side_effect=PermissionError)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'rename', rename)
+        for number in range(20):
+            logger.info('line %d', number)
+    assert rename.called
+    assert re.findall(r'line (\d+)', read_log(tmp_path)) == [
+        str(number) for number in range(20)
+    ]
+    assert old_file.read_text() == 'old'
+
+    logger.info('after')
+    assert read_log(tmp_path).endswith('after\n')
+    assert 'line 19' in old_file.read_text()
 
 
 @pytest.mark.parametrize(('console', 'file', 'expected'), [
