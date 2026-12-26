@@ -193,5 +193,7 @@ poetry.toml
 RoRservices.log
 recordings/*
 configuration.xml
+/config.json
 config.yaml
+/config.yml
 *.rec
