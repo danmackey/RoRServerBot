@@ -47,7 +47,15 @@ async def test_scripted_replies(
         second.close()
 
 
-async def test_bot_is_introduced_to_itself_once(server: FakeRoRServer) -> None:
+@pytest.mark.parametrize(('first_type', 'second_type'), [
+    (MessageType.STREAM_DATA, MessageType.STREAM_DATA_DISCARDABLE),
+    (MessageType.STREAM_DATA_DISCARDABLE, MessageType.STREAM_DATA),
+])
+async def test_bot_is_introduced_to_itself_once(
+    server: FakeRoRServer,
+    first_type: MessageType,
+    second_type: MessageType
+) -> None:
     server.bot_auth = AuthStatus.MOD
     requested = UserInfo(
         auth_status=AuthStatus.BOT,
@@ -66,14 +74,15 @@ async def test_bot_is_introduced_to_itself_once(server: FakeRoRServer) -> None:
         Frame(MessageType.STREAM_REGISTER, b'character', 7, 11),
     ]
     late = Frame(MessageType.STREAM_REGISTER, b'actor', 7, 12)
-    data = Frame(MessageType.STREAM_DATA, b'data', 7, 11)
+    first = Frame(first_type, b'data', 7, 11)
+    second = Frame(second_type, b'data', 7, 11)
     async with asyncio.timeout(5):
         reader, writer = await asyncio.open_connection(
             server.host,
             server.port
         )
         writer.write(Frame(MessageType.USER_INFO, requested.pack()).pack())
-        for frame in (*early, data, late, data):
+        for frame in (*early, first, late, second):
             writer.write(frame.pack())
         writer.write(Frame(MessageType.USER_LEAVE).pack())
 

@@ -169,7 +169,7 @@ async def run_bot(
     async with bot_process(folder) as process:
         if frames:
             # The bot sends this only after the handshake.
-            await server.receive(MessageType.STREAM_DATA)
+            await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
             for frame in frames:
                 await server.send(frame)
         output, _ = await process.communicate()
@@ -266,7 +266,7 @@ async def test_unreachable_server_does_not_affect_the_other(
         async for line in process.stdout:
             if b'Could not connect' in line:
                 break
-        await config_server.receive(MessageType.STREAM_DATA)
+        await config_server.receive(MessageType.STREAM_DATA_DISCARDABLE)
         await config_server.send(
             Frame(MessageType.USER_INFO, PLAYER.pack(), PLAYER_UID)
         )
@@ -287,7 +287,7 @@ async def test_signal_leaves_every_server(
 
     async with bot_process(tmp_path) as process:
         for server in servers:
-            await server.receive(MessageType.STREAM_DATA)
+            await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
         process.send_signal(stop_signal)
         async with asyncio.timeout(5):
             output, _ = await process.communicate()
