@@ -628,3 +628,34 @@ async def test_failed_save_does_not_stop_the_end_of_a_session(
     assert recorder.recordings == {}
     assert recorder.last_recording == 'source.rec'
     assert 'Could not save recording' in caplog.text
+
+
+async def test_end_of_a_session_after_a_failed_stop(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    emitter = RoRConnection(
+        username='', user_token='', password='', host='', port=0
+    )
+    connection.on = emitter.on
+    connection.remove_listener = emitter.remove_listener
+    save_recording(recordings / 'source.rec')
+    source = Recording.load('source.rec', connection)
+    recorder = StreamRecorder(connection)
+
+    for sid in (SID, SID + 1):
+        register = source.stream.model_copy(update={'origin_stream_id': sid})
+        connection.users[UID].get_stream.return_value = Stream(register)
+        recorder.start_recording(source.user, sid)
+    with pytest.raises(StreamRecordingError, match='ALREADY_RECORDING'):
+        recorder.start_recording(source.user, SID + 1)
+    with pytest.raises(StreamRecordingError, match='NO_DATA_RECORDED'):
+        recorder.stop_recording(UID, SID)
+
+    recording = recorder.recordings[UID][SID + 1]
+    recording.frames.append(b'frame')
+    recorder.end_session()
+
+    assert recording.full_path.is_file()
+    assert recorder.recordings == {}
+    assert emitter._event_emitter.listeners('stream_data') == []

@@ -461,6 +461,23 @@ async def test_listener_error_does_not_stop_the_client(
     assert 'broken' in error
 
 
+async def test_stable_connection_ends_a_row_of_failures(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]],
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with running(server, tries=2) as run:
+        for count, stable_sec in enumerate((60, 0, 60), start=1):
+            await run.wait_for(CONNECTED, count)
+            monkeypatch.setattr(
+                supervisor, 'STABLE_CONNECTION_SEC', stable_sec
+            )
+            drop(server)
+        await run.wait_for(CONNECTED, 4)
+
+    assert [failures for failures, _ in delays] == [1, 0, 1]
+
+
 async def test_recorder_forgets_the_old_connection(
     server: FakeRoRServer,
     delays: list[tuple[int, bool]],

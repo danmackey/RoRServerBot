@@ -101,8 +101,8 @@ ror_clients:
     spawn_rotation: 0
 
     # Seconds to wait before the bot tries to connect again. The wait doubles
-    # after each further failure, up to 5 minutes. If the server is full, it's
-    # at least a minute.
+    # after each further failure, up to 5 minutes. A longer interval stays as
+    # it is. If the server is full, the wait is at least a minute.
     reconnection_interval: 5
 
     # The bot gives up after this many failures in a row. A connection that

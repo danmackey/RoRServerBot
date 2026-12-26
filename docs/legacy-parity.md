@@ -18,7 +18,7 @@ This table lists what the legacy bot does and where the rewrite stands, as of Oc
 | Splitting long chat messages | Ported. It cuts between words, and also at newlines | [P2-8](https://github.com/danmackey/RoRServerBot/issues/37) |
 | Bot position per server | Ported, as `spawn_position` and `spawn_rotation` in the config. The legacy bot hardcodes it | None |
 | Reconnecting after a drop | Ported. The wait between attempts grows, and a rejection such as a ban isn't retried | [P4-1](https://github.com/danmackey/RoRServerBot/issues/51) |
-| Other servers stay up when one fails | Missing | [P1-4](https://github.com/danmackey/RoRServerBot/issues/21), [P4-2](https://github.com/danmackey/RoRServerBot/issues/52) |
+| Other servers stay up when one fails | Ported for drops and rejections. An unexpected error in one still stops the others | [P1-4](https://github.com/danmackey/RoRServerBot/issues/21), [P4-2](https://github.com/danmackey/RoRServerBot/issues/52) |
 | XML config | Dropped on October 12, 2026 | [P4-5](https://github.com/danmackey/RoRServerBot/issues/55) |
 | RoRnet 2.45 (upstream) | Ported | [P1-8](https://github.com/danmackey/RoRServerBot/issues/25) |
 | Bundle stream names (upstream) | Ported | [P1-9](https://github.com/danmackey/RoRServerBot/issues/26) |

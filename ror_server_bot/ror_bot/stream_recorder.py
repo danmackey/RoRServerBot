@@ -343,6 +343,10 @@ class UserRecordings(dict[int, Recording]):
         if stream.origin_source_id != user.unique_id:
             raise StreamRecordingError('ERROR-STREAM_USER_MISMATCH')
 
+        # Replacing the other recording would leave its listener behind.
+        if stream.origin_stream_id in self:
+            raise StreamRecordingError('ERROR-ALREADY_RECORDING')
+
         if filename is not None:
             recording = Recording(
                 server=server,
@@ -395,9 +399,10 @@ class UserRecordings(dict[int, Recording]):
         recordings = list(self.values()) if sid is None else [self[sid]]
 
         for recording in recordings:
+            # Saving can fail, such as when nothing was recorded.
+            self.pop(recording.stream.origin_stream_id)
             recording.stop_recording()
             recording.save()
-            self.pop(recording.stream.origin_stream_id)
 
         return recordings[-1]
 
@@ -498,10 +503,10 @@ class StreamRecorder:
 
         for user_recordings in self.recordings.values():
             for recording in user_recordings.values():
-                recording.stop_recording()
-                if not recording.frames:
-                    continue
                 try:
+                    recording.stop_recording()
+                    if not recording.frames:
+                        continue
                     recording.save()
                 except Exception:
                     # The bot still has to reconnect.
