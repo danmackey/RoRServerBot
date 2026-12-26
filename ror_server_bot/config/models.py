@@ -12,7 +12,7 @@ from pydantic import (
 )
 from pydantic_extra_types.color import Color
 
-from ror_server_bot.logging import ConsoleStyle, FileType, LogLevel
+from ror_server_bot.logging import ConsoleStyle, LogLevel
 
 
 def color_to_hex(color: str | Color) -> str:
@@ -199,11 +199,16 @@ class Config(BaseModel):
     rich: Use rich formatting
     basic: Use basic formatting"""
 
-    log_file_type: FileType = 'log'
-    """The type of file to write logs to.
+    file_log_level: LogLevel = 'INFO'
+    """The log level to use when logging to a file, with the same options as
+    `console_log_level`."""
 
-    log: Write logs to a plain text file
-    gzip: Write logs to a gzip compressed file"""
+    # The handler never rotates if either of these is 0.
+    log_file_max_bytes: int = Field(10_000_000, ge=1)
+    """The size in bytes at which a new log file starts."""
+
+    log_file_backup_count: int = Field(5, ge=1)
+    """The number of old log files to keep."""
 
     discord_client_token: str = ''
     """The token to use for the discord client."""
