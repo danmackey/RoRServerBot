@@ -4,7 +4,6 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
-from unittest.mock import Mock
 
 import pytest
 from rich.logging import RichHandler
@@ -112,30 +111,55 @@ def test_log_file_rotates(tmp_path: Path) -> None:
     assert 'start 1 line 99\n' in read_log(tmp_path)
 
 
+@pytest.mark.parametrize('locked', ['', '.1', '.3'])
 def test_failed_rotation_loses_nothing(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
+    locked: str
 ) -> None:
-    old_file = tmp_path / f'{LOG_FILE_NAME}.1'
-    old_file.write_text('old')
-    configure(tmp_path, log_file_max_bytes=200, log_file_backup_count=1)
+    old_files = [tmp_path / f'{LOG_FILE_NAME}.{n}' for n in (1, 2, 3)]
+    for file in old_files:
+        file.write_text(file.name)
+    configure(tmp_path, log_file_max_bytes=200, log_file_backup_count=3)
     logger = logging.getLogger('ror_server_bot.test')
+    rename = os.rename
 
-    # What Windows does while another program has the file open.
-    rename = Mock(side_effect=PermissionError)
+    def refuse_locked(source: str, target: str) -> None:
+        """Do what Windows does while another program has a file open"""
+        if Path(source).name == f'{LOG_FILE_NAME}{locked}':
+            raise PermissionError
+        rename(source, target)
+
     with monkeypatch.context() as patch:
-        patch.setattr(os, 'rename', rename)
+        patch.setattr(os, 'rename', refuse_locked)
         for number in range(20):
             logger.info('line %d', number)
-    assert rename.called
-    assert re.findall(r'line (\d+)', read_log(tmp_path)) == [
+    text = read_log(tmp_path)
+    assert re.findall(r'line (\d+)', text) == [
         str(number) for number in range(20)
     ]
-    assert old_file.read_text() == 'old'
+    assert text.count('Could not rotate the log file') == 1
+    assert [file.read_text() for file in old_files] == [
+        file.name for file in old_files
+    ]
 
     logger.info('after')
     assert read_log(tmp_path).endswith('after\n')
-    assert 'line 19' in old_file.read_text()
+    assert 'line 19' in old_files[0].read_text()
+
+
+def test_lower_backup_count_removes_old_files(tmp_path: Path) -> None:
+    for number in range(1, 6):
+        (tmp_path / f'{LOG_FILE_NAME}.{number}').write_text('old')
+    configure(tmp_path, log_file_max_bytes=1, log_file_backup_count=2)
+    for _ in range(2):
+        logging.getLogger('ror_server_bot.test').info('hello')
+
+    assert {file.name for file in tmp_path.iterdir()} == {
+        LOG_FILE_NAME,
+        f'{LOG_FILE_NAME}.1',
+        f'{LOG_FILE_NAME}.2',
+    }
 
 
 @pytest.mark.parametrize(('console', 'file', 'expected'), [
@@ -199,10 +223,10 @@ def test_every_tag_is_highlighted() -> None:
         for file in package.rglob('*.py')
         if file.name != 'logger.py'
         for prefix in re.findall(
-            r"'((?:\[[A-Z]+\] )+)",
+            r"""['"]((?:\[[A-Z\d_]+\] ?)+)""",
             file.read_text(encoding='utf-8')
         )
-        for tag in prefix.split()
+        for tag in re.findall(r'\[\w+\]', prefix)
     }
     # The connection picks one of these for each message.
     tags |= {'[CHAT]', '[PRIV]'}

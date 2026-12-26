@@ -232,6 +232,29 @@ async def test_stream_data_in_log_file(
     assert (len(text.splitlines()) > packets) is has_packet_lines
 
 
+async def test_log_file_limits_come_from_config(
+    config_server: FakeRoRServer,
+    tmp_path: Path
+) -> None:
+    write_config(
+        tmp_path,
+        config_server,
+        log_file_max_bytes=300,
+        log_file_backup_count=2
+    )
+    await run_bot(
+        tmp_path,
+        config_server,
+        Frame(MessageType.USER_LEAVE, b'bye', BOT_UID)
+    )
+
+    assert {file.name for file in (tmp_path / 'logs').iterdir()} == {
+        'ror_server_bot.log',
+        'ror_server_bot.log.1',
+        'ror_server_bot.log.2',
+    }
+
+
 async def test_starts_from_another_directory(
     config_server: FakeRoRServer,
     tmp_path: Path,

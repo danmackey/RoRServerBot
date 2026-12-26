@@ -7,6 +7,8 @@ from typing import Any, Literal, override
 
 from pathvalidate import sanitize_filepath
 
+logger = logging.getLogger(__name__)
+
 LOG_FILE_NAME = 'ror_server_bot.log'
 
 LINE_FMT = '{asctime} | {levelname} | {filename}:{lineno} | {message}'
@@ -41,6 +43,8 @@ class LogFileHandler(logging.handlers.RotatingFileHandler):
     class then drops the line, after it has already removed an old file.
     """
 
+    _has_warned = False
+
     @override
     def doRollover(self) -> None:
         """Start a new file, or stay with this one until the next line"""
@@ -49,11 +53,27 @@ class LogFileHandler(logging.handlers.RotatingFileHandler):
             # The base class opens the file again when it writes the line.
             self.stream = None  # type: ignore[assignment]
         try:
-            # This fails if the file is in use, before anything has moved.
+            # This fails if a file is in use, before anything has moved.
             os.rename(self.baseFilename, self.baseFilename)
+            for number in range(1, self.backupCount + 1):
+                old_file = f'{self.baseFilename}.{number}'
+                if os.path.exists(old_file):
+                    os.rename(old_file, old_file)
+
             super().doRollover()
-        except OSError:
-            pass
+
+            # The base class leaves these if the count was higher before.
+            number = self.backupCount + 1
+            while os.path.exists(f'{self.baseFilename}.{number}'):
+                os.remove(f'{self.baseFilename}.{number}')
+                number += 1
+        except OSError as exc:
+            if not self._has_warned:
+                # Set it first, because this warning comes back to here.
+                self._has_warned = True
+                logger.warning('Could not rotate the log file: %r', exc)
+        else:
+            self._has_warned = False
 
 
 def _get_console_handler(
