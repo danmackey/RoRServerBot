@@ -9,7 +9,6 @@ readme = "README.md"
 authors = [{ name = "Danny Mackey", email = "danmack768@gmail.com" }]
 requires-python = ">=3.13"
 dependencies = [
-    "defusedxml>=0.7.1",
     "devtools>=0.13.0",
     "pathvalidate>=3.3.1",
     "pydantic>=2.14.1",
@@ -33,7 +32,6 @@ dev = [
     "pytest-cov>=7.1.0",
     "pytest-mock>=3.17.0",
     "ruff>=0.17.0",
-    "types-defusedxml>=0.7.0.20260504",
     "types-pyyaml>=6.0.12.20260906",
 ]
 

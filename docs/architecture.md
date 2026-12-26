@@ -60,7 +60,7 @@ Open decisions are issues with the `type: decision` label.
 | Command prefix | `-` by default, configurable per client | The legacy bot uses `-`. The rewrite's first prefix, `>`, is also a common quoting character |
 | Legacy chat commands | Ported, except `-say`, `-give`, and `-r` | Those three only reply that the command is disabled |
 | The server's `!` commands | Not listed by the bot's `help`. A few get a "Wrong prefix" hint if a player uses the bot's prefix | The server lists its own with `!help`, and the commands of server scripts differ from server to server |
-| Config formats | YAML and JSON. XML is dropped, with no converter | The rewrite's XML parser expects a layout that no file uses |
+| Config formats | YAML and JSON. XML is dropped, with no converter | The rewrite's XML parser expected a layout that no file used |
 | Legacy recordings | Not supported, with no converter | They're pickle files. Unpickling a file chosen from chat can run arbitrary code |
 | Discord commands | Each works as a slash command and as a legacy `!command`, defined once with `@commands.hybrid_command` | The two forms can't drift apart |
 | Vehicle ban file | A flat JSON list of truck filenames, matched without regard to case, under the `truck_blacklist` config name | It's the shape of the tracked file. A list of objects is only needed to store a reason per entry |
