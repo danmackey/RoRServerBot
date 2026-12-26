@@ -1,7 +1,7 @@
 import re
 import struct
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated, Any, Self
 
 from pydantic import (
     AfterValidator,
@@ -54,7 +54,22 @@ class ConfigModel(BaseModel):
 
     # A validation error would otherwise show a rejected secret. Pydantic
     # uses the setting of the outermost model, so every model needs it.
-    model_config = ConfigDict(hide_input_in_errors=True)
+    model_config = ConfigDict(extra='forbid', hide_input_in_errors=True)
+
+    @model_validator(mode='before')
+    @classmethod
+    def _check_keys(cls, data: Any) -> Any:
+        # Pydantic's error for an unknown key shows the key. In YAML, a
+        # missing space can make a secret part of one: {password:SECRET}.
+        if isinstance(data, dict) and not all(
+            isinstance(key, str) and re.fullmatch(r'\w+', key)
+            for key in data
+        ):
+            raise ValueError(
+                'Every key has to be text with only letters, digits and "_". '
+                'Check that a space follows each colon'
+            )
+        return data
 
 
 class ServerConfig(ConfigModel):
@@ -91,7 +106,8 @@ class UserConfig(ConfigModel):
 
 
 class Announcements(ConfigModel):
-    delay: int = 300
+    # With 0, every frame step would send a message.
+    delay: int = Field(300, gt=0)
     """Delay between announcements in seconds."""
 
     enabled: bool = False
@@ -149,7 +165,7 @@ class RoRClientConfig(ConfigModel):
     spawn_rotation: Float32 = 0.0
     """The rotation that the bot starts with, in degrees."""
 
-    reconnection_interval: int = 5
+    reconnection_interval: int = Field(5, ge=0)
     """The wait before the first new attempt, in seconds. It doubles after
     each further failure."""
     reconnection_tries: int = Field(10, ge=0)
