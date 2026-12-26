@@ -20,7 +20,7 @@ from .dispatcher import CommandDispatcher
 from .enums import AuthStatus, Color, StreamType
 from .events import ChatEvent, FrameStepEvent, UserLeaveEvent
 from .models import Vector3
-from .ror_connection import ConnectionRejectedError, RoRConnection
+from .ror_connection import RoRConnection
 from .stream_recorder import StreamRecorder
 from .user import StreamNotFoundError
 from .user_registry import UserNotFoundError
@@ -165,9 +165,6 @@ class RoRClient:
 
         :param client_config: The configuration to use for the client.
         """
-        self._reconnection_tries = client_config.reconnection_tries
-        self._reconnection_interval = client_config.reconnection_interval
-
         self.server = RoRConnection(
             username=client_config.user.name,
             user_token=client_config.user.token,
@@ -212,46 +209,13 @@ class RoRClient:
         return self.server.auth_status
 
     async def __aenter__(self) -> Self:
-        last_error: OSError | None = None
+        """Connect to the server. This makes one attempt. The client can
+        connect again after it disconnects.
 
-        for attempt in range(self._reconnection_tries):
-            try:
-                logger.info(
-                    'Attempt %d/%d to connect to RoR server: %s',
-                    attempt + 1,
-                    self._reconnection_tries,
-                    self.server.address
-                )
-                self.server = await self.server.__aenter__()
-            except ConnectionRejectedError:
-                raise
-            except OSError as exc:  # includes TimeoutError
-                last_error = exc
-                logger.warning('Could not connect: %r', exc)
-
-                if attempt < self._reconnection_tries - 1:
-                    logger.info(
-                        'Waiting %.2f seconds before next attempt',
-                        self._reconnection_interval
-                    )
-                    await asyncio.sleep(self._reconnection_interval)
-            else:
-                break
-
-        if self.server.is_connected:
-            logger.info('Connected to RoR server: %s', self.server.address)
-        else:
-            logger.error(
-                'Could not connect to %s after %d attempts: %a',
-                self.server.address,
-                self._reconnection_tries,
-                last_error
-            )
-            raise ConnectionError(
-                f'Could not connect to RoR server {self.server.address} '
-                f'after {self._reconnection_tries} attempts',
-            ) from last_error
-
+        :return: The connected client.
+        :raises OSError: If the attempt fails.
+        """
+        await self.server.__aenter__()
         return self
 
     async def __aexit__(
@@ -260,7 +224,13 @@ class RoRClient:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        await self.server.__aexit__(exc_type, exc_val, exc_tb)
+        try:
+            await self.server.__aexit__(exc_type, exc_val, exc_tb)
+        finally:
+            # The server gives the same user and stream ids to other players
+            # after a reconnect.
+            self._dispatcher.forget_all_users()
+            self.stream_recorder.end_session()
 
     async def _on_frame_step(self, event: FrameStepEvent) -> None:
         self._frame_count += 1
@@ -628,12 +598,6 @@ class RoRClient:
             await ctx.reply(f'Available recordings:\n{files}')
         else:
             await ctx.reply('No recordings available')
-
-    async def start(self) -> None:
-        """Start the RoR client."""
-        async with self:
-            while True:
-                await asyncio.sleep(0.1)
 
     async def send_chat(self, message: str) -> None:
         """Send one chat message to the server, without splitting it.
