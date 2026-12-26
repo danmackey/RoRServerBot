@@ -7,6 +7,7 @@ accepts one, the comment is unused and `task check:types` fails.
 
 import asyncio
 import dataclasses
+import functools
 import logging
 from collections.abc import Iterator
 
@@ -136,32 +137,103 @@ def test_emit_is_logged_except_frame_steps(
     ]
 
 
+@pytest.mark.parametrize('method', ['on', 'once'])
+@pytest.mark.parametrize('is_decorator', [False, True])
 async def test_listener_error_is_logged(
     connection: RoRConnection,
-    caplog: pytest.LogCaptureFixture
+    caplog: pytest.LogCaptureFixture,
+    method: str,
+    is_decorator: bool
 ) -> None:
     received: list[str] = []
+    sync_error, async_error = RuntimeError('sync'), KeyError('async')
 
     def fail(_: ChatEvent) -> None:
-        raise RuntimeError('sync')
+        raise sync_error
 
     async def fail_async(_: ChatEvent) -> None:
         await asyncio.sleep(0)
-        raise RuntimeError('async')
+        raise async_error
 
-    connection.on(ChatEvent, fail)
-    connection.on(ChatEvent, fail_async)
+    register = getattr(connection, method)
+    for listener in (fail, fail_async):
+        if is_decorator:
+            assert register(ChatEvent)(listener) is listener
+        else:
+            assert register(ChatEvent, listener) is listener
     connection.on(ChatEvent, lambda event: received.append(event.message))
 
     connection._emit(ChatEvent(UID, 'hello'))
     await connection._event_emitter.wait_for_complete()
-    await asyncio.sleep(0)  # The emitter reports the error in a callback.
+    await asyncio.sleep(0)  # The task reports the error in a callback.
 
     assert received == ['hello']
-    assert [*get_messages(caplog, '[EVENT] error')] == [
-        "[EVENT] error=RuntimeError('sync')",
-        "[EVENT] error=RuntimeError('async')",
+    records = [
+        record for record in caplog.records
+        if record.levelno >= logging.ERROR
     ]
+    for record, error, name in zip(
+        records,
+        (sync_error, async_error),
+        (fail.__qualname__, fail_async.__qualname__),
+        strict=True
+    ):
+        assert record.message == (
+            f"[EVENT] error={error!r} event='chat' "
+            f'listener={name!r}'
+        )
+        assert record.exc_info is not None
+        assert record.exc_info[1] is error
+
+
+async def test_cancelled_listener_is_not_an_error(
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    async def wait(_: ChatEvent) -> None:
+        await asyncio.Event().wait()
+
+    connection.on(ChatEvent, wait)
+    connection._emit(ChatEvent(UID, 'hello'))
+    (task,) = connection._event_emitter._waiting
+    task.cancel()
+    await connection._event_emitter.wait_for_complete()
+    await asyncio.sleep(0)
+
+    assert connection._event_emitter.complete
+    # asyncio would log an error in the callback of the task.
+    assert all(record.levelno < logging.ERROR for record in caplog.records)
+
+
+@pytest.mark.filterwarnings('ignore:coroutine .* was never awaited')
+def test_listener_that_cannot_start_is_logged(
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    async def listen(_: ChatEvent) -> None: ...
+
+    connection.on(ChatEvent, listen)
+    connection._emit(ChatEvent(UID, 'hello'))  # No event loop is running.
+
+    (message,) = get_messages(caplog, '[EVENT] error')
+    assert 'no running event loop' in message
+
+
+async def test_listener_without_a_name(
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    def fail(text: str, _: ChatEvent) -> None:
+        raise RuntimeError(text)
+
+    listener = functools.partial(fail, 'broken')
+    connection.on(ChatEvent, listener)
+    connection._emit(ChatEvent(UID, 'hello'))
+    connection.remove_listener(ChatEvent, listener)
+    connection._emit(ChatEvent(UID, 'hello'))
+
+    (message,) = get_messages(caplog, '[EVENT] error')
+    assert message.endswith("event='chat' listener='partial'")
 
 
 def test_events_hide_secrets() -> None:
