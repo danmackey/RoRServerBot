@@ -32,14 +32,18 @@ async def test_first_failure_is_logged_and_others_are_summarized(
 ) -> None:
     log = UnreadablePacketLog()
 
-    for _ in range(4):
-        log.add(make_packet(), ValueError('Bad'))
+    log.add(make_packet(), ValueError('Bad'))
     data = int(MessageType.STREAM_DATA)
     first = f"[PCKT] Skipped unreadable type={data} uid=8 sid=3 size=1: 'Bad'"
     assert caplog.messages == [first]
 
-    await asyncio.sleep(INTERVAL * 1.5)
-    summary = f'[PCKT] Skipped 3 more unreadable type={data} uid=8'
+    async with asyncio.timeout(5):
+        count = 0
+        while len(caplog.messages) < 2:
+            log.add(make_packet(), ValueError('Bad'))
+            count += 1
+            await asyncio.sleep(0)
+    summary = f'[PCKT] Skipped {count} more unreadable type={data} uid=8'
     assert caplog.messages == [first, summary]
 
     # The next interval has started, so this one is only counted.
@@ -59,6 +63,40 @@ async def test_failure_after_a_quiet_interval_is_logged_at_once(
     log.close()
 
     assert [message[-5:] for message in caplog.messages] == ["'Old'", "'New'"]
+
+
+async def test_quiet_time_starts_at_the_last_failure(
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    log = UnreadablePacketLog()
+
+    log.add(make_packet(), ValueError('Old'))
+    log.add(make_packet(), ValueError('Old'))
+    async with asyncio.timeout(5):
+        while len(caplog.messages) < 2:
+            await asyncio.sleep(0)
+    # The interval that the summary started is still open.
+    await asyncio.sleep(INTERVAL / 2)
+    log.add(make_packet(), ValueError('New'))
+    log.close()
+
+    assert len(caplog.messages) == 3
+    assert caplog.messages[2].endswith("'New'")
+
+
+async def test_other_stream_ids_do_not_add_lines(
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    log = UnreadablePacketLog()
+
+    for stream_id in range(100):
+        log.add(
+            Packet(MessageType.STREAM_REGISTER, 8, stream_id),
+            ValueError('Bad')
+        )
+    log.close()
+
+    assert len(caplog.messages) == 2
 
 
 async def test_failures_are_counted_per_source_and_type(

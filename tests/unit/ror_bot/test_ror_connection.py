@@ -7,7 +7,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from ror_server_bot.ror_bot.enums import MessageType, StreamType
+from ror_server_bot.ror_bot.enums import (
+    CharacterCommand,
+    MessageType,
+    StreamType,
+)
 from ror_server_bot.ror_bot.models import Packet
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 from ror_server_bot.ror_bot.ror_transport import RoRTransport
@@ -227,11 +231,21 @@ async def add_player_with_character(connection: RoRConnection) -> None:
     ))
 
 
-@pytest.mark.parametrize('payload', [
-    pytest.param(b'x', id='struct error'),
-    pytest.param(struct.pack('<i', 99), id='value error'),
+@pytest.mark.parametrize(('payload', 'reason'), [
+    pytest.param(b'x', 'unpack requires', id='struct error'),
     pytest.param(
-        struct.pack('<i5f10s', 0, 0, 0, 0, 0, 0, b'No_such_mode'),
+        struct.pack('<i', 99),
+        '99 is not a valid CharacterCommand',
+        id='value error'
+    ),
+    pytest.param(
+        struct.pack(
+            '<i5f10s',
+            CharacterCommand.POSITION,
+            0, 0, 0, 0, 0,
+            b'No_mode'
+        ),
+        'animation_mode: Input should be',
         id='validation error'
     ),
 ])
@@ -239,6 +253,7 @@ async def test_unreadable_packets_write_few_lines(
     connection: RoRConnection,
     caplog: pytest.LogCaptureFixture,
     payload: bytes,
+    reason: str,
 ) -> None:
     await add_player_with_character(connection)
     packet = Packet(MessageType.STREAM_DATA, PLAYER_UID, 3, payload)
@@ -247,6 +262,7 @@ async def test_unreadable_packets_write_few_lines(
         await connection._handle_packet(packet)
     connection._unreadable_packets.close()
 
+    assert reason in caplog.messages[0]
     # A slow run can have more than one interval.
     assert 2 <= len(caplog.records) <= 10
     for record in caplog.records:

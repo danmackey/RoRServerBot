@@ -21,6 +21,8 @@ class _Failures:
     """The failures of one source and message type since the last line."""
 
     timer: asyncio.TimerHandle
+    last_time: float
+    """When the last failure was, on the event loop's clock."""
     count: int = 0
 
 
@@ -43,12 +45,18 @@ class UnreadablePacketLog:
         :param error: Why its payload can't be read.
         """
         key = (packet.source, packet.type)
+        now = asyncio.get_running_loop().time()
         failures = self._failures.get(key)
         if failures is not None:
-            failures.count += 1
-            return
+            if now - failures.last_time < SUMMARY_INTERVAL:
+                failures.last_time = now
+                failures.count += 1
+                return
+            # The source was quiet for long enough to start again. The last
+            # summary covers its earlier failures.
+            failures.timer.cancel()
 
-        self._failures[key] = _Failures(self._start_timer(key))
+        self._failures[key] = _Failures(self._start_timer(key), now)
         # The reason can quote the payload, so escape it.
         logger.warning(
             '[PCKT] Skipped unreadable type=%d uid=%d sid=%d size=%d: %a',
@@ -77,7 +85,10 @@ class UnreadablePacketLog:
         failures = self._failures.pop(key)
         if failures.count:
             self._log_summary(key, failures)
-            self._failures[key] = _Failures(self._start_timer(key))
+            self._failures[key] = _Failures(
+                self._start_timer(key),
+                failures.last_time
+            )
 
     @staticmethod
     def _log_summary(key: tuple[int, int], failures: _Failures) -> None:
@@ -92,7 +103,8 @@ class UnreadablePacketLog:
 
 
 def _get_reason(error: struct.error | ValueError) -> str:
-    """Describe an error without the payload's values, which can be secret.
+    """Describe an error in a few words. For a validation error, this leaves
+    out the input, which can be secret.
 
     :param error: The error.
     :return: The description, which is cut if it's too long.
