@@ -41,7 +41,7 @@ from ror_server_bot.ror_bot.models import (
 )
 from ror_server_bot.ror_bot.ror_connection import (
     ConnectionRejectedError,
-    hash_password,
+    hash_secret,
     RoRConnection,
     SERVER_UID,
 )
@@ -380,7 +380,8 @@ async def test_secrets_are_not_logged(
     caplog.set_level(logging.DEBUG)
     bot_token = 'BOT-TOKEN'  # noqa: S105
     player_token = 'PLAYER-TOKEN'  # noqa: S105
-    password_hash = hash_password('made-up')
+    password_hash = hash_secret('made-up')
+    token_hash = hash_secret(bot_token)
     connection = RoRConnection(
         username='bot',
         user_token=bot_token,
@@ -413,7 +414,7 @@ async def test_secrets_are_not_logged(
         sent = UserInfo.from_bytes(
             (await server.receive(MessageType.USER_INFO)).payload
         )
-        assert sent.user_token == bot_token
+        assert sent.user_token == token_hash
         assert sent.server_password == password_hash
 
         await server.send(Frame(MessageType.USER_JOIN, player, PLAYER_UID))
@@ -426,7 +427,7 @@ async def test_secrets_are_not_logged(
         assert await asyncio.wait_for(left, timeout=5) == PLAYER_UID
 
     # `text` includes the tracebacks.
-    for secret in (bot_token, player_token, password_hash):
+    for secret in (bot_token, token_hash, player_token, password_hash):
         assert secret not in caplog.text
     for step in ('Sending User Info', 'Received User Info', 'Added', 'Updated',
                  'Deleted', 'Skipped'):

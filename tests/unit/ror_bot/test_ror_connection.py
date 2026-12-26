@@ -31,6 +31,38 @@ async def connection() -> RoRConnection:
     return connection
 
 
+@pytest.mark.parametrize(
+    ('secret', 'sent'),
+    [
+        # The published SHA-1 test vectors.
+        pytest.param(
+            'abc',
+            b'A9993E364706816ABA3E25717850C26C9CD0D89D',
+            id='text'
+        ),
+        pytest.param(
+            '',
+            b'DA39A3EE5E6B4B0D3255BFEF95601890AFD80709',
+            id='empty'
+        ),
+    ]
+)
+async def test_secrets_are_sent_as_sha1_hex(secret: str, sent: bytes) -> None:
+    connection = RoRConnection(
+        username='bot',
+        user_token=secret,
+        password=secret,
+        host='127.0.0.1',
+        port=12000,
+    )
+
+    payload = connection._requested_user_info.pack()
+
+    # Four 4-byte numbers and the username come before the token.
+    assert payload[56:96] == sent
+    assert payload[96:136] == sent
+
+
 def pack_header(
     message_type: MessageType,
     size: int,
