@@ -86,6 +86,9 @@ class FakeRoRServer:
         self.user_info_reply: Frame | Literal['welcome'] | None = 'welcome'
         """The reply to `USER_INFO`. Set a rejection, or `None` for no
         reply."""
+        self.follow_ups: dict[int, Frame] = {}
+        """What to send in the same write as the reply to a request, by the
+        type of the request."""
         self._bot_info: UserInfo
 
     async def start(self) -> None:
@@ -170,7 +173,10 @@ class FakeRoRServer:
 
                 reply = self._get_reply(frame)
                 if reply is not None:
-                    writer.write(reply.pack())
+                    data = reply.pack()
+                    if frame.type in self.follow_ups:
+                        data += self.follow_ups[frame.type].pack()
+                    writer.write(data)
                     await writer.drain()
                 if message_type == MessageType.STREAM_REGISTER:
                     registrations.append(frame)

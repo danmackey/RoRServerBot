@@ -67,7 +67,7 @@ def test_sample_config_matches_schema() -> None:
     sample = _REPO_ROOT / 'config.example.yaml'
     config = parse_file(sample)
 
-    # Unknown keys are dropped and missing ones get a default, both silently.
+    # A missing key gets a default silently.
     sample_keys = _key_paths(yaml.safe_load(sample.read_text()))
     assert sample_keys == _key_paths(config.model_dump())
     # Validation doesn't look for the file.
@@ -255,6 +255,51 @@ def test_validation_error_hides_secret(
     message = str(exc_info.value)
     assert location in message
     assert 'should be a valid string' in message
+    assert '987654' not in message
+
+
+@pytest.mark.parametrize('suffix', ['.yaml', '.json'])
+@pytest.mark.parametrize(('fields', 'location'), [
+    ({'log_file_type': 'gzip'}, 'log_file_type'),
+    ({'server': {'hots': 'SECRET'}}, 'ror_clients.0.server.hots'),
+    ({'user': {'tokens': 'SECRET'}}, 'ror_clients.0.user.tokens'),
+])
+def test_unknown_key_is_named_without_its_value(
+    tmp_path: Path,
+    suffix: str,
+    fields: dict[str, Any],
+    location: str
+) -> None:
+    path = write_config(tmp_path, suffix=suffix, **fields)
+    with pytest.raises(ValidationError) as exc_info:
+        parse_file(path)
+
+    message = str(exc_info.value)
+    assert f'{location}\n  Extra inputs are not permitted' in message
+    assert 'SECRET' not in message
+
+
+@pytest.mark.parametrize('text', [
+    '{discord_client_token:SECRET}',
+    '{discord_client_token SECRET}',
+    '{discord_client_token=SECRET}',
+    '{discord_client_token-SECRET}',
+    'ror_clients: [{server: {host: a, password:SECRET}}]',
+    'ror_clients: [{user: {token:SECRET}}]',
+    # YAML reads this key as a number.
+    '{log_folder: logs, 987654}',
+])
+def test_secret_in_a_key_is_hidden(tmp_path: Path, text: str) -> None:
+    path = tmp_path / 'config.yaml'
+    path.write_text(text)
+    with pytest.raises(
+        ValidationError,
+        match='space follows each colon'
+    ) as exc_info:
+        parse_file(path)
+
+    message = ''.join(traceback.format_exception(exc_info.value))
+    assert 'SECRET' not in message
     assert '987654' not in message
 
 

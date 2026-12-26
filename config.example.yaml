@@ -9,6 +9,9 @@
 #
 # Relative paths start at the folder that this file is in.
 #
+# The bot doesn't start if this file has a setting that it doesn't know, such
+# as a misspelled one.
+#
 # To share the file without its secrets, leave the passwords and tokens as ''
 # and set these environment variables instead. MY_SERVER stands for the id of
 # the client below, in uppercase. A single _ replaces each group of other
@@ -116,7 +119,7 @@ ror_clients:
       # Whether to send them. Without any messages, this is always off.
       enabled: false
 
-      # Seconds between two messages.
+      # Seconds between two messages. At least 1.
       delay: 300
 
       # Color of the messages, as a hex value in quotes.
@@ -138,7 +141,8 @@ ror_clients:
 
     # Seconds to wait before the bot tries to connect again. The wait doubles
     # after each further failure, up to 5 minutes. A longer interval stays as
-    # it is. If the server is full, the wait is at least a minute.
+    # it is. The bot always waits at least a second, or a minute if the server
+    # is full. The interval can't be negative.
     reconnection_interval: 5
 
     # The bot gives up after this many failures in a row. A connection that
