@@ -41,7 +41,7 @@ def test_sample_config_matches_schema(monkeypatch: pytest.MonkeyPatch) -> None:
     assert sample_keys == _key_paths(config.model_dump())
 
 
-@pytest.mark.parametrize('suffix', ['.yaml', '.json'])
+@pytest.mark.parametrize('suffix', ['.yaml', '.yml', '.json'])
 def test_config_is_read_as_utf_8(tmp_path: Path, suffix: str) -> None:
     (tmp_path / 'blacklist.json').write_text('[]')
     file = tmp_path / f'config{suffix}'
@@ -64,3 +64,11 @@ def test_config_is_read_as_utf_8(tmp_path: Path, suffix: str) -> None:
     )
 
     assert parse_file(file).ror_clients[0].command_prefix == '§'
+
+
+def test_unsupported_suffix_names_the_supported_ones() -> None:
+    with pytest.raises(
+        ValueError,
+        match=r"'\.xml'.*\.yaml, \.yml or \.json"
+    ):
+        parse_file(Path('config.xml'))
