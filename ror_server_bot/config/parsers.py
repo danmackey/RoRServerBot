@@ -16,8 +16,8 @@ def parse_yaml(file_path: Path) -> Config:
     text = file_path.read_text('utf-8')
     try:
         data = yaml.safe_load(text)
-    # An impossible date or number is a ValueError.
-    except (yaml.YAMLError, ValueError) as e:
+    # PyYAML also lets plain errors through, such as for an impossible date.
+    except Exception as e:
         # The original error can quote the line, which can hold a secret.
         position = ''
         mark = getattr(e, 'problem_mark', None)
@@ -66,7 +66,7 @@ def parse_file(file_path: Path) -> Config:
     :param file_path: The path to the config file.
     :return: The Config object.
     :raises ValueError: If the file's suffix isn't supported, or the file
-    isn't valid.
+    or the `.env` file isn't valid.
     """
     match file_path.suffix:
         case '.json':
@@ -84,6 +84,10 @@ def parse_file(file_path: Path) -> Config:
     config.recordings_folder = folder / config.recordings_folder
     config.log_folder = folder / config.log_folder
 
-    _apply_secrets(config, folder / '.env')
+    env_file = folder / '.env'
+    try:
+        _apply_secrets(config, env_file)
+    except UnicodeDecodeError:
+        raise ValueError(f'{env_file} is not a UTF-8 text file') from None
 
     return config

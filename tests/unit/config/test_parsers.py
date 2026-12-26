@@ -264,17 +264,34 @@ def test_validation_error_hides_secret(
     '*SECRET',
     '!SECRET',
     '@SECRET',
-    '!!int SECRET',
 ])
 def test_yaml_error_hides_secret(tmp_path: Path, value: str) -> None:
     path = tmp_path / 'config.yaml'
     path.write_text(f'log_folder: logs\ndiscord_client_token: {value}\n')
-    with pytest.raises(ValueError, match='not valid YAML') as exc_info:
+    with pytest.raises(ValueError, match='not valid YAML at line') as exc_info:
         parse_file(path)
 
     text = ''.join(traceback.format_exception(exc_info.value))
     assert 'config.yaml' in text
     assert 'SECRET' not in text
+
+
+@pytest.mark.parametrize('tag', ['int', 'bool', 'timestamp'])
+def test_yaml_value_error_hides_secret(tmp_path: Path, tag: str) -> None:
+    path = tmp_path / 'config.yaml'
+    path.write_text(f'discord_client_token: !!{tag} hunter\n')
+    with pytest.raises(ValueError, match='not valid YAML') as exc_info:
+        parse_file(path)
+
+    text = ''.join(traceback.format_exception(exc_info.value))
+    assert 'hunter' not in text
+
+
+def test_env_file_with_wrong_encoding_is_named(tmp_path: Path) -> None:
+    path = write_config(tmp_path)
+    (tmp_path / '.env').write_text('ROR_BOT_X=1', encoding='utf-16')
+    with pytest.raises(ValueError, match=r'\.env is not a UTF-8'):
+        parse_file(path)
 
 
 def test_json_syntax_error_hides_secret(tmp_path: Path) -> None:
