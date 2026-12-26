@@ -63,6 +63,8 @@ A server and a game client only send messages shorter than `RORNET_MAX_MESSAGE_L
 
 The bot skips a message with an unknown type or a payload that it can't read, and logs it with the `[PCKT]` tag. Because it reads the payload first, the next message still starts in the right place. Only a connection error, a rejection, or a `USER_LEAVE` for the bot itself ends the connection.
 
+The server passes on stream data without reading it, so a player can send any number of payloads that the bot can't read. For each uid and message type, the bot logs the first as one `WARNING` line, and then how many more it skipped every five seconds.
+
 Messages about a user or stream that the bot doesn't know are normal just after it joins, so it logs those at `DEBUG`.
 
 Players send vehicle and character positions as `STREAM_DATA_DISCARDABLE`, but the server passes them on as `STREAM_DATA`. The bot therefore ignores `STREAM_DATA_DISCARDABLE`.
