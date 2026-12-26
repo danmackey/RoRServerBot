@@ -277,7 +277,14 @@ def test_bot_is_not_counted(users: UserRegistry) -> None:
     assert users.stats.usernames == {'first', 'second'}
     assert users.stats.user_count == 2
 
-    # Another player can have the bot's earlier uid.
+    # The server can still list the bot of the lost connection.
+    users.add(make_info(4, 'bot2'), is_bot=True)
+    users.add(make_info(3, 'bot'))
+    users.delete(3)
+    assert users.stats.user_count == 2
+    assert len(users.stats.connection_times) == 2
+
+    # A restarted server can give a player the bot's earlier uid.
     users.add(make_info(3, 'third'))
     users.clear()
     assert users.stats.user_count == 3
