@@ -24,8 +24,9 @@ class RoRTransport:
 
         :param reader: The stream to read packets from.
         :param writer: The stream to write packets to.
-        :param send_timeout: The time, in seconds, that the server can stop
-        reading before a send fails, defaults to 5.0.
+        :param send_timeout: The time, in seconds, that a send can wait for
+        the write buffer to empty, defaults to 5.0. A connection that is too
+        slow for what the bot sends fails too, not only one that stalled.
         """
         self._reader = reader
         self._writer = writer
@@ -48,7 +49,7 @@ class RoRTransport:
         connection, so `read_packets` fails too.
 
         :param packet: The packet to send.
-        :raises ConnectionError: If the server stops reading for too long.
+        :raises ConnectionError: If the server doesn't read fast enough.
         :raises OSError: If the connection is lost.
         """
         async with self._writer_lock:
