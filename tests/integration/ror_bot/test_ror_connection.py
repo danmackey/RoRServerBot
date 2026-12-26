@@ -476,12 +476,19 @@ async def test_server_chat_emits_event(
     ),
     pytest.param(MessageType.GAME_CMD, GameCmdEvent, id='game-cmd'),
 ])
-async def test_text_ends_at_first_null(
+@pytest.mark.parametrize(('payload', 'expected'), [
+    pytest.param(b'hi\x00\xff', 'hi', id='ends-at-first-null'),
+    pytest.param(b'h\xffi', 'h\ufffdi', id='not-utf-8'),
+])
+async def test_text_payload(
     server: FakeRoRServer,
     connection: RoRConnection,
     caplog: pytest.LogCaptureFixture,
+    *,
     message_type: MessageType,
-    event_type: type[ChatEvent | PrivateChatEvent | GameCmdEvent]
+    event_type: type[ChatEvent | PrivateChatEvent | GameCmdEvent],
+    payload: bytes,
+    expected: str
 ) -> None:
     received: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
 
@@ -495,10 +502,10 @@ async def test_text_ends_at_first_null(
     connection.on(event_type, on_text)
 
     async with connected(connection):
-        await server.send(Frame(message_type, b'hi\x00\xff', PLAYER_UID))
+        await server.send(Frame(message_type, payload, PLAYER_UID))
 
         text = await asyncio.wait_for(received.get(), timeout=5)
-        assert text == (PLAYER_UID, 'hi')
+        assert text == (PLAYER_UID, expected)
         assert get_problems(caplog) == []
 
 
@@ -1021,8 +1028,6 @@ ONE_TOO_MANY = make_spawn(PLAYER_UID, 99)
             Frame(MessageType.STREAM_DATA, b'', PLAYER_UID, CHARACTER_SID)
         ),
         # Messages with a payload that the bot can't read.
-        ('not-utf-8', Frame(MessageType.CHAT, b'\xff', PLAYER_UID)),
-        ('not-utf-8', Frame(MessageType.GAME_CMD, b'\xff', source=-1)),
         (
             'unknown-stream-type',
             Frame(
@@ -1147,6 +1152,41 @@ async def test_unknown_user_or_stream_is_skipped(
         ]
         assert [record.levelno for record in skipped] == [logging.DEBUG]
         assert 'unregistered a stream' not in caplog.text
+
+
+@pytest.mark.parametrize('payload', [
+    # The id of another stream, which must stay.
+    pytest.param(struct.pack('<I', CHARACTER_SID), id='stream id'),
+    pytest.param(b'other', id='other size'),
+])
+async def test_unregister_with_payload_removes_stream(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    caplog: pytest.LogCaptureFixture,
+    payload: bytes
+) -> None:
+    events: list[StreamUnregisterEvent] = []
+    connection.on(StreamUnregisterEvent, events.append)
+
+    async with connected(connection):
+        await send_player(server)
+        await server.send(make_spawn(PLAYER_UID, 12))
+        await server.send(Frame(
+            MessageType.STREAM_UNREGISTER,
+            payload,
+            PLAYER_UID,
+            12
+        ))
+        await expect_chat(server, chats)
+
+        user = connection.users[PLAYER_UID]
+        user.get_stream(CHARACTER_SID)
+        with pytest.raises(StreamNotFoundError):
+            user.get_stream(12)
+
+    assert events == [StreamUnregisterEvent(PLAYER_UID, 12)]
+    assert get_problems(caplog) == []
 
 
 @pytest.mark.parametrize('reason', [b'', b'cut \xf0\x9f'])

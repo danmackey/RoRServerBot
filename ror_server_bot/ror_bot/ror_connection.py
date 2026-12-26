@@ -696,7 +696,9 @@ class RoRConnection:
 
     @handles(MessageType.CHAT, MessageType.PRIVATE_CHAT)
     async def _on_chat(self, packet: Packet) -> None:
-        message = packet.payload.split(b'\x00', 1)[0].decode()
+        message = packet.payload.split(b'\x00', 1)[0].decode(
+            errors='replace'
+        )
 
         if packet.source != self.unique_id:
             logger.info(
@@ -719,7 +721,9 @@ class RoRConnection:
         if packet.source == self.unique_id:
             return
 
-        game_cmd = packet.payload.split(b'\x00', 1)[0].decode()
+        game_cmd = packet.payload.split(b'\x00', 1)[0].decode(
+            errors='replace'
+        )
 
         logger.debug(
             '[GCMD] [RECV] from_uid=%d cmd=%r',
@@ -841,9 +845,6 @@ class RoRConnection:
 
     @handles(MessageType.STREAM_UNREGISTER)
     async def _on_stream_unregister(self, packet: Packet) -> None:
-        if len(packet.payload) != 0:
-            raise ValueError('Stream unregister packet has data')
-
         user = self.users[packet.source]
         user.delete_stream(packet.stream_id)
 

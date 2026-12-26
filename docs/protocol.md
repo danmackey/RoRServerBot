@@ -71,6 +71,8 @@ When a client sends its first stream data, the server sends it every client's `U
 
 A server script can also change a client's rights later, and then send everyone that client's `USER_INFO`. The bot applies a `USER_INFO` about itself to its entry in the user registry, which is where `auth_status` reads its rights. It doesn't emit a `UserInfoEvent` for it. It keeps its own token and password, rather than those in the message.
 
+The header of a `STREAM_UNREGISTER` names the stream to remove. `RoRnet.h` declares a 4-byte payload, `StreamUnRegister`, but the game sends none and doesn't read one that it receives. The bot ignores it too.
+
 ## Private messages
 
 A 2.45 server returns a private message (`UTF8_PRIVCHAT`) to its sender, because it looks up the sender's id instead of the recipient's. The recipient gets nothing.
