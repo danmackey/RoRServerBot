@@ -120,15 +120,6 @@ class Announcements(ConfigModel):
             self.enabled = False
         return self
 
-    def get_next_announcement(self, time_sec: float) -> str:
-        """Get the next announcement based on the current time.
-
-        :param time_sec: The current time in seconds.
-        :return: The next announcement.
-        """
-        idx = int((time_sec / self.delay) % len(self.messages))
-        return self.messages[idx]
-
 
 class RoRClientConfig(ConfigModel):
     id: str
@@ -258,15 +249,3 @@ class Config(ConfigModel):
                 )
             ids[prefix] = client.id
         return v
-
-    def get_channel_id_by_client_id(self, id: str) -> int | None:
-        for client in self.ror_clients:
-            if client.id == id:
-                return client.discord_channel_id
-        return None
-
-    def get_ror_client_by_id(self, id: str) -> RoRClientConfig | None:
-        for client in self.ror_clients:
-            if client.id == id:
-                return client
-        return None

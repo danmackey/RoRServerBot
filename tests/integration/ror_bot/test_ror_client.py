@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ror_server_bot import RORNET_MAX_PAYLOAD_LENGTH
+from ror_server_bot.config import Announcements
 from ror_server_bot.ror_bot import dispatcher
 from ror_server_bot.ror_bot.enums import AuthStatus, Color, MessageType
 from ror_server_bot.ror_bot.models import CharacterPositionStreamData, Vector3
@@ -496,3 +497,24 @@ async def test_countdown_error_is_logged(
         assert error.startswith("[CMD] Error in cmd='countdown'")
         reply_text = await ask(server, 9, b'>countdown 1')
         assert reply_text.endswith(b' started a 1 second countdown!')
+
+
+async def test_announcements_continue_after_a_reconnect(
+    server: FakeRoRServer
+) -> None:
+    client = make_client(server, announcements=Announcements(
+        delay=1,
+        enabled=True,
+        messages=['one', 'two', 'three'],
+    ))
+
+    async with connected(client):
+        reply = await server.receive(MessageType.CHAT)
+        assert reply.payload == b'#FFFF00ANNOUNCEMENT: one'
+
+    # Longer than the delay. The rotation would skip a message if it ran.
+    await asyncio.sleep(1.2)
+
+    async with connected(client):
+        reply = await server.receive(MessageType.CHAT)
+        assert reply.payload == b'#FFFF00ANNOUNCEMENT: two'
