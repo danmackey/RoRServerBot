@@ -83,12 +83,9 @@ def pack_stream(
     )
 
 
-async def send_player(
-    server: FakeRoRServer,
-    uid: int = PLAYER_UID
-) -> None:
-    """Add a player with a character stream"""
-    user_info = UserInfo(
+def make_user_info(uid: int) -> bytes:
+    """Pack the user info of a player, as the server sends it"""
+    return UserInfo(
         unique_id=uid,
         auth_status=AuthStatus.NONE,
         username='player',
@@ -100,9 +97,16 @@ async def send_player(
         client_guid='',
         session_type='normal',
         session_options='',
-    )
+    ).pack()
+
+
+async def send_player(
+    server: FakeRoRServer,
+    uid: int = PLAYER_UID
+) -> None:
+    """Add a player with a character stream"""
     await server.send(
-        Frame(MessageType.USER_INFO, user_info.pack(), uid)
+        Frame(MessageType.USER_INFO, make_user_info(uid), uid)
     )
     await server.send(Frame(
         MessageType.STREAM_REGISTER,
@@ -472,12 +476,19 @@ async def test_server_chat_emits_event(
     ),
     pytest.param(MessageType.GAME_CMD, GameCmdEvent, id='game-cmd'),
 ])
-async def test_text_ends_at_first_null(
+@pytest.mark.parametrize(('payload', 'expected'), [
+    pytest.param(b'hi\x00\xff', 'hi', id='ends-at-first-null'),
+    pytest.param(b'h\xffi', 'h\ufffdi', id='not-utf-8'),
+])
+async def test_text_payload(
     server: FakeRoRServer,
     connection: RoRConnection,
     caplog: pytest.LogCaptureFixture,
+    *,
     message_type: MessageType,
-    event_type: type[ChatEvent | PrivateChatEvent | GameCmdEvent]
+    event_type: type[ChatEvent | PrivateChatEvent | GameCmdEvent],
+    payload: bytes,
+    expected: str
 ) -> None:
     received: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
 
@@ -491,10 +502,10 @@ async def test_text_ends_at_first_null(
     connection.on(event_type, on_text)
 
     async with connected(connection):
-        await server.send(Frame(message_type, b'hi\x00\xff', PLAYER_UID))
+        await server.send(Frame(message_type, payload, PLAYER_UID))
 
         text = await asyncio.wait_for(received.get(), timeout=5)
-        assert text == (PLAYER_UID, 'hi')
+        assert text == (PLAYER_UID, expected)
         assert get_problems(caplog) == []
 
 
@@ -1054,8 +1065,6 @@ ONE_TOO_MANY = make_spawn(PLAYER_UID, 99)
             Frame(MessageType.STREAM_DATA, b'', PLAYER_UID, CHARACTER_SID)
         ),
         # Messages with a payload that the bot can't read.
-        ('not-utf-8', Frame(MessageType.CHAT, b'\xff', PLAYER_UID)),
-        ('not-utf-8', Frame(MessageType.GAME_CMD, b'\xff', source=-1)),
         (
             'unknown-stream-type',
             Frame(
@@ -1180,6 +1189,41 @@ async def test_unknown_user_or_stream_is_skipped(
         ]
         assert [record.levelno for record in skipped] == [logging.DEBUG]
         assert 'unregistered a stream' not in caplog.text
+
+
+@pytest.mark.parametrize('payload', [
+    # The id of another stream, which must stay.
+    pytest.param(struct.pack('<I', CHARACTER_SID), id='stream id'),
+    pytest.param(b'other', id='other size'),
+])
+async def test_unregister_with_payload_removes_stream(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    caplog: pytest.LogCaptureFixture,
+    payload: bytes
+) -> None:
+    events: list[StreamUnregisterEvent] = []
+    connection.on(StreamUnregisterEvent, events.append)
+
+    async with connected(connection):
+        await send_player(server)
+        await server.send(make_spawn(PLAYER_UID, 12))
+        await server.send(Frame(
+            MessageType.STREAM_UNREGISTER,
+            payload,
+            PLAYER_UID,
+            12
+        ))
+        await expect_chat(server, chats)
+
+        user = connection.users[PLAYER_UID]
+        user.get_stream(CHARACTER_SID)
+        with pytest.raises(StreamNotFoundError):
+            user.get_stream(12)
+
+    assert events == [StreamUnregisterEvent(PLAYER_UID, 12)]
+    assert get_problems(caplog) == []
 
 
 @pytest.mark.parametrize('reason', [b'', b'cut \xf0\x9f'])
@@ -1630,6 +1674,8 @@ async def test_handlers_emit_events(
     pytest.param(frame, id=MessageType(frame.type).name)
     for frame in (
         Frame(MessageType.USER_JOIN, b'', BOT_UID),
+        # The bot takes its rights from this one, but tells no listener.
+        Frame(MessageType.USER_INFO, make_user_info(BOT_UID), BOT_UID),
         Frame(MessageType.CHAT, b'mine', BOT_UID),
         Frame(MessageType.PRIVATE_CHAT, b'mine', BOT_UID),
         Frame(MessageType.GAME_CMD, b'mine', BOT_UID),
@@ -1656,6 +1702,46 @@ async def test_own_messages_are_ignored(
 
     assert events == []
     assert get_problems(caplog) == []
+
+
+async def test_own_user_info_updates_the_bot(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]]
+) -> None:
+    assert connection.auth_status is AuthStatus.NONE
+
+    async with connected(connection):
+        bot = connection.users[BOT_UID]
+        streams = list(bot.stream_ids)
+
+        for auth in (AuthStatus.MOD | AuthStatus.RANKED, AuthStatus.NONE):
+            server.bot_auth = auth
+            await server.send(server.make_bot_info())
+            await expect_chat(server, chats)
+
+            assert connection.auth_status == auth
+            assert connection.users[BOT_UID] is bot
+            assert bot.auth_status == auth
+            # The server's message has neither of them.
+            assert bot.info.user_token == hash_secret('')
+            assert bot.info.server_password == hash_secret('')
+            assert bot.stream_ids == streams
+
+
+async def test_server_sends_the_bot_its_own_user_info(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]]
+) -> None:
+    async with connected(connection):
+        server.bot_auth = AuthStatus.MOD
+        # The first stream data makes the server send it.
+        await connection.move_bot(Vector3(x=1))
+        await server.receive(MessageType.STREAM_DATA)
+        await expect_chat(server, chats)
+
+        assert connection.auth_status is AuthStatus.MOD
 
 
 async def test_sent_frames(

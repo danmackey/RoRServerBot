@@ -117,7 +117,9 @@ async def test_user_count_leaves_out_only_the_bot(
 ) -> None:
     # The bot itself isn't there yet.
     connection.users.add(
-        connection._user_info.model_copy(update={'unique_id': PLAYER_UID})
+        connection._requested_user_info.model_copy(
+            update={'unique_id': PLAYER_UID}
+        )
     )
     assert connection.user_count == 1
 
@@ -131,7 +133,9 @@ async def test_failed_reply_ends_connection(
 
     monkeypatch.setattr(connection._transport, 'send', fail)
     connection.users.add(
-        connection._user_info.model_copy(update={'unique_id': PLAYER_UID})
+        connection._requested_user_info.model_copy(
+            update={'unique_id': PLAYER_UID}
+        )
     )
     # The bot replies to the registration of an actor.
     payload = struct.pack(
@@ -189,7 +193,7 @@ async def test_join_logs_username(
     caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO, 'ror_server_bot')
-    payload = connection._user_info.model_copy(update={
+    payload = connection._requested_user_info.model_copy(update={
         'unique_id': PLAYER_UID,
         'username': 'Player\nfake line',
         'client_name': 'RoR',

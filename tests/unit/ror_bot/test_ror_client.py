@@ -571,14 +571,14 @@ async def test_does_not_record_the_bots_vehicle(
     args: str
 ) -> None:
     add_passenger(client)
-    client.server._user_info.unique_id = DRIVER_UID
+    client.server._unique_id = DRIVER_UID
 
     await client._on_chat(ChatEvent(UID, f'>record start{args}'))
 
     assert not client.stream_recorder.recordings
     assert isinstance(client.server.send_chat, AsyncMock)
     client.server.send_chat.assert_awaited_once_with(
-        "I can't record my own vehicles"
+        "!say 8 I can't record my own vehicles"
     )
 
 
