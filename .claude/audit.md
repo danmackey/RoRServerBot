@@ -17,7 +17,7 @@ The `audit` skill and its agents read this file. It holds what is specific to th
 - The audited code is `ror_server_bot/`, `tests/`, `tools/`, the task files, CI and the docs. The scripts at the repo root (`RoR_client.py`, `RoRnet.py`, `services_start.py`, `TruckToName.py`, `cr_dict.py`) are the legacy bot. Read them to compare behavior, but report nothing about them.
 - You may read the two upstream repositories with `gh api repos/RigsOfRods/<repo>/contents/<path>`, or a local clone if the baseline names one. Never write to them or to `tritonas00/RoRServerBot`.
 - Don't start the bot or a server, and don't connect to one.
-- Never open `config.yaml`, log files or recordings. They can hold a server's address, tokens and password hashes.
+- Never open `config.yaml`, `.env`, log files or recordings. They can hold a server's address, tokens and password hashes.
 - The Discord bridge and moderation are planned for later milestones. Their absence isn't a finding.
 - Everything from the network is untrusted: the server's messages, and other players' names, chat, streams and vehicle filenames.
 

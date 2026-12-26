@@ -167,8 +167,8 @@ class RoRClient:
         """
         self.server = RoRConnection(
             username=client_config.user.name,
-            user_token=client_config.user.token,
-            password=client_config.server.password,
+            user_token=client_config.user.token.get_secret_value(),
+            password=client_config.server.password.get_secret_value(),
             host=client_config.server.host,
             port=client_config.server.port,
             spawn_position=Vector3(*client_config.spawn_position),

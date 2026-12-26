@@ -91,23 +91,121 @@ def test_spawn_position_needs_three_numbers(position: list[int]) -> None:
         make_config(spawn_position=position)
 
 
-@pytest.mark.parametrize('host', ['127.0.0.1', 'localhost'])
+@pytest.mark.parametrize('host', [
+    '127.0.0.1',
+    'localhost',
+    'example.com',
+    'example.com.',
+    'my_server-1.lan',
+    'm\u00fcnchen.example',
+])
 def test_host_is_accepted(host: str) -> None:
     assert ServerConfig(host=host).host == host
 
 
-@pytest.mark.parametrize('host', ['example.com', '::1', '256.0.0.1'])
-def test_host_is_refused(host: str) -> None:
-    with pytest.raises(ValidationError, match='to be an IPv4 address'):
+@pytest.mark.parametrize(('host', 'reason'), [
+    ('', 'Expected a hostname'),
+    ('example.com:12000', 'Expected a hostname'),
+    ('http://example.com', 'Expected a hostname'),
+    ('example .com', 'Expected a hostname'),
+    ('example.com\n', 'Expected a hostname'),
+    ('::1', 'Expected a hostname'),
+    ('example..com', 'Not a valid hostname'),
+    ('a' * 64 + '.com', 'Not a valid hostname'),
+])
+def test_host_is_refused(host: str, reason: str) -> None:
+    with pytest.raises(ValidationError, match=reason):
         ServerConfig(host=host)
 
 
-def test_password_without_a_value_is_empty() -> None:
-    assert ServerConfig.model_validate({'password': None}).password == ''
+def test_validation_error_hides_other_values() -> None:
+    config = {
+        'truck_blacklist': 'SECRET.txt',
+        'ror_clients': [{
+            'id': 'test',
+            'enabled': True,
+            'server': {'host': 'user:SECRET@example.com', 'port': 'SECRET'},
+            'user': {},
+            'discord_channel_id': 0,
+            'announcements': {'color': 'SECRET'},
+        }],
+    }
+    with pytest.raises(ValidationError) as exc_info:
+        Config.model_validate(config)
+
+    message = str(exc_info.value)
+    for field in ('truck_blacklist', 'host', 'port', 'color'):
+        assert field in message
+    assert 'SECRET' not in message
+
+
+@pytest.mark.parametrize('port', [1, 11999, 13000, 65535])
+def test_port_is_accepted(port: int) -> None:
+    assert ServerConfig(port=port).port == port
+
+
+@pytest.mark.parametrize('port', [-1, 0, 65536])
+def test_port_is_refused(port: int) -> None:
+    with pytest.raises(ValidationError, match='port'):
+        ServerConfig(port=port)
+
+
+def test_secrets_without_a_value_are_empty() -> None:
+    server = ServerConfig.model_validate({'password': None})
+    user = UserConfig.model_validate({'token': None})
+    assert server.password.get_secret_value() == ''
+    assert user.token.get_secret_value() == ''
+
+
+def test_printed_config_shows_no_secret() -> None:
+    config = Config.model_validate({
+        'discord_client_token': 'SECRET-1',
+        'ror_clients': [{
+            'id': 'test',
+            'enabled': True,
+            'server': {'host': 'example.com', 'password': 'SECRET-2'},
+            'user': {'token': 'SECRET-3'},
+            'discord_channel_id': 0,
+        }],
+    })
+    client = config.ror_clients[0]
+    assert config.discord_client_token.get_secret_value() == 'SECRET-1'
+    assert client.server.password.get_secret_value() == 'SECRET-2'
+    assert client.user.token.get_secret_value() == 'SECRET-3'
+
+    for text in (
+        repr(config),
+        str(config),
+        str(config.model_dump()),
+        config.model_dump_json(),
+    ):
+        assert 'example.com' in text
+        assert 'SECRET' not in text
+
+
+@pytest.mark.parametrize('ids', [
+    ('test', 'test'),
+    ('my-server', 'my_server'),
+    ('my-server', 'My  Server'),
+])
+def test_client_ids_that_share_variables_are_refused(
+    ids: tuple[str, str]
+) -> None:
+    clients = [make_config().model_copy(update={'id': id}) for id in ids]
+    with pytest.raises(ValidationError, match='too similar'):
+        Config(ror_clients=clients)
+
+
+def test_different_client_ids_are_accepted() -> None:
+    clients = [
+        make_config().model_copy(update={'id': id})
+        for id in ('server-1', 'server-12', 'server-1-b')
+    ]
+    assert len(Config(ror_clients=clients).ror_clients) == 3
 
 
 @pytest.mark.parametrize(('color', 'expected'), [
-    ('red', '#FF0000'),
+    ('#ff0000', '#FF0000'),
     ('#abc', '#AABBCC'),
 ])
 def test_announcement_color_becomes_six_digits(
@@ -117,41 +215,40 @@ def test_announcement_color_becomes_six_digits(
     assert Announcements(color=color).color == expected
 
 
+@pytest.mark.parametrize('color', [
+    'yellow',
+    'FFFF00',
+    '#FFFF',
+    '#FFFF0',
+    '#FFFF00FF',
+    '#GGGGGG',
+    '#FFFF00\n',
+])
+def test_announcement_color_is_refused(color: str) -> None:
+    with pytest.raises(ValidationError, match='Expected a hex color'):
+        Announcements(color=color)
+
+
 def test_announcements_without_messages_are_disabled() -> None:
     assert not Announcements(enabled=True).enabled
     assert Announcements(enabled=True, messages=['Hello']).enabled
 
 
-def test_config_creates_folders(tmp_path: Path) -> None:
-    truck_blacklist = tmp_path / 'trucks.json'
-    truck_blacklist.write_text('[]')
-    Config(
-        truck_blacklist=truck_blacklist,
+def test_validation_does_not_touch_the_disk(tmp_path: Path) -> None:
+    config = Config(
+        truck_blacklist=tmp_path / 'missing.json',
         recordings_folder=tmp_path / 'data' / 'recordings',
         log_folder=tmp_path / 'data' / 'logs',
         ror_clients=[make_config()],
     )
-    assert (tmp_path / 'data' / 'recordings').is_dir()
-    assert (tmp_path / 'data' / 'logs').is_dir()
+    assert config.truck_blacklist == tmp_path / 'missing.json'
+    assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize(('filename', 'reason'), [
-    ('missing.json', 'File not found'),
-    ('folder.json', 'must be a file'),
-    ('trucks.txt', 'must be a json file'),
-])
-def test_truck_blacklist_is_refused(
-    tmp_path: Path,
-    filename: str,
-    reason: str
-) -> None:
-    (tmp_path / 'folder.json').mkdir()
-    (tmp_path / 'trucks.txt').write_text('[]')
-    with pytest.raises(ValidationError, match=reason):
+def test_truck_blacklist_must_be_a_json_file() -> None:
+    with pytest.raises(ValidationError, match='must be a json file'):
         Config(
-            truck_blacklist=tmp_path / filename,
-            recordings_folder=tmp_path,
-            log_folder=tmp_path,
+            truck_blacklist=Path('trucks.txt'),
             ror_clients=[make_config()],
         )
 

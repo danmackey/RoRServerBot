@@ -1,30 +1,22 @@
+import re
 import struct
-from ipaddress import IPv4Address
 from pathlib import Path
-from typing import Annotated, Any, Self
+from typing import Annotated, Self
 
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
+    ConfigDict,
     Field,
     field_validator,
     model_validator,
+    SecretStr,
 )
-from pydantic_extra_types.color import Color
 
 from ror_server_bot.logging import ConsoleStyle, LogLevel
 
-
-def color_to_hex(color: str | Color) -> str:
-    """Convert a color name to a hex string.
-
-    :param color: The color to convert.
-    :return: The hex string.
-    """
-    return '#' + ''.join([
-        format(v, '02x').upper()
-        for v in Color(color).as_rgb_tuple()
-    ])
+from .environment import get_client_env_prefix
 
 
 def check_float32(value: float) -> float:
@@ -49,39 +41,56 @@ Float32 = Annotated[
 """A finite number that fits a 32-bit float, as RoRnet sends them."""
 
 
-class ServerConfig(BaseModel):
+Secret = Annotated[
+    SecretStr,
+    # A key without a value is None in YAML.
+    BeforeValidator(lambda v: '' if v is None else v)
+]
+"""Text that a printed config doesn't show."""
+
+
+class ConfigModel(BaseModel):
+    """The base of every config model."""
+
+    # A validation error would otherwise show a rejected secret. Pydantic
+    # uses the setting of the outermost model, so every model needs it.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+
+class ServerConfig(ConfigModel):
     host: str = ''
-    port: int = Field(12000, ge=12000, le=12999)
-    password: str = ''
+    """The hostname or IPv4 address of the server."""
+
+    port: int = Field(12000, ge=1, le=65535)
+
+    password: Secret = SecretStr('')
 
     @field_validator('host', mode='after')
     @classmethod
-    def _check_ipv4(cls, v: str) -> str:
-        if v == 'localhost':
-            return v
+    def _check_host(cls, v: str) -> str:
+        if not re.fullmatch(r'[\w.-]+', v):
+            raise ValueError(
+                'Expected a hostname or an IPv4 address, without a port or '
+                '"http://"'
+            )
 
         try:
-            IPv4Address(v)
-        except ValueError as e:
-            raise ValueError(f'Expected {v} to be an IPv4 address') from e
+            # Resolving the name does this too, and the error that it raises
+            # isn't an OSError like those of other failed connections.
+            v.encode('idna')
+        except UnicodeError:
+            raise ValueError('Not a valid hostname') from None
 
         return v
 
-    @field_validator('password', mode='before')
-    @classmethod
-    def _set_empty_password(cls, v: Any) -> Any:
-        if v is None:
-            return ''
-        return v
 
-
-class UserConfig(BaseModel):
+class UserConfig(ConfigModel):
     name: str = 'RoR Server Bot'
-    token: str = ''
+    token: Secret = SecretStr('')
     language: str = 'en_US'
 
 
-class Announcements(BaseModel):
+class Announcements(ConfigModel):
     delay: int = 300
     """Delay between announcements in seconds."""
 
@@ -89,19 +98,21 @@ class Announcements(BaseModel):
 
     messages: list[str] = Field(default_factory=list)
 
-    color: str = Field(default='yellow', validate_default=True)
-    """The color to use for the announcements. Can be a hex string
-    or a color name. If a color name is used, it will be converted
-    to a hex string."""
+    color: str = '#FFFF00'
+    """The color to use for the announcements, as `#RGB` or `#RRGGBB`. The
+    model stores it as `#RRGGBB`."""
 
-    @field_validator('color', mode='before')
+    @field_validator('color', mode='after')
     @classmethod
-    def _check_color(cls, v: Any) -> Any:
-        # we do this because Color does not
-        # always output 6 digit hex strings
-        if isinstance(v, str | Color):
-            return color_to_hex(v)
-        return v
+    def _check_color(cls, v: str) -> str:
+        if not re.fullmatch('#([0-9a-fA-F]{3}){1,2}', v):
+            raise ValueError(
+                "Expected a hex color such as '#FFFF00', not a color name"
+            )
+        digits = v[1:].upper()
+        if len(digits) == 3:
+            digits = ''.join(digit * 2 for digit in digits)
+        return f'#{digits}'
 
     @model_validator(mode='after')
     def _set_disabled(self) -> Self:
@@ -119,7 +130,7 @@ class Announcements(BaseModel):
         return self.messages[idx]
 
 
-class RoRClientConfig(BaseModel):
+class RoRClientConfig(ConfigModel):
     id: str
 
     enabled: bool
@@ -173,16 +184,20 @@ class RoRClientConfig(BaseModel):
         return v
 
 
-class Config(BaseModel):
-    """Represents a configuration used to build RoR server bots"""
+class Config(ConfigModel):
+    """Represents a configuration used to build RoR server bots
 
-    truck_blacklist: Path = Field(default=Path.cwd() / 'truck_blacklist.json')
+    `parse_file` makes the paths absolute, starting at the config file's
+    folder. Validation doesn't touch the disk.
+    """
+
+    truck_blacklist: Path = Path('truck_blacklist.json')
     """Path to a json file containing a list of truck names to blacklist."""
 
-    recordings_folder: Path = Field(default=Path.cwd() / 'recordings')
+    recordings_folder: Path = Path('recordings')
     """Path to the folder where recordings are stored."""
 
-    log_folder: Path = Field(default=Path.cwd() / 'logs')
+    log_folder: Path = Path('logs')
     """Path to the folder where logs are stored."""
 
     console_log_level: LogLevel = 'INFO'
@@ -212,7 +227,7 @@ class Config(BaseModel):
     log_file_backup_count: int = Field(5, ge=1)
     """The number of old log files to keep."""
 
-    discord_client_token: str = ''
+    discord_client_token: Secret = SecretStr('')
     """The token to use for the discord client."""
 
     ror_clients: list[RoRClientConfig] = Field(min_length=1)
@@ -220,18 +235,28 @@ class Config(BaseModel):
     @field_validator('truck_blacklist', mode='after')
     @classmethod
     def _check_truck_blacklist(cls, v: Path) -> Path:
-        if not v.exists():
-            raise ValueError(f'File not found: {v}')
-        if not v.is_file():
-            raise ValueError(f'Path must be a file: {v}')
         if not v.suffix == '.json':
-            raise ValueError(f'File must be a json file: {v}')
+            raise ValueError('File must be a json file')
         return v
 
-    @field_validator('recordings_folder', 'log_folder', mode='after')
+    @field_validator('ror_clients', mode='after')
     @classmethod
-    def _make_folder(cls, v: Path) -> Path:
-        v.mkdir(parents=True, exist_ok=True)
+    def _check_client_ids(
+        cls,
+        v: list[RoRClientConfig]
+    ) -> list[RoRClientConfig]:
+        # Clients that share variables would send one server's password to
+        # the other server.
+        ids: dict[str, str] = {}
+        for client in v:
+            prefix = get_client_env_prefix(client.id)
+            if prefix in ids:
+                raise ValueError(
+                    f'The client ids {ids[prefix]!r} and {client.id!r} are '
+                    f'too similar: the environment variables of both start '
+                    f'with {prefix}'
+                )
+            ids[prefix] = client.id
         return v
 
     def get_channel_id_by_client_id(self, id: str) -> int | None:
