@@ -73,7 +73,7 @@ Open decisions are issues with the `type: decision` label.
 | Events | pyee, behind a thin typed facade | It's a small step, and the facade makes a later switch cheap |
 | Reconnecting | The bot gives up after `reconnection_tries` failures in a row. `0` means it retries forever | It keeps the legacy behavior and covers both cases |
 | Secrets | Environment variables, then a `.env` file beside the config | The config file can be shared without them |
-| Compressed logs | Dropped | Rotation already limits the size |
+| Compressed logs | Dropped | Rotation already limits the size, with `log_file_max_bytes` and `log_file_backup_count` |
 | Recording | Staff can record any player's vehicle or character | It goes beyond the legacy bot, by choice |
 | Playbacks after a reconnect | They stay stopped until staff restart them | Nothing appears on the server without someone asking for it |
 | Discord relay | Set per game server with `discord_relay`: `all` (default) relays every message, and `command` relays only `/msg` and `!msg` | Channels differ in how they're used |
