@@ -1,201 +1,16 @@
 import asyncio
-import errno
-import logging
 import math
 import struct
-from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
 from ror_server_bot import RORNET_MAX_PAYLOAD_LENGTH
-from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
-from ror_server_bot.ror_bot import dispatcher, RoRClient
+from ror_server_bot.ror_bot import dispatcher
 from ror_server_bot.ror_bot.enums import AuthStatus, Color, MessageType
-from ror_server_bot.ror_bot.models import (
-    CharacterPositionStreamData,
-    UserInfo,
-    Vector3,
-)
-from ror_server_bot.ror_bot.ror_connection import ConnectionRejectedError
+from ror_server_bot.ror_bot.models import CharacterPositionStreamData, Vector3
 from tests.integration.fake_server import connected, FakeRoRServer, Frame
-
-
-def get_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """Get what the bot logged at `ERROR`"""
-    return [
-        record.message for record in caplog.records
-        if record.levelno == logging.ERROR
-    ]
-
-
-def make_client(
-    server: FakeRoRServer,
-    tries: int = 2,
-    prefix: str = '>',
-    **fields: Any
-) -> RoRClient:
-    """A client for the fake server that has not connected"""
-    return RoRClient(RoRClientConfig(
-        id='test',
-        enabled=True,
-        # Skips validation, which rejects ephemeral ports until #54.
-        server=ServerConfig.model_construct(
-            host=server.host,
-            port=server.port,
-        ),
-        user=UserConfig(),
-        discord_channel_id=0,
-        command_prefix=prefix,
-        reconnection_interval=0,
-        reconnection_tries=tries,
-        **fields,
-    ))
-
-
-def make_player(
-    username: str = 'player',
-    auth: AuthStatus = AuthStatus.NONE
-) -> UserInfo:
-    """A player with user id 8"""
-    return UserInfo(
-        unique_id=8,
-        auth_status=auth,
-        username=username,
-        user_token='',
-        server_password='',
-        language='en-US',
-        client_name='RoR',
-        client_version='2022.12',
-        client_guid='',
-        session_type='normal',
-        session_options='',
-    )
-
-
-async def test_retry_after_refused_connection(
-    stopped_server: FakeRoRServer,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture
-) -> None:
-    client = make_client(stopped_server)
-
-    open_connection = asyncio.open_connection
-    refusals = 0
-
-    async def start_server_after_refusal(*args: Any, **kwargs: Any) -> Any:
-        nonlocal refusals
-        try:
-            return await open_connection(*args, **kwargs)
-        except ConnectionRefusedError:
-            refusals += 1
-            await stopped_server.start()
-            raise
-
-    monkeypatch.setattr(asyncio, 'open_connection', start_server_after_refusal)
-
-    async with connected(client):
-        assert client.server.is_connected
-        assert refusals == 1
-    assert get_errors(caplog) == []
-
-
-@pytest.mark.parametrize('tries', [1, 3])
-async def test_gives_up_after_every_try(
-    stopped_server: FakeRoRServer,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    tries: int
-) -> None:
-    open_connection = AsyncMock(wraps=asyncio.open_connection)
-    monkeypatch.setattr(asyncio, 'open_connection', open_connection)
-    sleep = AsyncMock()
-    monkeypatch.setattr(asyncio, 'sleep', sleep)
-
-    client = make_client(stopped_server, tries)
-    with pytest.raises(ConnectionError, match=f'after {tries} attempts') as e:
-        await client.__aenter__()
-
-    assert open_connection.await_count == tries
-    # It doesn't wait after the last try.
-    assert sleep.await_count == tries - 1
-    assert isinstance(e.value.__cause__, ConnectionRefusedError)
-    (error,) = get_errors(caplog)
-    assert error == (
-        f'Could not connect to {client.server.address} '
-        f'after {tries} attempts: {e.value.__cause__!a}'
-    )
-
-
-@pytest.mark.parametrize('error', [
-    TimeoutError(),
-    OSError(errno.ENETUNREACH, 'Network is unreachable'),
-])
-async def test_retry_after_connect_error(
-    server: FakeRoRServer,
-    monkeypatch: pytest.MonkeyPatch,
-    error: OSError
-) -> None:
-    streams = await asyncio.open_connection(server.host, server.port)
-    monkeypatch.setattr(
-        asyncio,
-        'open_connection',
-        AsyncMock(side_effect=[error, streams])
-    )
-
-    async with connected(make_client(server)) as client:
-        assert client.server.is_connected
-
-
-@pytest.mark.parametrize('request_type', [
-    MessageType.HELLO,
-    MessageType.USER_INFO,
-])
-@pytest.mark.parametrize('is_dropped', [True, False], ids=['drop', 'silence'])
-async def test_retry_after_failed_handshake(
-    server: FakeRoRServer,
-    monkeypatch: pytest.MonkeyPatch,
-    request_type: MessageType,
-    is_dropped: bool
-) -> None:
-    get_reply = server._get_reply
-    failures = 0
-
-    def fail_once(frame: Frame) -> Frame | None:
-        nonlocal failures
-        if frame.type != request_type or failures:
-            return get_reply(frame)
-        failures += 1
-        if is_dropped:
-            raise ConnectionError  # closes the connection
-        return None
-
-    monkeypatch.setattr(server, '_get_reply', fail_once)
-    client = make_client(server)
-    if not is_dropped:
-        client.server._handshake_timeout = 0.2
-
-    async with connected(client):
-        assert client.server.is_connected
-        assert failures == 1
-
-
-async def test_rejection_is_not_retried(
-    server: FakeRoRServer,
-    caplog: pytest.LogCaptureFixture
-) -> None:
-    server.hello_reply = Frame(MessageType.WRONG_VERSION)
-
-    with pytest.raises(ConnectionRejectedError, match='Wrong version'):
-        await make_client(server).__aenter__()
-
-    await server.receive(MessageType.HELLO)
-    with pytest.raises(TimeoutError):
-        async with asyncio.timeout(0.2):
-            await server.receive(MessageType.HELLO)
-
-    (error,) = get_errors(caplog)
-    assert error.endswith(': Wrong version')
+from tests.integration.helpers import ask, get_errors, make_client, make_player
 
 
 async def test_server_cannot_run_commands(server: FakeRoRServer) -> None:
@@ -308,7 +123,7 @@ async def test_refused_move_keeps_the_bot_in_place(
         # Long enough for heartbeats that follow the reply.
         end = asyncio.get_running_loop().time() + 0.5
         while asyncio.get_running_loop().time() < end:
-            frame = await server.receive(MessageType.STREAM_DATA)
+            frame = await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
             data = CharacterPositionStreamData.from_bytes(frame.payload)
             assert data.position == position
             assert data.rotation == pytest.approx(rotation)
@@ -583,12 +398,6 @@ async def start_countdown(server: FakeRoRServer) -> None:
     for expected in (b' started a 2 second countdown!', b'\t2'):
         reply = await server.receive(MessageType.CHAT)
         assert reply.payload.endswith(expected)
-
-
-async def ask(server: FakeRoRServer, uid: int, command: bytes) -> bytes:
-    """Send a command and get the next message from the bot"""
-    await server.send(Frame(MessageType.CHAT, command, uid))
-    return (await server.receive(MessageType.CHAT)).payload
 
 
 async def test_one_countdown_at_a_time(

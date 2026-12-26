@@ -160,9 +160,11 @@ class RoRClientConfig(ConfigModel):
     """The rotation that the bot starts with, in degrees."""
 
     reconnection_interval: int = 5
-    """Interval between reconnection attempts in seconds."""
-    reconnection_tries: int = 3
-    """Number of reconnection attempts before giving up."""
+    """The wait before the first new attempt, in seconds. It doubles after
+    each further failure."""
+    reconnection_tries: int = Field(10, ge=0)
+    """The number of failures in a row after which the bot gives up. With 0,
+    it never does."""
 
     @field_validator('command_prefix', mode='after')
     @classmethod

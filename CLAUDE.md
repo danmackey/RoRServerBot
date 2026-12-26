@@ -43,9 +43,9 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 ## Running the bot
 
 - `__main__.py` loads `config.yaml` from the current directory. That file is not tracked; copy `config.example.yaml` to create it. The schema is `ror_server_bot/config/models.py`, and a unit test keeps the sample in step with it, so update the sample when a field changes. The root `configuration-example.xml` belongs to the legacy bot.
-- Secrets come from environment variables, then a `.env` file beside the config, then the config itself. `config.example.yaml` documents the names. A new secret field uses the `Secret` type, and is added to `ror_server_bot/config/environment.py` and `_apply_secrets` in `parsers.py`. Config models derive from `ConfigModel`, which keeps rejected values out of validation errors.
+- Secrets come from environment variables, then a `.env` file beside the config, then the config itself. `config.example.yaml` documents the names. A new secret field uses the `Secret` type, and is added to `ror_server_bot/config/environment.py` and `_apply_secrets` in `parsers.py`. Config models derive from `ConfigModel`, which keeps rejected values out of validation errors. A validator's own message is still shown, so don't quote a value there that could hold a secret.
 - Loading a config only reads: no validator may touch the disk. `parse_file` resolves relative paths against the config file's folder, and `__main__.py` creates the folders. `truck_blacklist` defaults to `truck_blacklist.json`, but the tracked copy is `ror_server_bot/truck_blacklist.json`.
-- Running needs a reachable RoR server; the bot opens a raw TCP connection and does not reconnect after a drop.
+- Running needs a reachable RoR server; the bot opens a raw TCP connection. After a drop, `ClientSupervisor` in `ror_bot/supervisor.py` reconnects it.
 
 ## RoRnet protocol
 

@@ -223,6 +223,55 @@ async def test_sends_wait_for_each_other(
     assert writer.write.call_count == 2
 
 
+async def test_stalled_send_ends_connection(
+    reader: asyncio.StreamReader,
+    writer: Mock
+) -> None:
+    transport = RoRTransport(reader, writer, send_timeout=0.05)
+
+    async def drain() -> None:
+        # Like the real writer, which raises the reader's error first
+        if (error := reader.exception()) is not None:
+            raise error
+        await asyncio.Event().wait()
+
+    async def handle(_: Packet) -> None:
+        pytest.fail('Nothing was received')
+
+    writer.drain.side_effect = drain
+
+    async with asyncio.timeout(5):
+        results = await asyncio.gather(
+            transport.read_packets(handle),
+            transport.send(make_chat(b'1')),
+            transport.send(make_chat(b'2')),
+            return_exceptions=True
+        )
+
+    for result in results:
+        assert isinstance(result, ConnectionError)
+        assert str(result) == (
+            'Server did not read a message within 0.05 seconds'
+        )
+    # Only the first send had to wait.
+    assert writer.drain.await_count == 2
+    writer.transport.abort.assert_called_once_with()
+
+
+async def test_timeout_of_the_socket_keeps_its_error(
+    transport: RoRTransport,
+    writer: Mock
+) -> None:
+    writer.drain.side_effect = TimeoutError('mine')
+
+    with pytest.raises(TimeoutError, match='mine'):
+        await transport.send(make_chat(b'hello'))
+
+
+def test_default_send_timeout(transport: RoRTransport) -> None:
+    assert transport._send_timeout == 5
+
+
 @pytest.mark.parametrize('message_type', [
     MessageType.WELCOME,
     MessageType.USER_INFO,

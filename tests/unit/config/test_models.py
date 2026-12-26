@@ -48,6 +48,13 @@ def test_command_prefix_is_refused(prefix: str, reason: str) -> None:
         make_config(command_prefix=prefix)
 
 
+def test_reconnection_tries() -> None:
+    assert make_config().reconnection_tries == 10
+    assert make_config(reconnection_tries=0).reconnection_tries == 0
+    with pytest.raises(ValidationError, match='reconnection_tries'):
+        make_config(reconnection_tries=-1)
+
+
 def test_default_spawn() -> None:
     config = make_config()
     assert config.spawn_position == (0, 0, 0)

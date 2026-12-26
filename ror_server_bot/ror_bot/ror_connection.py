@@ -65,6 +65,9 @@ from .user_registry import UserNotFoundError, UserRegistry
 
 logger = logging.getLogger(__name__)
 
+LEAVE_TIMEOUT_SEC = 3.0
+"""The longest time to wait for the server when the bot leaves."""
+
 SERVER_UID = -1
 """The source of the server's own messages. It isn't a user, so don't look
 it up as one."""
@@ -81,6 +84,11 @@ def hash_secret(secret: str) -> str:
 
 class ConnectionRejectedError(ConnectionError):
     """Raised when the server refuses to let the client join."""
+
+
+class ServerFullError(ConnectionRejectedError):
+    """Raised when the server has no room for the client. Unlike the other
+    rejections, this one can end by itself."""
 
 
 class RoRConnection:
@@ -323,6 +331,12 @@ class RoRConnection:
         for listener in self._event_emitter._waiting:
             listener.cancel()
 
+        # A server that doesn't read would hold up both the send and the
+        # close, which waits until the write buffer is empty.
+        abort_timer = asyncio.get_running_loop().call_later(
+            LEAVE_TIMEOUT_SEC,
+            self._transport.abort
+        )
         try:
             with contextlib.suppress(OSError):
                 await self.send(
@@ -337,6 +351,7 @@ class RoRConnection:
                 with contextlib.suppress(OSError):
                     await self._transport.wait_closed()
             finally:
+                abort_timer.cancel()
                 # This comes last, because a cancellation at a later await
                 # would replace the errors that it raises.
                 try:
@@ -433,10 +448,15 @@ class RoRConnection:
         if reply is not None and not reply.done():
             reply.set_result(None)
 
-    def _reject(self, reason: str) -> None:
+    def _reject(
+        self,
+        reason: str,
+        error_type: type[ConnectionRejectedError] = ConnectionRejectedError
+    ) -> None:
         """Log that the server rejected the client, and fail the handshake.
 
         :param reason: The reason for the rejection.
+        :param error_type: The class of the error.
         :raises ConnectionRejectedError: If no handshake is waiting for a
         reply.
         """
@@ -444,7 +464,7 @@ class RoRConnection:
         # cancelled.
         logger.error('Rejected by %s: %s', self.address, reason)
 
-        error = ConnectionRejectedError(reason)
+        error = error_type(reason)
         pending = [
             reply for reply in self._pending_replies.values()
             if not reply.done()
@@ -593,7 +613,7 @@ class RoRConnection:
 
     @handles(MessageType.SERVER_FULL)
     async def _on_server_full(self, _: Packet) -> None:
-        self._reject('Server is full')
+        self._reject('Server is full', ServerFullError)
 
     @handles(MessageType.WRONG_PASSWORD)
     async def _on_wrong_password(self, _: Packet) -> None:
@@ -984,8 +1004,12 @@ class RoRConnection:
         :param stream: The stream being registered.
         :return: The stream id of the stream.
         """
+        # Another stream can be registered while this one is being sent.
+        stream_id = self._stream_id
+        self._stream_id += 1
+
         stream.origin_source_id = self.unique_id
-        stream.origin_stream_id = self._stream_id
+        stream.origin_stream_id = stream_id
 
         if isinstance(stream, ActorStreamRegister):
             stream.timestamp = -1
@@ -993,13 +1017,12 @@ class RoRConnection:
         await self.send(
             MessageType.STREAM_REGISTER,
             stream.pack(),
-            stream_id=stream.origin_stream_id
+            stream_id=stream_id
         )
 
         self.users[self.unique_id].add_stream(stream)
-        self._stream_id += 1
 
-        return stream.origin_stream_id
+        return stream_id
 
     async def unregister_stream(self, stream_id: int) -> None:
         """Unregisters a stream with the server as the client.
@@ -1033,11 +1056,20 @@ class RoRConnection:
     ) -> None:
         """Sends stream data to the server.
 
+        Positions and actor frames are discardable, as in the game: the
+        server can replace one that it still has to pass on with a newer one.
+
         :param sid: The stream id of the stream to send data to.
         :param stream_data: The stream data to send.
         """
+        is_discardable = isinstance(
+            stream_data,
+            CharacterPositionStreamData | ActorStreamData
+        )
         await self.send(
-            MessageType.STREAM_DATA,
+            MessageType.STREAM_DATA_DISCARDABLE
+            if is_discardable
+            else MessageType.STREAM_DATA,
             stream_data.pack(),
             stream_id=sid
         )

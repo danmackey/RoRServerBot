@@ -1,10 +1,12 @@
 import asyncio
+import signal
+import sys
 from pathlib import Path
 
 from ror_server_bot.logging import configure_logging
 
 from .config import parse_file
-from .ror_bot import RoRClient
+from .ror_bot import ClientSupervisor
 
 if __name__ == '__main__':
     config = parse_file(Path('config.yaml'))
@@ -19,11 +21,31 @@ if __name__ == '__main__':
     )
     config.recordings_folder.mkdir(parents=True, exist_ok=True)
 
-    clients = [RoRClient(client_cfg) for client_cfg in config.ror_clients]
+    supervisors = [ClientSupervisor(cfg) for cfg in config.ror_clients]
 
     async def main() -> None:
-        async with asyncio.TaskGroup() as tg:
-            for client in clients:
-                tg.create_task(client.start())
+        loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+        assert task is not None
 
-    asyncio.run(main())
+        # asyncio.run handles only Control+C. The loop's own signal handlers
+        # don't exist on Windows.
+        stop_signals = [signal.SIGTERM]
+        if sys.platform == 'win32':
+            stop_signals.append(signal.SIGBREAK)
+        for stop_signal in stop_signals:
+            signal.signal(
+                stop_signal,
+                lambda *_: loop.call_soon_threadsafe(task.cancel)
+            )
+
+        async with asyncio.TaskGroup() as tg:
+            for supervisor in supervisors:
+                tg.create_task(supervisor.run())
+
+    try:
+        asyncio.run(main())
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        sys.exit(0)
+    # Every supervisor gave up or was rejected.
+    sys.exit(1)

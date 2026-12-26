@@ -112,6 +112,20 @@ class FakeRoRServer:
         self._writer.write(data)
         await self._writer.drain()
 
+    def stop_reading(self) -> None:
+        """Leave what the bot sends unread, on its latest connection"""
+        self._get_transport().pause_reading()
+
+    def resume_reading(self) -> None:
+        """Read what the bot sends again, after `stop_reading`"""
+        self._get_transport().resume_reading()
+
+    def _get_transport(self) -> asyncio.Transport:
+        assert self._writer is not None, 'The bot has not connected'
+        transport = self._writer.transport
+        assert isinstance(transport, asyncio.Transport)
+        return transport
+
     async def receive(self, message_type: MessageType) -> Frame:
         """Wait for the next message of a type from the bot
 
@@ -158,7 +172,10 @@ class FakeRoRServer:
                 if message_type == MessageType.STREAM_REGISTER:
                     registrations.append(frame)
                 elif (
-                    message_type == MessageType.STREAM_DATA
+                    message_type in (
+                        MessageType.STREAM_DATA,
+                        MessageType.STREAM_DATA_DISCARDABLE,
+                    )
                     and not has_introduced_bot
                 ):
                     has_introduced_bot = True

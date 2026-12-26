@@ -21,6 +21,8 @@ The fake server is the `server` fixture, a `FakeRoRServer` from `tests/integrati
 - To change the bot's rights after it joins, set `bot_auth` and send `make_bot_info()`.
 - To refuse connections at first, use the `stopped_server` fixture and call `start()` later.
 
+To check reconnecting, run a `ClientSupervisor` with the `running()` helper in `tests/integration/ror_bot/test_supervisor.py`. A `RoRClient` makes only one attempt.
+
 Enter a `RoRConnection` or `RoRClient` through the `connected()` helper. It fails the test if the block takes longer than 15 seconds, so that a broken handshake or exit can't hang the run.
 
 If a test exposes a known defect, mark it `xfail(strict=True)` and name the task that fixes it. The fix then has to remove the marker.

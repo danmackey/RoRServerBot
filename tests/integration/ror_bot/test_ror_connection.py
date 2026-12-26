@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ror_server_bot import RORNET_MAX_PAYLOAD_LENGTH
+from ror_server_bot.ror_bot import ror_connection
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
     AuthStatus,
@@ -33,6 +34,7 @@ from ror_server_bot.ror_bot.models import (
     ActorStreamData,
     ActorStreamRegister,
     CharacterAttachStreamData,
+    CharacterDetachStreamData,
     CharacterPositionStreamData,
     Packet,
     stream_register_factory,
@@ -404,7 +406,6 @@ async def test_secrets_are_not_logged(
         auth_status=AuthStatus.NONE,
         username='player',
         user_token=player_token,
-        # The real server sends the other users' password hashes.
         server_password=password_hash,
         language='en-US',
         client_name='RoR',
@@ -574,7 +575,7 @@ async def test_heartbeat(server: FakeRoRServer) -> None:
 
     async with connected(connection):
         for _ in range(5):
-            frame = await server.receive(MessageType.STREAM_DATA)
+            frame = await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
             assert frame.source == BOT_UID
             assert frame.stream_id == connection.character_sid
             data = CharacterPositionStreamData.from_bytes(frame.payload)
@@ -607,7 +608,7 @@ async def test_bot_returns_to_the_spawn_when_it_reconnects(
     )
 
     async def receive() -> CharacterPositionStreamData:
-        frame = await server.receive(MessageType.STREAM_DATA)
+        frame = await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
         return CharacterPositionStreamData.from_bytes(frame.payload)
 
     moved = Vector3(x=1, y=2, z=3)
@@ -695,7 +696,7 @@ async def test_own_registrations_keep_position_and_rotation(
         # The first stream data makes the server send the registrations back.
         await connection.move_bot(position)
         await connection.rotate_bot(0.75)
-        await server.receive(MessageType.STREAM_DATA)
+        await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
         await expect_chat(server, chats)
 
         assert connection.character.position == position
@@ -717,6 +718,35 @@ async def test_leaving_sends_user_leave(
 
     leave = await server.receive(MessageType.USER_LEAVE)
     assert leave.source == BOT_UID
+
+
+@pytest.mark.parametrize('is_buffer_full', [True, False])
+async def test_leaving_a_server_that_stopped_reading(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    is_buffer_full: bool
+) -> None:
+    monkeypatch.setattr(ror_connection, 'LEAVE_TIMEOUT_SEC', 0.2)
+    loop = asyncio.get_running_loop()
+
+    async with connected(connection):
+        server.stop_reading()
+        transport = connection._transport._writer.transport
+        if not is_buffer_full:
+            # The send returns at once, and only the close has to wait.
+            transport.set_write_buffer_limits(high=2 ** 30)
+        # The sockets buffer some of it too, so write until they are full.
+        while transport.get_write_buffer_size() < 2 ** 20:
+            transport.write(bytes(2 ** 20))
+            await asyncio.sleep(0.01)
+        start = loop.time()
+
+    # The send alone would wait for 5 seconds.
+    assert loop.time() - start < 2
+    assert not bot_tasks()
+    assert not connection.is_connected
 
 
 async def test_leaving_stops_every_task(
@@ -760,6 +790,43 @@ async def test_dropped_connection_is_cleaned_up(
     assert error == (
         f'Connection to {connection.address} ended: '
         f'{exc_info.value.exceptions[0]!a}'
+    )
+
+
+async def test_server_that_stops_reading_ends_connection(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    # The emitter only logs a listener's error.
+    async def on_chat(_: ChatEvent) -> None:
+        while True:
+            await connection.send_chat('a' * RORNET_MAX_PAYLOAD_LENGTH)
+
+    connection.on(ChatEvent, on_chat)
+    reason = 'Server did not read a message within 0.2 seconds'
+    loop = asyncio.get_running_loop()
+
+    with pytest.RaisesGroup(pytest.RaisesExc(ConnectionError, match=reason)):
+        async with connected(connection):
+            connection._transport._send_timeout = 0.2
+            # Each message starts a listener, so that sends have to queue.
+            for _ in range(3):
+                await server.send(
+                    Frame(MessageType.CHAT, b'hello', PLAYER_UID)
+                )
+            server.stop_reading()
+            # Without this, a bot that waits for the server would hang the run.
+            resume = loop.call_later(3, server.resume_reading)
+            await asyncio.sleep(5)
+
+    assert loop.time() < resume.when()
+    resume.cancel()
+    assert not bot_tasks()
+    assert not connection.is_connected
+    assert get_errors(caplog)[-1] == (
+        f'Connection to {connection.address} ended: '
+        f"ConnectionError('{reason}')"
     )
 
 
@@ -1745,7 +1812,7 @@ async def test_server_sends_the_bot_its_own_user_info(
         server.bot_auth = AuthStatus.MOD
         # The first stream data makes the server send it.
         await connection.move_bot(Vector3(x=1))
-        await server.receive(MessageType.STREAM_DATA)
+        await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
         await expect_chat(server, chats)
 
         assert connection.auth_status is AuthStatus.MOD
@@ -1755,15 +1822,21 @@ async def test_sent_frames(
     server: FakeRoRServer,
     connection: RoRConnection
 ) -> None:
-    data = CharacterPositionStreamData.from_bytes(
-        struct.pack('<i3fff10s', 1, 1.5, 2.5, 3.5, 0.75, 0.0, b'Walk')
-    )
+    walk = struct.pack('<i3fff10s', 1, 1.5, 2.5, 3.5, 0.75, 0.0, b'Walk')
+    truck = pack_truck(40)
+    attach = make_attach(PLAYER_UID, 12).payload
 
     async with connected(connection):
         await connection.send_chat('hi')
         await connection.send_private_chat(PLAYER_UID, 'hi')
         await connection.send_game_cmd('cmd')
-        await connection.send_stream_data(CHARACTER_SID, data)
+        for data in (
+            CharacterPositionStreamData.from_bytes(walk),
+            ActorStreamData.from_bytes(truck),
+            CharacterAttachStreamData.from_bytes(attach),
+            CharacterDetachStreamData.from_bytes(DETACH.payload),
+        ):
+            await connection.send_stream_data(CHARACTER_SID, data)
         await connection.unregister_stream(CHARACTER_SID)
 
         for frame in (
@@ -1776,7 +1849,10 @@ async def test_sent_frames(
                 10
             ),
             Frame(MessageType.GAME_CMD, b'cmd', BOT_UID, 0),
-            Frame(MessageType.STREAM_DATA, data.pack(), BOT_UID, 11),
+            Frame(MessageType.STREAM_DATA_DISCARDABLE, walk, BOT_UID, 11),
+            Frame(MessageType.STREAM_DATA_DISCARDABLE, truck, BOT_UID, 11),
+            Frame(MessageType.STREAM_DATA, attach, BOT_UID, 11),
+            Frame(MessageType.STREAM_DATA, DETACH.payload, BOT_UID, 11),
             Frame(MessageType.STREAM_UNREGISTER, b'', BOT_UID, 11),
         ):
             assert await server.receive(MessageType(frame.type)) == frame
