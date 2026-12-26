@@ -138,14 +138,18 @@ class ClientSupervisor:
         """Stay connected to the server. This returns when the bot gives up
         or the server rejects it for good. To disconnect, cancel it.
 
-        :raises Exception: If something other than the connection failed.
+        It also returns after an unexpected error, which it logs, so that the
+        clients of other servers keep running.
         """
         reason: str | None = None
         try:
             reason = await self._run()
         except Exception as exc:
             reason = repr(exc)
-            raise
+            logger.exception(
+                'The client of %s stopped after an unexpected error',
+                self.client.server.address
+            )
         finally:
             self._set_state(SupervisorState.STOPPED, reason)
 

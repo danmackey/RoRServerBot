@@ -424,9 +424,10 @@ async def test_cancel_while_waiting(stopped_server: FakeRoRServer) -> None:
     assert run.states == [CONNECTING, RECONNECTING, STOPPED]
 
 
-async def test_bug_is_raised(
+async def test_bug_stops_only_its_own_client(
     server: FakeRoRServer,
-    monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture
 ) -> None:
     async with running(server) as run:
         monkeypatch.setattr(
@@ -434,11 +435,18 @@ async def test_bug_is_raised(
             '_frame_step_loop',
             AsyncMock(side_effect=KeyError('bug'), __name__='loop')
         )
-        with pytest.raises(ExceptionGroup) as exc_info:
-            await run.wait_stopped()
+        # An error would end the task group that all supervisors share.
+        await run.wait_stopped()
 
-    assert exc_info.group_contains(KeyError)
     assert run.states[-1] is STOPPED
+    assert "KeyError('bug')" in (run.events[-1].reason or '')
+    (record,) = (
+        record for record in caplog.records
+        if 'unexpected error' in record.message
+    )
+    assert run.client.server.address in record.message
+    assert record.exc_info is not None
+    assert isinstance(record.exc_info[1], ExceptionGroup)
 
 
 async def test_listener_error_does_not_stop_the_client(

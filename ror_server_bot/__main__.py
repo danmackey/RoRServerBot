@@ -1,4 +1,5 @@
 import asyncio
+import signal
 import sys
 from pathlib import Path
 
@@ -22,10 +23,28 @@ if __name__ == '__main__':
     supervisors = [ClientSupervisor(cfg) for cfg in config.ror_clients]
 
     async def main() -> None:
+        loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+        assert task is not None
+
+        # asyncio.run handles only Control+C. The loop's own signal handlers
+        # don't exist on Windows.
+        stop_signals = [signal.SIGTERM]
+        if sys.platform == 'win32':
+            stop_signals.append(signal.SIGBREAK)
+        for stop_signal in stop_signals:
+            signal.signal(
+                stop_signal,
+                lambda *_: loop.call_soon_threadsafe(task.cancel)
+            )
+
         async with asyncio.TaskGroup() as tg:
             for supervisor in supervisors:
                 tg.create_task(supervisor.run())
 
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        sys.exit(0)
     # Every supervisor gave up or was rejected.
     sys.exit(1)

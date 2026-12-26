@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ror_server_bot import RORNET_MAX_PAYLOAD_LENGTH
+from ror_server_bot.ror_bot import ror_connection
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
     AuthStatus,
@@ -717,6 +718,35 @@ async def test_leaving_sends_user_leave(
 
     leave = await server.receive(MessageType.USER_LEAVE)
     assert leave.source == BOT_UID
+
+
+@pytest.mark.parametrize('is_buffer_full', [True, False])
+async def test_leaving_a_server_that_stopped_reading(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    is_buffer_full: bool
+) -> None:
+    monkeypatch.setattr(ror_connection, 'LEAVE_TIMEOUT_SEC', 0.2)
+    loop = asyncio.get_running_loop()
+
+    async with connected(connection):
+        server.stop_reading()
+        transport = connection._transport._writer.transport
+        if not is_buffer_full:
+            # The send returns at once, and only the close has to wait.
+            transport.set_write_buffer_limits(high=2 ** 30)
+        # The sockets buffer some of it too, so write until they are full.
+        while transport.get_write_buffer_size() < 2 ** 20:
+            transport.write(bytes(2 ** 20))
+            await asyncio.sleep(0.01)
+        start = loop.time()
+
+    # The send alone would wait for 5 seconds.
+    assert loop.time() - start < 2
+    assert not bot_tasks()
+    assert not connection.is_connected
 
 
 async def test_leaving_stops_every_task(
