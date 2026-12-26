@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ror_server_bot.config import (
     Announcements,
@@ -53,6 +53,38 @@ def test_reconnection_tries() -> None:
     assert make_config(reconnection_tries=0).reconnection_tries == 0
     with pytest.raises(ValidationError, match='reconnection_tries'):
         make_config(reconnection_tries=-1)
+
+
+def test_reconnection_interval() -> None:
+    assert make_config().reconnection_interval == 5
+    assert make_config(reconnection_interval=0).reconnection_interval == 0
+    with pytest.raises(ValidationError, match='reconnection_interval'):
+        make_config(reconnection_interval=-1)
+
+
+def test_announcement_delay_is_accepted() -> None:
+    assert Announcements(delay=1).delay == 1
+
+
+@pytest.mark.parametrize('delay', [0, -1])
+def test_announcement_delay_is_refused(delay: int) -> None:
+    with pytest.raises(ValidationError, match='delay'):
+        Announcements(delay=delay)
+
+
+@pytest.mark.parametrize('model', [
+    Announcements,
+    Config,
+    RoRClientConfig,
+    ServerConfig,
+    UserConfig,
+])
+def test_unknown_key_is_refused(model: type[BaseModel]) -> None:
+    with pytest.raises(
+        ValidationError,
+        match='unknown_key\n  Extra inputs are not permitted'
+    ):
+        model.model_validate({'unknown_key': 1})
 
 
 def test_default_spawn() -> None:
