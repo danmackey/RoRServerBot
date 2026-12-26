@@ -60,7 +60,7 @@ Open decisions are issues with the `type: decision` label.
 | Command prefix | `-` by default, configurable per client | The legacy bot uses `-`. The rewrite's first prefix, `>`, is also a common quoting character |
 | Legacy chat commands | Ported, except `-say`, `-give`, and `-r` | Those three only reply that the command is disabled |
 | The server's `!` commands | Not listed by the bot's `help`. A few get a "Wrong prefix" hint if a player uses the bot's prefix | The server lists its own with `!help`, and the commands of server scripts differ from server to server |
-| Config formats | YAML and JSON. XML is dropped, with no converter | The rewrite's XML parser expects a layout that no file uses |
+| Config formats | YAML and JSON. XML is dropped, with no converter | The rewrite's XML parser expected a layout that no file used |
 | Legacy recordings | Not supported, with no converter | They're pickle files. Unpickling a file chosen from chat can run arbitrary code |
 | Discord commands | Each works as a slash command and as a legacy `!command`, defined once with `@commands.hybrid_command` | The two forms can't drift apart |
 | Vehicle ban file | A flat JSON list of truck filenames, matched without regard to case, under the `truck_blacklist` config name | It's the shape of the tracked file. A list of objects is only needed to store a reason per entry |
@@ -74,7 +74,7 @@ Open decisions are issues with the `type: decision` label.
 | Connection objects | A reconnect resets the `RoRConnection` instead of building a new one | Listeners and statistics carry over |
 | Rejections | `SERVER_FULL` is retried, after at least a minute. The other rejections stop the client. A kick is retried, because the server sends it like any other disconnect | Only a full server changes by itself |
 | Secrets | Environment variables, then a `.env` file beside the config | The config file can be shared without them |
-| Compressed logs | Dropped | Rotation already limits the size |
+| Compressed logs | Dropped | Rotation already limits the size, with `log_file_max_bytes` and `log_file_backup_count` |
 | Recording | Staff can record any player's vehicle or character | It goes beyond the legacy bot, by choice |
 | Playbacks after a reconnect | They stay stopped until staff restart them | Nothing appears on the server without someone asking for it |
 | Discord relay | Set per game server with `discord_relay`: `all` (default) relays every message, and `command` relays only `/msg` and `!msg` | Channels differ in how they're used |

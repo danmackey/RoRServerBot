@@ -314,6 +314,34 @@ async def test_kickme(
         assert await ask(server, 8, b'>kickme') == expected
 
 
+@pytest.mark.parametrize(('before', 'after'), [
+    pytest.param(AuthStatus.NONE, AuthStatus.MOD, id='gained'),
+    pytest.param(AuthStatus.MOD, AuthStatus.NONE, id='lost'),
+])
+async def test_replies_follow_the_bots_rights(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
+    before: AuthStatus,
+    after: AuthStatus
+) -> None:
+    monkeypatch.setattr(dispatcher, 'DEFAULT_COOLDOWN_SEC', 0)
+    server.bot_auth = before
+
+    async with connected(make_client(server)):
+        await server.send(
+            Frame(MessageType.USER_INFO, make_player().pack(), 8)
+        )
+        for auth in (before, after):
+            server.bot_auth = auth
+            await server.send(server.make_bot_info())
+
+            error = await ask(server, 8, b'>ping 1')
+            kick = await ask(server, 8, b'>kickme')
+            is_staff = auth is AuthStatus.MOD
+            assert error.startswith(b'!say 8 ') is is_staff
+            assert kick.startswith(b'!kick 8 ') is is_staff
+
+
 async def test_cooldown_ends_when_the_player_leaves(
     server: FakeRoRServer,
     monkeypatch: pytest.MonkeyPatch
