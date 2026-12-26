@@ -41,26 +41,36 @@ def test_sample_config_matches_schema(monkeypatch: pytest.MonkeyPatch) -> None:
     assert sample_keys == _key_paths(config.model_dump())
 
 
-@pytest.mark.parametrize('suffix', ['.yaml', '.json'])
+@pytest.mark.parametrize('suffix', ['.yaml', '.yml', '.json'])
 def test_config_is_read_as_utf_8(tmp_path: Path, suffix: str) -> None:
     (tmp_path / 'blacklist.json').write_text('[]')
+    config = {
+        'truck_blacklist': str(tmp_path / 'blacklist.json'),
+        'recordings_folder': str(tmp_path / 'recordings'),
+        'log_folder': str(tmp_path / 'logs'),
+        'ror_clients': [{
+            'id': 'test',
+            'enabled': True,
+            'server': {'host': '127.0.0.1'},
+            'user': {},
+            'discord_channel_id': 0,
+            'command_prefix': '§',
+        }],
+    }
+    # Neither text is valid in the other format: YAML doesn't allow tabs here.
+    if suffix == '.json':
+        text = json.dumps(config, ensure_ascii=False, indent='\t')
+    else:
+        text = yaml.safe_dump(config, allow_unicode=True)
     file = tmp_path / f'config{suffix}'
-    # JSON is also valid YAML.
-    file.write_text(
-        json.dumps({
-            'truck_blacklist': str(tmp_path / 'blacklist.json'),
-            'recordings_folder': str(tmp_path / 'recordings'),
-            'log_folder': str(tmp_path / 'logs'),
-            'ror_clients': [{
-                'id': 'test',
-                'enabled': True,
-                'server': {'host': '127.0.0.1'},
-                'user': {},
-                'discord_channel_id': 0,
-                'command_prefix': '§',
-            }],
-        }, ensure_ascii=False),
-        encoding='utf-8'
-    )
+    file.write_text(text, encoding='utf-8')
 
     assert parse_file(file).ror_clients[0].command_prefix == '§'
+
+
+def test_unsupported_suffix_names_the_supported_ones() -> None:
+    with pytest.raises(
+        ValueError,
+        match=r"'\.xml'.*\.yaml, \.yml or \.json"
+    ):
+        parse_file(Path('config.xml'))
