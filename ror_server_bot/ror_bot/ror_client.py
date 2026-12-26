@@ -6,7 +6,7 @@ from types import TracebackType
 from typing import Self
 
 from ror_server_bot import __version__
-from ror_server_bot.config import RoRClientConfig
+from ror_server_bot.config import Announcements, RoRClientConfig
 
 from .chat import cut_text, split_chat_message
 from .commands import (
@@ -99,24 +99,12 @@ class RecordingCommand(StrEnum):
 class AnnouncementsHandler:
     """Picks the next announcement each time the delay is over."""
 
-    def __init__(
-        self,
-        delay: int,
-        enabled: bool,
-        messages: list[str],
-        color: str
-    ) -> None:
+    def __init__(self, announcements: Announcements) -> None:
         """Create a new AnnouncementsHandler.
 
-        :param delay: The delay between announcements in seconds.
-        :param enabled: Whether announcements are enabled.
-        :param messages: The messages to announce.
-        :param color: The color to use for the announcements.
+        :param announcements: The announcements to make.
         """
-        self._delay = delay
-        self._enabled = enabled
-        self._messages = messages
-        self._color = color
+        self._announcements = announcements
         self._time: float = 0
         self._idx: int = 0
 
@@ -134,26 +122,21 @@ class AnnouncementsHandler:
         :param delta: The time since the last frame step.
         :return: The announcement if one is ready, otherwise None.
         """
-        if not self._enabled:
+        if not self._announcements.enabled:
             return None
 
         self._time += delta
 
-        if self._time >= self._delay:
-            self._time = 0
-
-            message = self._messages[self._idx]
-
-            is_last_idx = self._idx == len(self._messages) - 1
-
-            if is_last_idx:
-                self._idx = 0
-            else:
-                self._idx += 1
-
-            return f'{self._color}ANNOUNCEMENT: {message}'
-        else:
+        if self._time < self._announcements.delay:
             return None
+
+        self._time = 0
+
+        messages = self._announcements.messages
+        message = messages[self._idx]
+        self._idx = (self._idx + 1) % len(messages)
+
+        return f'{self._announcements.color}ANNOUNCEMENT: {message}'
 
 
 class RoRClient:
@@ -178,10 +161,7 @@ class RoRClient:
         self.stream_recorder = StreamRecorder(self.server)
 
         self._announcements_handler = AnnouncementsHandler(
-            delay=client_config.announcements.delay,
-            enabled=client_config.announcements.enabled,
-            messages=client_config.announcements.messages,
-            color=client_config.announcements.color,
+            client_config.announcements
         )
 
         self._command_prefix = client_config.command_prefix

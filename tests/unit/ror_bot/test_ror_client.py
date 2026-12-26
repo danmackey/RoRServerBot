@@ -6,7 +6,12 @@ from unittest.mock import AsyncMock, call, Mock
 import pytest
 
 from ror_server_bot import __version__, RORNET_MAX_PAYLOAD_LENGTH
-from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
+from ror_server_bot.config import (
+    Announcements,
+    RoRClientConfig,
+    ServerConfig,
+    UserConfig,
+)
 from ror_server_bot.ror_bot import dispatcher, RoRClient, stream_recorder
 from ror_server_bot.ror_bot.chat import cut_text
 from ror_server_bot.ror_bot.enums import (
@@ -675,15 +680,47 @@ async def test_recordings(client: RoRClient, tmp_path: Path) -> None:
     ]
 
 
+def test_announcements_rotate() -> None:
+    handler = AnnouncementsHandler(Announcements(
+        delay=2,
+        enabled=True,
+        messages=['one', 'two', 'three'],
+        color=Color.CYAN,
+    ))
+
+    assert [handler.try_next(1) for _ in range(8)] == [
+        None,
+        f'{Color.CYAN}ANNOUNCEMENT: one',
+        None,
+        f'{Color.CYAN}ANNOUNCEMENT: two',
+        None,
+        f'{Color.CYAN}ANNOUNCEMENT: three',
+        None,
+        f'{Color.CYAN}ANNOUNCEMENT: one',
+    ]
+
+
+@pytest.mark.parametrize('announcements', [
+    Announcements(delay=1, enabled=False, messages=['one']),
+    Announcements(delay=1, enabled=True, messages=[]),
+], ids=['disabled', 'empty'])
+def test_no_announcements(announcements: Announcements) -> None:
+    handler = AnnouncementsHandler(announcements)
+
+    assert [handler.try_next(1) for _ in range(3)] == [None] * 3
+
+
 async def test_announcement_is_split(
     client: RoRClient,
     monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(client, '_announcements_handler', AnnouncementsHandler(
-        delay=1,
-        enabled=True,
-        messages=['x' * 79 + '\nsecond ' + 'y' * 99],
-        color=Color.YELLOW,
+        Announcements(
+            delay=1,
+            enabled=True,
+            messages=['x' * 79 + '\nsecond ' + 'y' * 99],
+            color=Color.YELLOW,
+        )
     ))
 
     await client._on_frame_step(FrameStepEvent(1))
