@@ -48,6 +48,7 @@ from ror_server_bot.ror_bot.ror_connection import (
     RoRConnection,
     SERVER_UID,
 )
+from ror_server_bot.ror_bot.ror_transport import RoRTransport
 from ror_server_bot.ror_bot.user import (
     MAX_STREAMS_PER_USER,
     Stream,
@@ -361,6 +362,39 @@ async def test_rejection_then_close_does_not_cancel_caller(
     await server.stop()
     # Give the reader time to notice that the connection closed.
     await asyncio.sleep(0.2)
+
+
+@pytest.mark.parametrize('request_type', [
+    MessageType.HELLO,
+    MessageType.USER_INFO,
+])
+async def test_rejection_right_after_reply_reaches_caller(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    request_type: MessageType,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    send = RoRTransport.send
+
+    # The handshake can't see that its reply is there while it still sends.
+    async def send_slowly(self: RoRTransport, packet: Packet) -> None:
+        await send(self, packet)
+        if packet.type == request_type:
+            await asyncio.sleep(60)
+
+    monkeypatch.setattr(RoRTransport, 'send', send_slowly)
+    server.follow_ups[request_type] = Frame(MessageType.BANNED)
+
+    # A lost rejection would end in the handshake's own timeout, which isn't
+    # a rejection.
+    with pytest.raises(ConnectionRejectedError, match='RoR Client is banned'):
+        await connection.__aenter__()
+
+    assert not connection.is_connected
+    assert get_errors(caplog) == [
+        f'Rejected by {connection.address}: RoR Client is banned'
+    ]
 
 
 async def test_rejection_after_handshake_ends_connection(
