@@ -768,7 +768,11 @@ async def test_server_that_stops_reading_ends_connection(
     with pytest.RaisesGroup(pytest.RaisesExc(ConnectionError, match=reason)):
         async with connected(connection):
             connection._transport._send_timeout = 0.2
-            await server.send(Frame(MessageType.CHAT, b'hello', PLAYER_UID))
+            # Each message starts a listener, so that sends have to queue.
+            for _ in range(3):
+                await server.send(
+                    Frame(MessageType.CHAT, b'hello', PLAYER_UID)
+                )
             server.stop_reading()
             # Without this, a bot that waits for the server would hang the run.
             resume = loop.call_later(3, server.resume_reading)

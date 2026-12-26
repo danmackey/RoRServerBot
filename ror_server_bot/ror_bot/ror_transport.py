@@ -48,8 +48,8 @@ class RoRTransport:
         connection, so `read_packets` fails too.
 
         :param packet: The packet to send.
-        :raises ConnectionError: If the connection is lost, or the server
-        stops reading for too long.
+        :raises ConnectionError: If the server stops reading for too long.
+        :raises OSError: If the connection is lost.
         """
         async with self._writer_lock:
             logger.debug('[SEND] %s', packet)
