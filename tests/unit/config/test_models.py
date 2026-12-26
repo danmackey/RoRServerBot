@@ -147,3 +147,12 @@ def test_truck_blacklist_is_refused(
             log_folder=tmp_path,
             ror_clients=[make_config()],
         )
+
+
+@pytest.mark.parametrize('field', [
+    'log_file_max_bytes',
+    'log_file_backup_count',
+])
+def test_log_rotation_cannot_be_turned_off(field: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        Config.model_validate({'ror_clients': [make_config()], field: 0})

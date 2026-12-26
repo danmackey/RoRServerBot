@@ -1,8 +1,10 @@
 import asyncio
 import json
+import struct
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -18,6 +20,7 @@ from ror_server_bot.ror_bot.enums import (
 from ror_server_bot.ror_bot.events import StreamRegisterEvent
 from ror_server_bot.ror_bot.models import (
     ActorStreamRegister,
+    CharacterStreamRegister,
     load_truck_names,
     UserInfo,
 )
@@ -30,7 +33,22 @@ from tests.integration.fake_server import (
 )
 
 PLAYER_UID = 8
+CHARACTER_SID = 11
 ACTOR_SID = 12
+
+PLAYER = UserInfo(
+    unique_id=PLAYER_UID,
+    auth_status=AuthStatus.NONE,
+    username='player',
+    user_token='',
+    server_password='',
+    language='en-US',
+    client_name='RoR',
+    client_version='2022.12',
+    client_guid='',
+    session_type='normal',
+    session_options='',
+)
 
 
 @pytest.fixture
@@ -50,7 +68,11 @@ async def config_server() -> AsyncIterator[FakeRoRServer]:
     await server.stop()
 
 
-def write_config(folder: Path, server: FakeRoRServer) -> Path:
+def write_config(
+    folder: Path,
+    server: FakeRoRServer,
+    **fields: Any
+) -> Path:
     """Write a config for the fake server, with every path in `folder`"""
     blacklist = folder / 'blacklist.json'
     blacklist.write_text('[]')
@@ -61,7 +83,6 @@ def write_config(folder: Path, server: FakeRoRServer) -> Path:
         'recordings_folder': str(folder / 'recordings'),
         'log_folder': str(folder / 'logs'),
         'console_style': 'basic',
-        'log_file_type': 'log',
         'ror_clients': [{
             'id': 'test',
             'enabled': True,
@@ -69,8 +90,42 @@ def write_config(folder: Path, server: FakeRoRServer) -> Path:
             'user': {},
             'discord_channel_id': 0,
         }],
+        **fields,
     }))
     return path
+
+
+async def run_bot(
+    folder: Path,
+    server: FakeRoRServer,
+    *frames: Frame
+) -> tuple[int | None, str]:
+    """Run the bot as a process until it ends
+
+    :param folder: The folder with the config.
+    :param server: The server that the bot connects to.
+    :param frames: What to send to the bot after the handshake.
+    :return: The exit code and the output.
+    """
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, '-m', 'ror_server_bot',
+        cwd=folder,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    try:
+        async with asyncio.timeout(30):
+            if frames:
+                # The bot sends this only after the handshake.
+                await server.receive(MessageType.STREAM_DATA)
+                for frame in frames:
+                    await server.send(frame)
+            output, _ = await process.communicate()
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    return process.returncode, output.decode()
 
 
 @pytest.mark.parametrize(('frame', 'has_joined', 'expected'), [
@@ -109,31 +164,72 @@ async def test_reason_is_logged_before_exit(
 
     write_config(tmp_path, config_server)
 
-    process = await asyncio.create_subprocess_exec(
-        sys.executable, '-m', 'ror_server_bot',
-        cwd=tmp_path,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
+    returncode, output = await run_bot(
+        tmp_path,
+        config_server,
+        *([frame] if has_joined else [])
     )
-    try:
-        async with asyncio.timeout(30):
-            if has_joined:
-                # The bot sends this only after the handshake.
-                await config_server.receive(MessageType.STREAM_DATA)
-                await config_server.send(frame)
-            output, _ = await process.communicate()
-    finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
 
     # Any other crash would exit with an error too, so check the reason.
     address = f'{config_server.host}:{config_server.port}'
     (log_file,) = (tmp_path / 'logs').iterdir()
-    for text in (output.decode(), log_file.read_text(encoding='utf-8')):
+    for text in (output, log_file.read_text(encoding='utf-8')):
         (error,) = (line for line in text.splitlines() if '| ERROR |' in line)
         assert error.endswith(expected.format(address=address))
-    assert process.returncode == 1
+    assert returncode == 1
+
+
+@pytest.mark.parametrize(('fields', 'has_packet_lines'), [
+    pytest.param({}, False, id='default'),
+    pytest.param({'file_log_level': 'DEBUG'}, True, id='debug'),
+])
+async def test_stream_data_in_log_file(
+    config_server: FakeRoRServer,
+    tmp_path: Path,
+    *,
+    fields: dict[str, Any],
+    has_packet_lines: bool
+) -> None:
+    write_config(tmp_path, config_server, **fields)
+    character = CharacterStreamRegister(
+        type=StreamType.CHARACTER,
+        status=1,
+        origin_source_id=PLAYER_UID,
+        origin_stream_id=CHARACTER_SID,
+        name='default',
+        reg_data=b'',
+    )
+    position = struct.pack('<i3fff10s', 1, 1.0, 0.0, 0.0, 0.75, 0.0, b'Walk')
+    packets = 200
+
+    await run_bot(
+        tmp_path,
+        config_server,
+        Frame(MessageType.USER_INFO, PLAYER.pack(), PLAYER_UID),
+        Frame(
+            MessageType.STREAM_REGISTER,
+            character.pack(),
+            PLAYER_UID,
+            CHARACTER_SID
+        ),
+        *[
+            Frame(
+                MessageType.STREAM_DATA,
+                position,
+                PLAYER_UID,
+                CHARACTER_SID
+            )
+        ] * packets,
+        Frame(MessageType.USER_LEAVE, b'bye', BOT_UID),
+    )
+
+    (log_file,) = (tmp_path / 'logs').iterdir()
+    text = log_file.read_text(encoding='utf-8')
+    # The bot got to the end, so it read every packet before it.
+    assert 'Disconnected with reason' in text
+    assert f'uid={PLAYER_UID} registered a new' in text
+    assert ('| DEBUG |' in text) is has_packet_lines
+    assert (len(text.splitlines()) > packets) is has_packet_lines
 
 
 async def test_starts_from_another_directory(
@@ -155,19 +251,6 @@ async def test_starts_from_another_directory(
         lambda event: streams.put_nowait(event.stream)
     )
 
-    player = UserInfo(
-        unique_id=PLAYER_UID,
-        auth_status=AuthStatus.NONE,
-        username='player',
-        user_token='',
-        server_password='',
-        language='en-US',
-        client_name='RoR',
-        client_version='2022.12',
-        client_guid='',
-        session_type='normal',
-        session_options='',
-    )
     vehicle = ActorStreamRegister(
         type=StreamType.ACTOR,
         status=ActorStreamStatus.UNKNOWN,
@@ -181,7 +264,7 @@ async def test_starts_from_another_directory(
     )
     async with connected(client):
         await config_server.send(
-            Frame(MessageType.USER_INFO, player.pack(), PLAYER_UID)
+            Frame(MessageType.USER_INFO, PLAYER.pack(), PLAYER_UID)
         )
         await config_server.send(Frame(
             MessageType.STREAM_REGISTER,
