@@ -217,7 +217,9 @@ async def test_join_logs_username(
 async def add_player_with_character(connection: RoRConnection) -> None:
     """Add a player whose character is stream 3"""
     connection.users.add(
-        connection._user_info.model_copy(update={'unique_id': PLAYER_UID})
+        connection._requested_user_info.model_copy(
+            update={'unique_id': PLAYER_UID}
+        )
     )
     await connection._handle_packet(Packet(
         MessageType.STREAM_REGISTER,
