@@ -146,6 +146,45 @@ async def test_reconnects_after_a_drop(
     assert run.events[-1].reason is None
 
 
+async def test_statistics_survive_a_drop(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]]
+) -> None:
+    async with running(server) as run:
+        await run.wait_for(CONNECTED)
+        users = run.client.server.users
+        await join(server)
+        assert await ask(server, 8, b'>ping') == b'pong'
+        users[8].stats.meters_walked = 5
+        # The totals are complete before the bot tries again.
+        totals: list[tuple[int, float, int]] = []
+
+        def add_totals(event: SupervisorStateEvent) -> None:
+            if event.state is RECONNECTING:
+                totals.append((
+                    len(users),
+                    users.stats.meters_walked,
+                    len(users.stats.connection_times),
+                ))
+
+        run.supervisor.on_state_change(add_totals)
+        server.bot_uid += 10
+        drop(server)
+        await run.wait_for(CONNECTED, 2)
+        assert totals == [(0, 5, 1)]
+
+        # The player never left the server.
+        await join(server)
+        assert await ask(server, 8, b'>ping') == b'pong'
+        assert users[8].stats.meters_walked == 0
+        assert users.stats.user_count == 1
+        assert users.stats.usernames == {'player'}
+
+    # Stopping the bot completes them too.
+    assert users.stats.meters_walked == 5
+    assert len(users.stats.connection_times) == 2
+
+
 async def test_reconnects_after_a_kick(
     server: FakeRoRServer,
     delays: list[tuple[int, bool]]

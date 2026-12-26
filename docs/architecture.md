@@ -20,7 +20,7 @@ These are outside the goal:
 |---|---|
 | `RoRTransport` | The socket, framing, `send` with a time limit, and the loop that reads packets. It knows nothing about users or streams |
 | `RoRConnection` | Handshake, packet handlers, and events. It opens a new `RoRTransport` for each attempt |
-| `UserRegistry` | The users on the server by uid, as `User` objects, the lookup of the stream that a user is using, and the statistics of everyone who joined. A new attempt clears the users and keeps the statistics |
+| `UserRegistry` | The users on the server by uid, as `User` objects, the lookup of the stream that a user is using, and the statistics of every player who joined. When a connection ends, it forgets the users and adds their statistics to the totals |
 | `BotCharacter` | The bot's position, rotation, and heartbeat. The values are stored on the bot's own `Stream`. Each connection gets a new one, at the spawn position from the config |
 | `ClientSupervisor` | Connects the client of one server, and reconnects it with backoff until the server rejects it or too many attempts in a row fail. It reports its state to listeners. An unexpected error stops only its own client |
 | `RoRClient` | Chat command handlers and announcements for one server. It can connect again after a drop, and forgets cooldowns, playbacks, and recordings in between |
@@ -72,7 +72,8 @@ Open decisions are issues with the `type: decision` label.
 | Multi-line and long replies | One chat message per line, with at most 100 characters of text. Later messages start with `\| `. Error replies are always one message of at most 255 bytes | The game doesn't wrap long lines, and the marker keeps a player's text from running a server command. A player can't make the bot flood the chat with an error that repeats a long line |
 | Events | pyee, behind a thin typed facade | It's a small step, and the facade makes a later switch cheap |
 | Reconnecting | The bot gives up after `reconnection_tries` failures in a row. `0` means it retries forever. The default is 10, about 20 minutes. A connection that lasts a minute ends the row | It keeps the legacy behavior and covers both cases |
-| Connection objects | A reconnect resets the `RoRConnection` instead of building a new one | Listeners and statistics carry over |
+| Connection objects | A reconnect resets the `RoRConnection` instead of building a new one | Listeners and statistics carry over. The statistics can stay in the `UserRegistry` |
+| Who counts in the statistics | Every visit of a player, but not the bot. A player who stays on the server while the bot reconnects is still on the same visit | The bot would add a user with each reconnect, and lower the averages per player |
 | Exit | On Control+C or `SIGTERM`, the bot leaves every server within about 3 seconds and exits with code 0. If every client stops by itself, the code is 1 | A process manager can tell a request from a failure |
 | Rejections | `SERVER_FULL` is retried, after at least a minute. The other rejections stop the client. A kick is retried, because the server sends it like any other disconnect | Only a full server changes by itself |
 | Secrets | Environment variables, then a `.env` file beside the config, then the config file. The names contain the client's id, such as `ROR_BOT_CLIENT_MY_SERVER_PASSWORD` | The config file can be shared without them. An id stays the same when the order of the clients changes |

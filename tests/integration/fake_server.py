@@ -80,6 +80,9 @@ class FakeRoRServer:
         """The reply to `HELLO`. Set a rejection, or `None` for no reply."""
         self.bot_auth = AuthStatus.NONE
         """The authentication status that the server gives the bot."""
+        self.bot_uid = BOT_UID
+        """The uid that the server gives the bot. A real server never gives
+        out the same one twice."""
         self.user_info_reply: Frame | Literal['welcome'] | None = 'welcome'
         """The reply to `USER_INFO`. Set a rejection, or `None` for no
         reply."""
@@ -146,7 +149,7 @@ class FakeRoRServer:
             'server_password': '',
             'client_guid': '',
         })
-        return Frame(MessageType.USER_INFO, user_info.pack(), BOT_UID)
+        return Frame(MessageType.USER_INFO, user_info.pack(), self.bot_uid)
 
     async def _serve(
         self,
@@ -198,20 +201,20 @@ class FakeRoRServer:
             return Frame(
                 MessageType.USER_LEAVE,
                 b'disconnected on request',
-                source=BOT_UID
+                source=self.bot_uid
             )
         return None
 
     def _welcome(self, frame: Frame) -> Frame:
         user_info = UserInfo.from_bytes(frame.payload)
-        user_info.unique_id = BOT_UID
+        user_info.unique_id = self.bot_uid
         user_info.auth_status = self.bot_auth
         user_info.color_num = 0
         self._bot_info = user_info
         return Frame(
             MessageType.WELCOME,
             user_info.pack(),
-            source=BOT_UID
+            source=self.bot_uid
         )
 
 
