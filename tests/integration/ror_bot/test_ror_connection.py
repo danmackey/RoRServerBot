@@ -1150,6 +1150,41 @@ async def test_unknown_user_or_stream_is_skipped(
         assert 'unregistered a stream' not in caplog.text
 
 
+@pytest.mark.parametrize('payload', [
+    # The id of another stream, which must stay.
+    pytest.param(struct.pack('<I', CHARACTER_SID), id='stream id'),
+    pytest.param(b'other', id='other size'),
+])
+async def test_unregister_with_payload_removes_stream(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    chats: asyncio.Queue[tuple[int, str]],
+    caplog: pytest.LogCaptureFixture,
+    payload: bytes
+) -> None:
+    events: list[StreamUnregisterEvent] = []
+    connection.on(StreamUnregisterEvent, events.append)
+
+    async with connected(connection):
+        await send_player(server)
+        await server.send(make_spawn(PLAYER_UID, 12))
+        await server.send(Frame(
+            MessageType.STREAM_UNREGISTER,
+            payload,
+            PLAYER_UID,
+            12
+        ))
+        await expect_chat(server, chats)
+
+        user = connection.users[PLAYER_UID]
+        user.get_stream(CHARACTER_SID)
+        with pytest.raises(StreamNotFoundError):
+            user.get_stream(12)
+
+    assert events == [StreamUnregisterEvent(PLAYER_UID, 12)]
+    assert get_problems(caplog) == []
+
+
 @pytest.mark.parametrize('reason', [b'', b'cut \xf0\x9f'])
 async def test_user_leave_removes_user(
     server: FakeRoRServer,

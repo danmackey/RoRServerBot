@@ -833,9 +833,6 @@ class RoRConnection:
 
     @handles(MessageType.STREAM_UNREGISTER)
     async def _on_stream_unregister(self, packet: Packet) -> None:
-        if len(packet.payload) != 0:
-            raise ValueError('Stream unregister packet has data')
-
         user = self.users[packet.source]
         user.delete_stream(packet.stream_id)
 
