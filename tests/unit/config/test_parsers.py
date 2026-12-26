@@ -264,11 +264,12 @@ def test_validation_error_hides_secret(
     '*SECRET',
     '!SECRET',
     '@SECRET',
+    '!!int SECRET',
 ])
 def test_yaml_error_hides_secret(tmp_path: Path, value: str) -> None:
     path = tmp_path / 'config.yaml'
     path.write_text(f'log_folder: logs\ndiscord_client_token: {value}\n')
-    with pytest.raises(ValueError, match='not valid YAML at line') as exc_info:
+    with pytest.raises(ValueError, match='not valid YAML') as exc_info:
         parse_file(path)
 
     text = ''.join(traceback.format_exception(exc_info.value))

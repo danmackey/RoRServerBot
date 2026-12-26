@@ -13,16 +13,16 @@ def parse_yaml(file_path: Path) -> Config:
     :return: The Config object.
     :raises ValueError: If the file isn't valid.
     """
+    text = file_path.read_text('utf-8')
     try:
-        data = yaml.safe_load(file_path.read_text('utf-8'))
-    except yaml.MarkedYAMLError as e:
-        # The original error quotes the line, which can hold a secret.
+        data = yaml.safe_load(text)
+    # An impossible date or number is a ValueError.
+    except (yaml.YAMLError, ValueError) as e:
+        # The original error can quote the line, which can hold a secret.
         position = ''
-        if e.problem_mark is not None:
-            position = (
-                f' at line {e.problem_mark.line + 1}, '
-                f'column {e.problem_mark.column + 1}'
-            )
+        mark = getattr(e, 'problem_mark', None)
+        if mark is not None:
+            position = f' at line {mark.line + 1}, column {mark.column + 1}'
         raise ValueError(
             f'{file_path} is not valid YAML{position}. '
             'Check the quotes and the indentation'
