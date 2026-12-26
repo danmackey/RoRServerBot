@@ -273,9 +273,29 @@ def test_everyone_is_new_after_a_server_restart(bot_uid: int) -> None:
     assert users.stats.user_count == 2
 
 
-def test_rejoined_player_after_clear_is_counted(users: UserRegistry) -> None:
+def test_player_can_get_the_uid_of_the_bot_after_a_server_restart() -> None:
+    users = UserRegistry()
+    users.add(make_info(3, 'bot'), is_bot=True)
     users.clear()
-    users.add(make_info(3, 'first'))
+
+    users.add(make_info(1, 'bot'), is_bot=True)
+    users.add(make_info(3, 'bot'))
+    users.clear()
+    assert users.stats.user_count == 1
+    assert len(users.stats.connection_times) == 1
+
+
+@pytest.mark.parametrize(('uid', 'username'), [
+    pytest.param(3, 'first', id='rejoined'),
+    pytest.param(1, 'third', id='someone else'),
+])
+def test_new_player_after_clear_is_counted(
+    users: UserRegistry,
+    uid: int,
+    username: str
+) -> None:
+    users.clear()
+    users.add(make_info(uid, username))
     assert users.stats.user_count == 3
 
 
