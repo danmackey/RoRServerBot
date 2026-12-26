@@ -1,11 +1,13 @@
 import asyncio
 import contextlib
+import functools
 import hashlib
 import logging
 import math
 import struct
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from types import TracebackType
 from typing import overload, Self
@@ -91,6 +93,49 @@ class ServerFullError(ConnectionRejectedError):
     rejections, this one can end by itself."""
 
 
+@dataclass(frozen=True)
+class _Listener:
+    """A listener as the emitter calls it, which reports its own errors.
+    pyee's reports don't say which listener failed.
+
+    Two of them are equal if they are for the same event and function, so the
+    emitter can find the one to remove.
+    """
+
+    event: str
+    function: Callable
+    on_error: Callable[[str, str, BaseException], None]
+
+    @property
+    def name(self) -> str:
+        """The name of the function, with its class."""
+        try:
+            return self.function.__qualname__
+        except AttributeError:  # such as a `functools.partial`
+            return type(self.function).__qualname__
+
+    def __call__(self, event: Event) -> asyncio.Task[None] | None:
+        """Call the function, and run a coroutine as a task.
+
+        :param event: The event.
+        :return: The task, which the emitter keeps until it's done.
+        """
+        try:
+            result = self.function(event)
+            if not asyncio.iscoroutine(result):
+                return None
+            task = asyncio.create_task(result)
+        except Exception as exc:
+            self.on_error(self.event, self.name, exc)
+            return None
+        task.add_done_callback(self._on_done)
+        return task
+
+    def _on_done(self, task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and (error := task.exception()) is not None:
+            self.on_error(self.event, self.name, error)
+
+
 class RoRConnection:
     """A connection to a server: the handshake, the packet handlers, and the
     events that they emit. Use it with the `async with` statement.
@@ -161,8 +206,10 @@ class RoRConnection:
         self._unreadable_packets = UnreadablePacketLog()
 
         self._event_emitter = AsyncIOEventEmitter()
+        # The emitter also reports the error of a task here, and raises it if
+        # nothing listens. `_Listener` has already reported it.
+        self._event_emitter.add_listener('error', lambda _: None)
         self._event_emitter.add_listener('new_listener', self._new_listener)
-        self._event_emitter.add_listener('error', self._error)
 
         self._requested_user_info = UserInfo(
             auth_status=AuthStatus.BOT,
@@ -888,21 +935,32 @@ class RoRConnection:
 
         self._emit(StreamUnregisterEvent(packet.source, packet.stream_id))
 
-    def _new_listener(self, event: str, listener: Callable) -> None:
+    def _new_listener(self, event: str, listener: _Listener) -> None:
         """Handles new listener events.
 
         :param event: The event that was added.
         :param listener: The listener that was added.
         """
-        name = listener.__name__
-        logger.debug('[EVENT] event=%r new_listener=%r', event, name)
+        logger.debug(
+            '[EVENT] event=%r new_listener=%r',
+            event,
+            listener.name
+        )
 
-    def _error(self, error: Exception) -> None:
-        """Handles error events.
+    def _error(self, event: str, listener: str, error: BaseException) -> None:
+        """Log the error of a listener.
 
-        :param error: The error that was emitted.
+        :param event: The name of the event that the listener got.
+        :param listener: The name of the listener.
+        :param error: The error that the listener raised.
         """
-        logger.error('[EVENT] error=%r', error, exc_info=True, stacklevel=2)
+        logger.error(
+            '[EVENT] error=%r event=%r listener=%r',
+            error,
+            event,
+            listener,
+            exc_info=error
+        )
 
     def _emit(self, event: Event) -> None:
         """Emit an event on the event emitter.
@@ -947,10 +1005,14 @@ class RoRConnection:
         :param listener: The listener to register. It takes the event.
         :return: The listener, or a decorator if no listener was given.
         """
-        name = event_type.type.value
         if listener is None:
-            return self._event_emitter.listens_to(name)
-        return self._event_emitter.add_listener(name, listener)
+            return functools.partial(self.on, event_type)
+        name = event_type.type.value
+        self._event_emitter.add_listener(
+            name,
+            _Listener(name, listener, self._error)
+        )
+        return listener
 
     @overload
     def once[EventT: Event, ResultT: ListenerResult](
@@ -981,7 +1043,11 @@ class RoRConnection:
         :param listener: The listener to register. It takes the event.
         :return: The listener, or a decorator if no listener was given.
         """
-        return self._event_emitter.once(event_type.type.value, listener)
+        if listener is None:
+            return functools.partial(self.once, event_type)
+        name = event_type.type.value
+        self._event_emitter.once(name, _Listener(name, listener, self._error))
+        return listener
 
     def remove_listener[EventT: Event](
         self,
@@ -994,12 +1060,13 @@ class RoRConnection:
         :param listener: The listener to remove.
         """
         name = event_type.type.value
+        registered = _Listener(name, listener, self._error)
         logger.debug(
             '[EVENT] event=%r remove_listener=%r',
             name,
-            listener.__name__
+            registered.name
         )
-        self._event_emitter.remove_listener(name, listener)
+        self._event_emitter.remove_listener(name, registered)
 
     async def register_stream(self, stream: StreamRegister) -> int:
         """Registers a stream with the server as the client.
