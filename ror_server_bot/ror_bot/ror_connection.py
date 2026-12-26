@@ -734,6 +734,13 @@ class RoRConnection:
                 f'Stream belongs to another user: {register.origin_source_id}'
             )
 
+        # Stream data and unregister use the id in the header.
+        if register.origin_stream_id != packet.stream_id:
+            raise ValueError(
+                f'Stream id differs from the header: '
+                f'{register.origin_stream_id}'
+            )
+
         user = self.users[packet.source]
         stream = user.add_stream(register)
 
