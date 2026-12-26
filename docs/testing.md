@@ -18,6 +18,7 @@ The fake server is the `server` fixture, a `FakeRoRServer` from `tests/integrati
 - To send a message to the bot, use `send()` with a `Frame`. The type can be a number that the bot doesn't know. To send raw bytes, such as part of a message, use `send_bytes()`.
 - To read what the bot sent, use `receive()` with a message type. It waits for the next message of that type.
 - To reject the bot or leave it without an answer, set `hello_reply` or `user_info_reply` before it connects.
+- To send another message in the same write as a handshake reply, add it to `follow_ups` under the type of the bot's request.
 - To change the bot's rights after it joins, set `bot_auth` and send `make_bot_info()`.
 - To refuse connections at first, use the `stopped_server` fixture and call `start()` later.
 
