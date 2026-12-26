@@ -70,16 +70,16 @@ class ServerConfig(ConfigModel):
     def _check_host(cls, v: str) -> str:
         if not re.fullmatch(r'[\w.-]+', v):
             raise ValueError(
-                f'Expected a hostname or an IPv4 address, without a port or '
-                f'"http://": {v!r}'
+                'Expected a hostname or an IPv4 address, without a port or '
+                '"http://"'
             )
 
         try:
             # Resolving the name does this too, and the error that it raises
             # isn't an OSError like those of other failed connections.
             v.encode('idna')
-        except UnicodeError as e:
-            raise ValueError(f'Not a valid hostname: {v!r}') from e
+        except UnicodeError:
+            raise ValueError('Not a valid hostname') from None
 
         return v
 
@@ -107,8 +107,7 @@ class Announcements(ConfigModel):
     def _check_color(cls, v: str) -> str:
         if not re.fullmatch('#([0-9a-fA-F]{3}){1,2}', v):
             raise ValueError(
-                f"Expected a hex color such as '#FFFF00', not a color name: "
-                f'{v!r}'
+                "Expected a hex color such as '#FFFF00', not a color name"
             )
         digits = v[1:].upper()
         if len(digits) == 3:
@@ -237,7 +236,7 @@ class Config(ConfigModel):
     @classmethod
     def _check_truck_blacklist(cls, v: Path) -> Path:
         if not v.suffix == '.json':
-            raise ValueError(f'File must be a json file: {v}')
+            raise ValueError('File must be a json file')
         return v
 
     @field_validator('ror_clients', mode='after')

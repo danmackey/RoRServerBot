@@ -227,6 +227,15 @@ def test_secret_is_taken_literally(
     assert password.get_secret_value() == secret
 
 
+def test_escapes_in_env_file(tmp_path: Path) -> None:
+    path = write_config(tmp_path)
+    (tmp_path / '.env').write_text(
+        r"ROR_BOT_CLIENT_MY_SERVER_PASSWORD='it\'s \\ here'"
+    )
+    password = parse_file(path).ror_clients[0].server.password
+    assert password.get_secret_value() == r"it's \ here"
+
+
 @pytest.mark.parametrize('suffix', ['.yaml', '.json'])
 @pytest.mark.parametrize(('fields', 'location'), [
     ({'server': {'password': 987654}}, 'ror_clients.0.server.password'),

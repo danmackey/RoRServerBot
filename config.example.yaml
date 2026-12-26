@@ -7,8 +7,8 @@
 #
 # To share the file without its secrets, leave the passwords and tokens as ''
 # and set these environment variables instead. MY_SERVER stands for the id of
-# the client below, in uppercase, with _ in place of anything other than
-# letters from A to Z and digits.
+# the client below, in uppercase. A single _ replaces each group of other
+# characters than letters from A to Z and digits.
 #
 #   ROR_BOT_CLIENT_MY_SERVER_PASSWORD  Password of the server
 #   ROR_BOT_CLIENT_MY_SERVER_TOKEN     User token
@@ -19,6 +19,7 @@
 #
 #   ROR_BOT_CLIENT_MY_SERVER_PASSWORD='the password'
 #
+# Inside the quotes, write ' as \' and \ as \\.
 # A .env file replaces ${NAME} with the value of that variable, even in quotes.
 # Set a value that contains ${ as an environment variable.
 #

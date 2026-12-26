@@ -118,6 +118,27 @@ def test_host_is_refused(host: str, reason: str) -> None:
         ServerConfig(host=host)
 
 
+def test_validation_error_hides_other_values() -> None:
+    config = {
+        'truck_blacklist': 'SECRET.txt',
+        'ror_clients': [{
+            'id': 'test',
+            'enabled': True,
+            'server': {'host': 'user:SECRET@example.com', 'port': 'SECRET'},
+            'user': {},
+            'discord_channel_id': 0,
+            'announcements': {'color': 'SECRET'},
+        }],
+    }
+    with pytest.raises(ValidationError) as exc_info:
+        Config.model_validate(config)
+
+    message = str(exc_info.value)
+    for field in ('truck_blacklist', 'host', 'port', 'color'):
+        assert field in message
+    assert 'SECRET' not in message
+
+
 @pytest.mark.parametrize('port', [1, 11999, 13000, 65535])
 def test_port_is_accepted(port: int) -> None:
     assert ServerConfig(port=port).port == port
