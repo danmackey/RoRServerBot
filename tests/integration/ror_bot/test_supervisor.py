@@ -1,0 +1,533 @@
+import asyncio
+import contextlib
+import errno
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+
+from ror_server_bot.ror_bot import (
+    ClientSupervisor,
+    dispatcher,
+    stream_recorder,
+    supervisor,
+    SupervisorState,
+    SupervisorStateEvent,
+)
+from ror_server_bot.ror_bot.enums import (
+    ActorStreamStatus,
+    AuthStatus,
+    MessageType,
+    StreamType,
+)
+from ror_server_bot.ror_bot.events import FrameStepEvent, StreamDataEvent
+from ror_server_bot.ror_bot.models import ActorStreamData, ActorStreamRegister
+from tests.integration.fake_server import FakeRoRServer, Frame
+from tests.integration.helpers import ask, get_errors, make_config, make_player
+
+CONNECTING = SupervisorState.CONNECTING
+CONNECTED = SupervisorState.CONNECTED
+RECONNECTING = SupervisorState.RECONNECTING
+STOPPED = SupervisorState.STOPPED
+
+SID = 12
+
+
+@pytest.fixture
+def delays(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, bool]]:
+    """The failures in a row, and whether the server was full, at each wait
+
+    It also makes the supervisor try again without a wait.
+    """
+    calls: list[tuple[int, bool]] = []
+
+    def get_no_delay(
+        interval: float,
+        failures: int,
+        *,
+        is_server_full: bool
+    ) -> float:
+        calls.append((failures, is_server_full))
+        return 0
+
+    monkeypatch.setattr(supervisor, 'get_retry_delay', get_no_delay)
+    return calls
+
+
+class Run:
+    """A supervisor that runs in a task, and its state changes"""
+
+    def __init__(self, server: FakeRoRServer, tries: int = 2) -> None:
+        self.supervisor = ClientSupervisor(make_config(server, tries))
+        self.client = self.supervisor.client
+        self.events: list[SupervisorStateEvent] = []
+        self._changed = asyncio.Event()
+        self.supervisor.on_state_change(self._on_state_change)
+        self.task: asyncio.Task[None]
+
+    def _on_state_change(self, event: SupervisorStateEvent) -> None:
+        self.events.append(event)
+        self._changed.set()
+
+    @property
+    def states(self) -> list[SupervisorState]:
+        return [event.state for event in self.events]
+
+    async def wait_for(self, state: SupervisorState, count: int = 1) -> None:
+        """Wait until the supervisor was in a state a number of times"""
+        async with asyncio.timeout(5):
+            while self.states.count(state) < count:
+                self._changed.clear()
+                await self._changed.wait()
+
+    async def wait_stopped(self) -> None:
+        """Wait until the supervisor stops by itself"""
+        async with asyncio.timeout(5):
+            await self.task
+
+
+@contextlib.asynccontextmanager
+async def running(
+    server: FakeRoRServer,
+    tries: int = 2
+) -> AsyncIterator[Run]:
+    """Run a supervisor, and cancel it at the end"""
+    run = Run(server, tries)
+    run.task = asyncio.create_task(run.supervisor.run())
+    try:
+        yield run
+    finally:
+        run.task.cancel()
+        async with asyncio.timeout(5):
+            await asyncio.gather(run.task, return_exceptions=True)
+
+
+def drop(server: FakeRoRServer) -> None:
+    """Close the connection to the bot"""
+    assert server._writer is not None
+    server._writer.close()
+
+
+async def join(
+    server: FakeRoRServer,
+    auth: AuthStatus = AuthStatus.NONE
+) -> None:
+    """Join as player 8"""
+    player = make_player(auth=auth)
+    await server.send(Frame(MessageType.USER_INFO, player.pack(), 8))
+
+
+async def test_reconnects_after_a_drop(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]],
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dispatcher, 'DEFAULT_COOLDOWN_SEC', 60)
+
+    async with running(server) as run:
+        await run.wait_for(CONNECTED)
+        await join(server)
+        assert await ask(server, 8, b'>ping') == b'pong'
+        reply = await ask(server, 8, b'>ping')
+        assert reply.startswith(b'Slow down!')
+
+        drop(server)
+        await run.wait_for(CONNECTED, 2)
+        # Player 8 is somebody else now, and has no cooldown.
+        await join(server)
+        assert await ask(server, 8, b'>ping') == b'pong'
+
+    assert run.states == [
+        CONNECTING, CONNECTED, RECONNECTING, CONNECTING, CONNECTED, STOPPED
+    ]
+    assert run.events[2].reason == 'Server closed the connection'
+    assert run.events[-1].reason is None
+
+
+async def test_reconnects_after_a_kick(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]]
+) -> None:
+    async with running(server) as run:
+        await run.wait_for(CONNECTED)
+        await server.send(Frame(
+            MessageType.USER_LEAVE,
+            b'kicked',
+            run.client.server.unique_id
+        ))
+        await run.wait_for(CONNECTED, 2)
+
+
+async def test_connects_after_refusals(
+    stopped_server: FakeRoRServer,
+    delays: list[tuple[int, bool]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    open_connection = asyncio.open_connection
+    refusals = 0
+
+    async def start_server_after_refusals(*args: Any, **kwargs: Any) -> Any:
+        nonlocal refusals
+        try:
+            return await open_connection(*args, **kwargs)
+        except ConnectionRefusedError:
+            refusals += 1
+            if refusals == 3:
+                await stopped_server.start()
+            raise
+
+    monkeypatch.setattr(
+        asyncio, 'open_connection', start_server_after_refusals
+    )
+
+    async with asyncio.timeout(15), running(stopped_server, 4) as run:
+        while not run.client.server.is_connected:
+            await asyncio.sleep(0.01)
+
+    assert delays == [(1, False), (2, False), (3, False)]
+    assert get_errors(caplog) == []
+
+
+@pytest.mark.parametrize('tries', [1, 3])
+async def test_gives_up_after_every_try(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tries: int
+) -> None:
+    open_connection = AsyncMock(side_effect=ConnectionRefusedError('refused'))
+    monkeypatch.setattr(asyncio, 'open_connection', open_connection)
+
+    async with running(server, tries) as run:
+        await run.wait_stopped()
+
+    assert open_connection.await_count == tries
+    # It doesn't wait after the last try.
+    assert len(delays) == tries - 1
+    assert run.events[-1] == SupervisorStateEvent(STOPPED, 'refused')
+    (error,) = get_errors(caplog)
+    assert error == (
+        f'Gave up on {run.client.server.address} after {tries} failures in a '
+        "row: ConnectionRefusedError('refused')"
+    )
+
+
+async def test_no_limit_of_tries(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]],
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    streams = await asyncio.open_connection(server.host, server.port)
+    refusals = [ConnectionRefusedError()] * 50
+    monkeypatch.setattr(
+        asyncio,
+        'open_connection',
+        AsyncMock(side_effect=[*refusals, streams])
+    )
+
+    async with running(server, tries=0) as run:
+        await run.wait_for(CONNECTED)
+    assert len(delays) == 50
+
+
+@pytest.mark.parametrize('error', [
+    TimeoutError(),
+    OSError(errno.ENETUNREACH, 'Network is unreachable'),
+])
+async def test_retry_after_connect_error(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]],
+    monkeypatch: pytest.MonkeyPatch,
+    error: OSError
+) -> None:
+    streams = await asyncio.open_connection(server.host, server.port)
+    monkeypatch.setattr(
+        asyncio,
+        'open_connection',
+        AsyncMock(side_effect=[error, streams])
+    )
+
+    async with running(server) as run:
+        await run.wait_for(CONNECTED)
+
+
+@pytest.mark.parametrize('request_type', [
+    MessageType.HELLO,
+    MessageType.USER_INFO,
+])
+@pytest.mark.parametrize('is_dropped', [True, False], ids=['drop', 'silence'])
+async def test_retry_after_failed_handshake(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]],
+    monkeypatch: pytest.MonkeyPatch,
+    request_type: MessageType,
+    is_dropped: bool
+) -> None:
+    get_reply = server._get_reply
+    failures = 0
+
+    def fail_once(frame: Frame) -> Frame | None:
+        nonlocal failures
+        if frame.type != request_type or failures:
+            return get_reply(frame)
+        failures += 1
+        if is_dropped:
+            raise ConnectionError  # closes the connection
+        return None
+
+    monkeypatch.setattr(server, '_get_reply', fail_once)
+
+    async with running(server) as run:
+        if not is_dropped:
+            run.client.server._handshake_timeout = 0.2
+        await run.wait_for(CONNECTED)
+    assert failures == 1
+
+
+@pytest.mark.parametrize(('stable_sec', 'expected'), [
+    pytest.param(0, [0, 0, 0], id='stable'),
+    pytest.param(60, [1, 2], id='short'),
+])
+async def test_only_a_stable_connection_resets_the_failures(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]],
+    monkeypatch: pytest.MonkeyPatch,
+    stable_sec: float,
+    expected: list[int]
+) -> None:
+    monkeypatch.setattr(supervisor, 'STABLE_CONNECTION_SEC', stable_sec)
+
+    async with running(server, tries=3) as run:
+        for count in range(1, 4):
+            await run.wait_for(CONNECTED, count)
+            drop(server)
+        if stable_sec:
+            await run.wait_stopped()
+        else:
+            await run.wait_for(CONNECTED, 4)
+
+    assert [failures for failures, _ in delays] == expected
+
+
+@pytest.mark.parametrize('message_type', [
+    MessageType.BANNED,
+    MessageType.WRONG_PASSWORD,
+    MessageType.NO_RANK,
+    MessageType.WRONG_VERSION,
+    MessageType.WRONG_VERSION_LEGACY,
+])
+@pytest.mark.parametrize('has_joined', [False, True])
+async def test_rejection_stops_at_once(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]],
+    caplog: pytest.LogCaptureFixture,
+    message_type: MessageType,
+    has_joined: bool
+) -> None:
+    if not has_joined:
+        server.user_info_reply = Frame(message_type)
+
+    async with running(server, tries=0) as run:
+        if has_joined:
+            await run.wait_for(CONNECTED)
+            await server.send(Frame(message_type))
+        await run.wait_stopped()
+
+    assert run.states == [
+        CONNECTING, *([CONNECTED] if has_joined else []), STOPPED
+    ]
+    assert delays == []
+    (error,) = get_errors(caplog)
+    assert run.events[-1].reason is not None
+    assert error.endswith(f': {run.events[-1].reason}')
+
+
+async def test_full_server_is_retried(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]]
+) -> None:
+    server.hello_reply = Frame(MessageType.SERVER_FULL)
+
+    async with running(server, tries=3) as run:
+        await run.wait_stopped()
+
+    assert delays == [(1, True), (2, True)]
+    assert run.events[-1].reason == 'Server is full'
+
+
+async def test_other_servers_stay_up(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]]
+) -> None:
+    banning_server = FakeRoRServer()
+    await banning_server.start()
+    banning_server.hello_reply = Frame(MessageType.BANNED)
+    try:
+        run = Run(server)
+        banned = Run(banning_server)
+        async with asyncio.timeout(10), asyncio.TaskGroup() as tg:
+            tasks = [
+                tg.create_task(item.supervisor.run()) for item in (banned, run)
+            ]
+            await tasks[0]
+            await run.wait_for(CONNECTED)
+            await join(server)
+            assert await ask(server, 8, b'>ping') == b'pong'
+            tasks[1].cancel()
+    finally:
+        await banning_server.stop()
+    assert banned.states == [CONNECTING, STOPPED]
+
+
+async def test_cancel_while_connected(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]]
+) -> None:
+    async with running(server) as run:
+        await run.wait_for(CONNECTED)
+        run.task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run.wait_stopped()
+        await server.receive(MessageType.USER_LEAVE)
+
+    assert run.states == [CONNECTING, CONNECTED, STOPPED]
+    assert delays == []
+
+
+async def test_cancel_during_a_drop(server: FakeRoRServer) -> None:
+    async with running(server) as run:
+        await run.wait_for(CONNECTED)
+        connection = run.client.server
+        # The reader fails and the task is cancelled in the same step.
+        connection._reader_task.add_done_callback(
+            lambda _: run.task.cancel()
+        )
+        drop(server)
+        with pytest.raises(asyncio.CancelledError):
+            await run.wait_stopped()
+
+    assert run.states.count(CONNECTED) == 1
+    assert run.states[-1] is STOPPED
+
+
+async def test_cancel_while_waiting(stopped_server: FakeRoRServer) -> None:
+    async with running(stopped_server) as run:
+        await run.wait_for(RECONNECTING)
+        run.task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run.wait_stopped()
+
+    assert run.states == [CONNECTING, RECONNECTING, STOPPED]
+
+
+async def test_bug_is_raised(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with running(server) as run:
+        monkeypatch.setattr(
+            run.client.server,
+            '_frame_step_loop',
+            AsyncMock(side_effect=KeyError('bug'), __name__='loop')
+        )
+        with pytest.raises(ExceptionGroup) as exc_info:
+            await run.wait_stopped()
+
+    assert exc_info.group_contains(KeyError)
+    assert run.states[-1] is STOPPED
+
+
+async def test_listener_error_does_not_stop_the_client(
+    server: FakeRoRServer,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    run = Run(server)
+
+    def fail(event: SupervisorStateEvent) -> None:
+        if event.state is CONNECTING:
+            raise KeyError('broken')
+
+    run.supervisor.on_state_change(fail)
+    run.task = asyncio.create_task(run.supervisor.run())
+    await run.wait_for(CONNECTED)
+    run.task.cancel()
+    await asyncio.gather(run.task, return_exceptions=True)
+
+    (error,) = get_errors(caplog)
+    assert 'broken' in error
+
+
+async def test_recorder_forgets_the_old_connection(
+    server: FakeRoRServer,
+    delays: list[tuple[int, bool]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path
+) -> None:
+    monkeypatch.setattr(stream_recorder, 'RECORDINGS_PATH', tmp_path)
+    monkeypatch.setattr(dispatcher, 'DEFAULT_COOLDOWN_SEC', 0)
+
+    register = Frame(
+        MessageType.STREAM_REGISTER,
+        ActorStreamRegister(
+            type=StreamType.ACTOR,
+            status=ActorStreamStatus.UNKNOWN,
+            origin_source_id=8,
+            origin_stream_id=SID,
+            name='agorao.truck',
+            buffer_size=0,
+            timestamp=0,
+            skin='',
+            section_config='',
+        ).pack(),
+        8,
+        SID
+    )
+    data = Frame(
+        MessageType.STREAM_DATA,
+        bytes(ActorStreamData.calc_size()),
+        8,
+        SID
+    )
+
+    async with running(server) as run:
+        connection = run.client.server
+        emitter = connection._event_emitter
+        recorder = run.client.stream_recorder
+
+        await run.wait_for(CONNECTED)
+        frame_listeners = len(emitter.listeners(FrameStepEvent.type.value))
+        await join(server, AuthStatus.MOD)
+        await server.send(register)
+
+        # Each command waits for its reply, so the data comes in between.
+        await ask(server, 8, f'>record start {SID}'.encode())
+        await server.send(data)
+        await server.send(data)
+        await ask(server, 8, f'>record stop {SID}'.encode())
+        (played,) = tmp_path.glob('*.rec')
+        played.rename(tmp_path / 'played.rec')
+        await server.send(Frame(
+            MessageType.CHAT, b'>playback play played.rec', 8
+        ))
+        async with asyncio.timeout(5):
+            while not recorder.playlist:
+                await asyncio.sleep(0.01)
+        await ask(server, 8, f'>record start {SID}'.encode())
+        await server.send(data)
+        await ask(server, 8, b'>ping')
+
+        drop(server)
+        await run.wait_for(CONNECTED, 2)
+
+        assert recorder.playlist == []
+        assert recorder.recordings == {}
+        assert emitter.listeners(StreamDataEvent.type.value) == []
+        assert len(
+            emitter.listeners(FrameStepEvent.type.value)
+        ) == frame_listeners
+        saved = {path.name for path in tmp_path.iterdir()} - {'played.rec'}
+        assert saved == {recorder.last_recording}

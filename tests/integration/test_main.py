@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import sys
 from collections.abc import AsyncIterator
@@ -68,72 +69,94 @@ def write_config(folder: Path, server: FakeRoRServer) -> Path:
             'server': {'host': server.host, 'port': server.port},
             'user': {},
             'discord_channel_id': 0,
+            'reconnection_interval': 0,
         }],
     }))
     return path
 
 
-@pytest.mark.parametrize(('frame', 'has_joined', 'expected'), [
-    pytest.param(
-        Frame(MessageType.NO_RANK),
-        has_joined,
-        'Rejected by {address}: Server requires a ranked user token',
-        id=f'rejected-{case}'
-    )
-    for case, has_joined in (('joining', False), ('joined', True))
-] + [
-    pytest.param(
-        Frame(
-            MessageType.USER_LEAVE,
-            '\u043f\u043e\u043a\u0430'.encode(),
-            BOT_UID
-        ),
-        True,
-        'Connection to {address} ended: '
-        'ConnectionError("Disconnected from the server: '
-        r"'\u043f\u043e\u043a\u0430'"
-        '")',
-        id='kicked'
-    ),
-])
-async def test_reason_is_logged_before_exit(
-    config_server: FakeRoRServer,
-    tmp_path: Path,
-    *,
-    frame: Frame,
-    has_joined: bool,
-    expected: str
-) -> None:
-    if not has_joined:
-        config_server.user_info_reply = frame
-
-    write_config(tmp_path, config_server)
-
+@contextlib.asynccontextmanager
+async def bot_process(
+    folder: Path
+) -> AsyncIterator[asyncio.subprocess.Process]:
+    """Run the bot with the config in a folder, and kill it at the end"""
     process = await asyncio.create_subprocess_exec(
         sys.executable, '-m', 'ror_server_bot',
-        cwd=tmp_path,
+        cwd=folder,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
     try:
         async with asyncio.timeout(30):
-            if has_joined:
-                # The bot sends this only after the handshake.
-                await config_server.receive(MessageType.STREAM_DATA)
-                await config_server.send(frame)
-            output, _ = await process.communicate()
+            yield process
     finally:
         if process.returncode is None:
             process.kill()
-            await process.wait()
+            # Also reads the output, which could fill the pipe.
+            await process.communicate()
+
+
+def get_error(text: str) -> str:
+    """Get the only line that the bot logged at `ERROR`"""
+    (error,) = (line for line in text.splitlines() if '| ERROR |' in line)
+    return error
+
+
+@pytest.mark.parametrize('has_joined', [False, True])
+async def test_rejection_is_logged_before_exit(
+    config_server: FakeRoRServer,
+    tmp_path: Path,
+    *,
+    has_joined: bool
+) -> None:
+    frame = Frame(MessageType.NO_RANK)
+    if not has_joined:
+        config_server.user_info_reply = frame
+
+    write_config(tmp_path, config_server)
+
+    async with bot_process(tmp_path) as process:
+        if has_joined:
+            # The bot sends this only after the handshake.
+            await config_server.receive(MessageType.STREAM_DATA)
+            await config_server.send(frame)
+        output, _ = await process.communicate()
 
     # Any other crash would exit with an error too, so check the reason.
-    address = f'{config_server.host}:{config_server.port}'
     (log_file,) = (tmp_path / 'logs').iterdir()
     for text in (output.decode(), log_file.read_text(encoding='utf-8')):
-        (error,) = (line for line in text.splitlines() if '| ERROR |' in line)
-        assert error.endswith(expected.format(address=address))
+        assert get_error(text).endswith(
+            f'Rejected by {config_server.host}:{config_server.port}: '
+            'Server requires a ranked user token'
+        )
     assert process.returncode == 1
+
+
+async def test_reconnects_after_a_kick(
+    config_server: FakeRoRServer,
+    tmp_path: Path
+) -> None:
+    write_config(tmp_path, config_server)
+
+    async with bot_process(tmp_path) as process:
+        await config_server.receive(MessageType.STREAM_DATA)
+        await config_server.send(Frame(
+            MessageType.USER_LEAVE,
+            '\u043f\u043e\u043a\u0430'.encode(),
+            BOT_UID
+        ))
+        await config_server.receive(MessageType.HELLO)
+        async with asyncio.timeout(20):
+            await config_server._received[MessageType.HELLO].get()
+        assert process.returncode is None
+
+    (log_file,) = (tmp_path / 'logs').iterdir()
+    assert get_error(log_file.read_text(encoding='utf-8')).endswith(
+        f'Connection to {config_server.host}:{config_server.port} ended: '
+        'ConnectionError("Disconnected from the server: '
+        r"'\u043f\u043e\u043a\u0430'"
+        '")'
+    )
 
 
 async def test_starts_from_another_directory(

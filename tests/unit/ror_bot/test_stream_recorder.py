@@ -607,3 +607,24 @@ async def test_playback_sends_frames_when_they_are_due(
         assert connection.send_actor_stream_data.await_args_list == [
             call(SID, frame) for frame in frames[:sent]
         ]
+
+
+async def test_failed_save_does_not_stop_the_end_of_a_session(
+    recordings: Path,
+    connection: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    save_recording(recordings / 'source.rec')
+    source = Recording.load('source.rec', connection)
+    connection.users[UID].get_stream.return_value = Stream(source.stream)
+
+    recorder = StreamRecorder(connection)
+    recorder.start_recording(source.user, SID)
+    recorder.recordings[UID][SID].frames.append(b'frame')
+    monkeypatch.setattr(Recording, 'save', Mock(side_effect=OSError('full')))
+    recorder.end_session()
+
+    assert recorder.recordings == {}
+    assert recorder.last_recording == 'source.rec'
+    assert 'Could not save recording' in caplog.text
