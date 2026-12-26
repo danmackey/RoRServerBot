@@ -24,13 +24,15 @@ class UserRegistry(Mapping[int, User]):
 
     def __init__(self) -> None:
         self._users: dict[int, User] = {}
-        self._bots: set[tuple[int, str]] = set()
-        """The uid and username of the bot in each connection. After a drop,
-        the server can list the earlier one until it notices."""
+        self._bot_uids: set[int] = set()
+        """The users who are the bot. After a drop, the server can list the
+        bot of the earlier connection too, until it notices."""
+        self._last_bot_uid = 0
         self._cleared_players: set[tuple[int, str]] = set()
         """The uid and username of the players who can still be on the server
-        when the bot returns. A restarted server gives out the same uids
-        again, but rarely to the same usernames."""
+        when the bot returns."""
+        self._cleared_bots: set[tuple[int, str]] = set()
+        """The same for the bot of earlier connections."""
         self.stats = GlobalStats()
         """The statistics, without the bot. The distances and connection
         times don't include the players who are online."""
@@ -106,12 +108,20 @@ class UserRegistry(Mapping[int, User]):
 
         self._users[user_info.unique_id] = User(info=user_info)
 
-        player = (user_info.unique_id, user_info.username)
         if is_bot:
-            self._bots.add(player)
-        elif player in self._cleared_players:
-            self._cleared_players.remove(player)
-        elif player not in self._bots:
+            # Uids only go up, until the server restarts and everyone joins
+            # again.
+            if user_info.unique_id <= self._last_bot_uid:
+                self._cleared_players.clear()
+                self._cleared_bots.clear()
+            self._last_bot_uid = user_info.unique_id
+
+        key = (user_info.unique_id, user_info.username)
+        if is_bot or key in self._cleared_bots:
+            self._bot_uids.add(user_info.unique_id)
+        elif key in self._cleared_players:
+            self._cleared_players.remove(key)
+        else:
             self.stats.add_user(user_info.username)
 
         logger.debug(
@@ -146,7 +156,10 @@ class UserRegistry(Mapping[int, User]):
         """
         user = self[uid]
         del self._users[uid]
-        self._add_to_total(user)
+        if uid in self._bot_uids:
+            self._bot_uids.remove(uid)
+        else:
+            self._add_to_total(user)
 
         logger.debug(
             '[USER] Deleted username=%r uid=%d %s',
@@ -159,27 +172,23 @@ class UserRegistry(Mapping[int, User]):
         """Forgets every user, and adds the players' statistics to the total.
         Call this when the connection ends, because their connection times
         end now."""
-        for user in self._users.values():
-            self._add_to_total(user)
-
-        players = {
-            (user.unique_id, user.username) for user in self._users.values()
-        } - self._bots
-        # The bot can lose a connection before it hears of the players.
-        if players:
-            self._cleared_players = players
+        # The bot can lose a connection before it hears of every player, so
+        # keep the ones from before.
+        for uid, user in self._users.items():
+            if uid in self._bot_uids:
+                self._cleared_bots.add((uid, user.username))
+            else:
+                self._cleared_players.add((uid, user.username))
+                self._add_to_total(user)
 
         self._users.clear()
+        self._bot_uids.clear()
 
     def _add_to_total(self, user: User) -> None:
-        """Adds the statistics of a user who is gone to the total, unless
-        it's the bot.
+        """Adds the statistics of a player who is gone to the total.
 
-        :param user: The user.
+        :param user: The player.
         """
-        if (user.unique_id, user.username) in self._bots:
-            return
-
         self.stats += user.stats
         self.stats.connection_times.append(
             datetime.now() - user.stats.online_since

@@ -168,6 +168,7 @@ async def test_statistics_survive_a_drop(
                 ))
 
         run.supervisor.on_state_change(add_totals)
+        server.bot_uid += 10
         drop(server)
         await run.wait_for(CONNECTED, 2)
         assert totals == [(0, 5, 1)]

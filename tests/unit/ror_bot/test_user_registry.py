@@ -236,13 +236,22 @@ def test_clear_adds_statistics_to_the_total(users: UserRegistry) -> None:
     assert users.stats.user_count == 2
 
 
-def test_player_who_stayed_is_counted_once(users: UserRegistry) -> None:
+@pytest.mark.parametrize('heard_of', [0, 1, 2])
+def test_player_who_stayed_is_counted_once(
+    users: UserRegistry,
+    heard_of: int
+) -> None:
+    players = [make_info(1, 'first'), make_info(2, 'second')]
     users.clear()
-    # The bot can lose the next connection before it hears of the players.
-    users.add(make_info(9, 'bot'), is_bot=True)
+    # The bot can lose the next connection before it hears of every player.
+    users.add(make_info(8, 'bot'), is_bot=True)
+    for player in players[:heard_of]:
+        users.update(player)
     users.clear()
 
-    users.update(make_info(1, 'first'))
+    users.add(make_info(9, 'bot'), is_bot=True)
+    for player in players:
+        users.update(player)
     assert users.stats.user_count == 2
 
     # This is a new visit.
@@ -251,41 +260,42 @@ def test_player_who_stayed_is_counted_once(users: UserRegistry) -> None:
     assert users.stats.user_count == 3
 
 
-@pytest.mark.parametrize(('uid', 'username'), [
-    pytest.param(3, 'first', id='rejoined'),
-    pytest.param(1, 'third', id='server restarted'),
-])
-def test_new_visit_after_clear_is_counted(
-    users: UserRegistry,
-    uid: int,
-    username: str
-) -> None:
+@pytest.mark.parametrize('bot_uid', [1, 3])
+def test_everyone_is_new_after_a_server_restart(bot_uid: int) -> None:
+    users = UserRegistry()
+    users.add(make_info(3, 'bot'), is_bot=True)
+    users.add(make_info(2, 'player'))
     users.clear()
-    users.add(make_info(uid, username))
+
+    # The server starts at the lowest uid again.
+    users.add(make_info(bot_uid, 'bot'), is_bot=True)
+    users.add(make_info(2, 'player'))
+    assert users.stats.user_count == 2
+
+
+def test_rejoined_player_after_clear_is_counted(users: UserRegistry) -> None:
+    users.clear()
+    users.add(make_info(3, 'first'))
     assert users.stats.user_count == 3
 
 
-def test_bot_is_not_counted(users: UserRegistry) -> None:
-    users.add(make_info(3, 'bot'), is_bot=True)
-    set_distances(users, 3, 1)
+# A script on the server can rename the bot.
+@pytest.mark.parametrize('name', ['bot', '[BOT] bot'])
+def test_bot_is_not_counted(name: str) -> None:
+    users = UserRegistry()
+    users.add(make_info(1, 'bot'), is_bot=True)
+    set_distances(users, 1, 1)
     # The server sends the bot its own info later.
-    users.update(make_info(3, 'bot'))
+    users.update(make_info(1, name))
+    users.clear()
+
+    # The server can still list the bot of the lost connection.
+    users.add(make_info(2, 'bot'), is_bot=True)
+    users.add(make_info(1, name))
+    users.delete(1)
     users.clear()
 
     assert get_distances(users.stats) == (0, 0, 0, 0)
-    assert len(users.stats.connection_times) == 2
-    assert users.stats.usernames == {'first', 'second'}
-    assert users.stats.user_count == 2
-
-    # The server can still list the bot of the lost connection.
-    users.add(make_info(4, 'bot2'), is_bot=True)
-    users.add(make_info(3, 'bot'))
-    users.delete(3)
-    assert users.stats.user_count == 2
-    assert len(users.stats.connection_times) == 2
-
-    # A restarted server can give a player the bot's earlier uid.
-    users.add(make_info(3, 'third'))
-    users.clear()
-    assert users.stats.user_count == 3
-    assert len(users.stats.connection_times) == 3
+    assert users.stats.connection_times == []
+    assert users.stats.usernames == set()
+    assert users.stats.user_count == 0
