@@ -37,8 +37,9 @@ COUNTDOWN_DEFAULT_SEC = 3
 COUNTDOWN2_SEC = 5
 """The length of the `countdown2` command."""
 
-SAY_MAX_BYTES = 255
-"""The most text, in bytes, that the server's `!say` command takes."""
+SERVER_COMMAND_MAX_BYTES = 255
+"""The most text, in bytes, that the server's `!say`, `!kick` and `!ban`
+commands take."""
 
 STAFF = AuthStatus.MOD | AuthStatus.ADMIN
 
@@ -662,13 +663,13 @@ class RoRClient:
         :param uid: The uid of the player.
         :param message: The message to send. It must not start with text
         from a player. It's cut after the last whole character that fits
-        in `SAY_MAX_BYTES`.
+        in `SERVER_COMMAND_MAX_BYTES`.
         """
         # `send_private_chat` doesn't work. See docs/protocol.md.
         if self.auth_status.has_any(STAFF):
             await self.say(uid, message)
         else:
-            await self.send_chat(cut_text(message, SAY_MAX_BYTES))
+            await self.send_chat(cut_text(message, SERVER_COMMAND_MAX_BYTES))
 
     async def send_private_chat(self, uid: int, message: str) -> None:
         """Send a private chat message to a user.
@@ -683,18 +684,20 @@ class RoRClient:
 
         :param uid: The uid of the user to kick.
         :param reason: The reason for kicking the user, defaults to
-        'No reason given'
+        'No reason given'. It's cut after the last whole character that
+        fits in `SERVER_COMMAND_MAX_BYTES`.
         """
-        await self.send_chat(f'!kick {uid} {reason}')
+        await self._send_server_command('kick', uid, reason)
 
     async def ban(self, uid: int, reason: str = 'No reason given') -> None:
         """Bans a user from the server.
 
         :param uid: The uid of the user to ban.
         :param reason: The reason for banning the user, defaults to
-        'No reason given'
+        'No reason given'. It's cut after the last whole character that
+        fits in `SERVER_COMMAND_MAX_BYTES`.
         """
-        await self.send_chat(f'!ban {uid} {reason}')
+        await self._send_server_command('ban', uid, reason)
 
     async def say(self, uid: int, message: str) -> None:
         """Send a message as a user anonymously.
@@ -702,9 +705,25 @@ class RoRClient:
         :param uid: The uid of the user to send the message to. If -1,
         the message will be sent to everyone.
         :param message: The message to send. It's cut after the last whole
-        character that fits in `SAY_MAX_BYTES`.
+        character that fits in `SERVER_COMMAND_MAX_BYTES`.
         """
-        await self.send_chat(f'!say {uid} {cut_text(message, SAY_MAX_BYTES)}')
+        await self._send_server_command('say', uid, message)
+
+    async def _send_server_command(
+        self,
+        command: str,
+        uid: int,
+        text: str
+    ) -> None:
+        """Run a command of the server that takes a user and a text.
+
+        :param command: The name of the command, without the `!`.
+        :param uid: The uid of the user.
+        :param text: The text. It's cut after the last whole character that
+        fits in `SERVER_COMMAND_MAX_BYTES`.
+        """
+        text = cut_text(text, SERVER_COMMAND_MAX_BYTES)
+        await self.send_chat(f'!{command} {uid} {text}')
 
     async def send_game_cmd(self, cmd: str) -> None:
         """Send a game command to the server.

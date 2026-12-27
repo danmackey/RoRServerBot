@@ -85,7 +85,7 @@ The server passes a `STREAM_UNREGISTER` on to every client that has sent stream 
 
 A 2.45 server returns a private message (`UTF8_PRIVCHAT`) to its sender, because it looks up the sender's id instead of the recipient's. The recipient gets nothing.
 
-The server's `!say <uid> <text>` chat command reaches one player, who sees `Host(private): <text>`. The sender has to be a moderator or admin. The text can have at most 255 bytes, so never send more.
+The server's `!say <uid> <text>` chat command reaches one player, who sees `Host(private): <text>`. The sender has to be a moderator or admin. The text can have at most 255 bytes, so never send more. The same limit applies to the reason of `!kick` and `!ban`.
 
 ## Chat text in the game
 
