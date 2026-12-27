@@ -1496,6 +1496,36 @@ async def test_chat_fits_the_protocol(
     assert ('Cut a message' in caplog.text) == is_cut
 
 
+async def test_node_data_is_not_logged(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, 'ror_server_bot')
+    received: asyncio.Future[StreamDataEvent] = asyncio.Future()
+    connection.on(StreamDataEvent, received.set_result)
+    payload = pack_truck(20) + b'NODES' * 100
+
+    async with connected(connection):
+        await send_player(server)
+        await server.send(make_spawn(PLAYER_UID, 12))
+        await server.send(
+            Frame(MessageType.STREAM_DATA, payload, PLAYER_UID, 12)
+        )
+        event = await asyncio.wait_for(received, timeout=5)
+        assert isinstance(event.data, ActorStreamData)
+        await connection.send(
+            MessageType.STREAM_DATA,
+            event.data.pack(),
+            stream_id=12
+        )
+
+    assert event.data.pack() == payload
+    assert 'stream_data=ActorStreamData(time=1, ' in caplog.text
+    assert caplog.text.count('<500 more>') == 2
+    assert 'NODES' not in caplog.text
+
+
 OWN_TRUCK = [make_spawn(PLAYER_UID, 12), make_drive(PLAYER_UID, 12, 20)]
 OTHER_TRUCK = [make_spawn(DRIVER_UID, 12), make_drive(DRIVER_UID, 12, 30)]
 

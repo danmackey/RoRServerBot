@@ -880,13 +880,14 @@ class RoRConnection:
         stream = user.get_stream(packet.stream_id)
         register = stream.register
 
-        logger.debug(
-            'User %r with uid=%d sent data for %s stream with sid=%d',
-            user.username,
-            packet.source,
-            register.type.name.lower(),
-            register.origin_stream_id
-        )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                'User %r with uid=%d sent data for %s stream with sid=%d',
+                user.username,
+                packet.source,
+                register.type.name.lower(),
+                register.origin_stream_id
+            )
 
         stream_data: StreamData | None = None
         if register.type in (StreamType.CHARACTER, StreamType.ACTOR):
@@ -916,7 +917,7 @@ class RoRConnection:
                 or user.current_stream is None
             ):
                 user.set_current_stream(packet.source, packet.stream_id)
-            logger.debug('[STREAM] stream_data=%s', stream_data)
+            logger.debug('[STREAM] stream_data=%r', stream_data)
         elif register.type in (StreamType.CHAT, StreamType.AI):
             stream_data = None
         else:
@@ -971,8 +972,11 @@ class RoRConnection:
         :param event: The event to emit.
         """
         name = event.type.value
-        if event.type is not RoRClientEvent.FRAME_STEP:
+        if (
             # we do not need to log every frame_step event emit
+            event.type is not RoRClientEvent.FRAME_STEP
+            and logger.isEnabledFor(logging.DEBUG)
+        ):
             logger.debug(
                 '[EMIT] event=%r listeners=%d',
                 name,

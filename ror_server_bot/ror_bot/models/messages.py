@@ -8,7 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler
 from pydantic_core import core_schema
 
 from ror_server_bot import RORNET_VERSION
-from ror_server_bot.logging import pformat
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
     AuthStatus,
@@ -153,9 +152,6 @@ class Message(BaseModel):
             ))
         )
 
-    def __str__(self) -> str:
-        return pformat(self)
-
     def __bytes__(self) -> bytes:
         return self.pack()
 
@@ -212,8 +208,8 @@ class UserInfo(Message):
     """Reserved for future options."""
 
     def __repr_args__(self) -> Iterable[tuple[str | None, Any]]:
-        """Redact the secrets in every string form, including `pformat`
-        and the models that hold a user info. An empty value is shown."""
+        """Redact the secrets in every string form, including those of the
+        models that hold a user info. An empty value is shown."""
         for name, value in super().__repr_args__():
             if name in ('user_token', 'server_password') and value:
                 yield name, '<redacted>'
@@ -371,8 +367,9 @@ class ActorStreamData(Message):
     flag_mask: Annotated[NetMask, UINT32]
     light_mask: Annotated[LightMask, UINT32]
     position: Annotated[Vector3, VECTOR3]
-    node_data: bytes
-    """The rest of the message, which has no fixed size."""
+    node_data: bytes = Field(repr=False)
+    """The rest of the message, which has no fixed size. It is too long for
+    the logs."""
 
     @classmethod
     def from_bytes(cls, data: bytes) -> Self:

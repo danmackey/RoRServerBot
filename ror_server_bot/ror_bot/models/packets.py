@@ -1,9 +1,10 @@
 import struct
-from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import ClassVar
 
 from ror_server_bot.ror_bot.enums import MessageType
+
+from .messages import ActorStreamData
 
 
 @dataclass(frozen=True, repr=False)
@@ -30,14 +31,24 @@ class Packet:
         )
 
     def __repr__(self) -> str:
-        payload = '<redacted>' if self.has_secrets else repr(self.payload)
+        # A vehicle's node data is long, and starts after its fixed fields.
+        # The data of a character is shorter than those.
+        shown_size = ActorStreamData.calc_size()
+        hidden_size = len(self.payload) - shown_size
+
+        if self.has_secrets:
+            payload = '<redacted>'
+        elif hidden_size > 0 and self.type in (
+            MessageType.STREAM_DATA,
+            MessageType.STREAM_DATA_DISCARDABLE,
+        ):
+            payload = f'{self.payload[:shown_size]!r}<{hidden_size} more>'
+        else:
+            payload = repr(self.payload)
         return (
             f'Packet(type={self.type!r}, source={self.source}, '
             f'stream_id={self.stream_id}, payload={payload})'
         )
-
-    def __pretty__(self, **_: object) -> Iterator[str]:
-        yield repr(self)  # `pformat` would show the fields
 
     def pack(self) -> bytes:
         return struct.pack(
