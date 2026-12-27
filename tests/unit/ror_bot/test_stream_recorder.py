@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, call, Mock
 
 import pytest
+from pyee.asyncio import AsyncIOEventEmitter
 
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
 from ror_server_bot.ror_bot import RoRClient
@@ -170,6 +171,17 @@ def connection() -> Mock:
     connection.register_stream.return_value = SID
     connection.users = {UID: Mock(spec=User)}
     return connection
+
+
+@pytest.fixture
+def emitter(connection: Mock) -> AsyncIOEventEmitter:
+    """The real event emitter that the connection registers listeners on"""
+    real = RoRConnection(
+        username='', user_token='', password='', host='', port=0
+    )
+    connection.on = real.on
+    connection.remove_listener = real.remove_listener
+    return real._event_emitter
 
 
 def save_recording(path: Path) -> None:
@@ -701,10 +713,12 @@ async def test_playback_sends_frames_when_they_are_due(
     await playback.play()
 
     # The first frame is due at once, and the second one after 0.1 seconds.
-    for sent in (1, 1, 2):
+    # The next loop leaves out the first one, which has no time to wait.
+    expected = [*frames, frames[1]]
+    for sent in (1, 1, 2, 2, 3):
         await playback._on_frame_step(FrameStepEvent(0.0625))
         assert connection.send_actor_stream_data.await_args_list == [
-            call(SID, frame) for frame in frames[:sent]
+            call(SID, frame) for frame in expected[:sent]
         ]
 
 
@@ -877,13 +891,9 @@ async def test_failed_save_does_not_stop_the_end_of_a_session(
 
 async def test_end_of_a_session_after_a_failed_stop(
     recordings: Path,
-    connection: Mock
+    connection: Mock,
+    emitter: AsyncIOEventEmitter
 ) -> None:
-    emitter = RoRConnection(
-        username='', user_token='', password='', host='', port=0
-    )
-    connection.on = emitter.on
-    connection.remove_listener = emitter.remove_listener
     save_recording(recordings / 'source.rec')
     source = Recording.load(recordings, 'source.rec')
     recorder = StreamRecorder(connection, recordings)
@@ -892,9 +902,7 @@ async def test_end_of_a_session_after_a_failed_stop(
         register = source.stream.model_copy(update={'origin_stream_id': sid})
         connection.users[UID].get_stream.return_value = Stream(register)
         recorder.start_recording(source.user, sid)
-    with pytest.raises(StreamRecordingError, match='ALREADY_RECORDING'):
-        recorder.start_recording(source.user, SID + 1)
-    with pytest.raises(StreamRecordingError, match='NO_DATA_RECORDED'):
+    with pytest.raises(StreamRecordingError, match='Nothing was recorded'):
         recorder.stop_recording(UID, SID)
 
     recording = recorder.recordings[UID, SID + 1].recording
@@ -903,4 +911,162 @@ async def test_end_of_a_session_after_a_failed_stop(
 
     assert (recordings / recording.filename).is_file()
     assert recorder.recordings == {}
-    assert emitter._event_emitter.listeners('stream_data') == []
+    assert not emitter.listeners('stream_data')
+
+
+async def test_stop_without_frames_leaves_nothing_behind(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter
+) -> None:
+    save_recording(recordings / 'source.rec')
+    source = Recording.load(recordings, 'source.rec')
+    connection.users[UID].get_stream.return_value = Stream(source.stream)
+    recorder = StreamRecorder(connection, recordings)
+
+    recorder.start_recording(source.user, SID)
+    assert len(emitter.listeners('stream_data')) == 1
+    with pytest.raises(StreamRecordingError, match='Nothing was recorded'):
+        recorder.stop_recording(UID, SID)
+
+    assert recorder.recordings == {}
+    assert not emitter.listeners('stream_data')
+    assert [path.name for path in recordings.iterdir()] == ['source.rec']
+    assert recorder.last_recording == 'source.rec'
+
+    # The same stream can be recorded again.
+    recorder.start_recording(source.user, SID)
+    recorder.recordings[UID, SID].recording.frames.append(FRAME)
+    recorder.stop_recording(UID, SID)
+    assert not emitter.listeners('stream_data')
+
+
+async def test_refuses_second_recording_of_a_stream(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter
+) -> None:
+    save_recording(recordings / 'source.rec')
+    source = Recording.load(recordings, 'source.rec')
+    connection.users[UID].get_stream.return_value = Stream(source.stream)
+    recorder = StreamRecorder(connection, recordings)
+
+    recorder.start_recording(source.user, SID)
+    session = recorder.recordings[UID, SID]
+    with pytest.raises(StreamRecordingError, match='already being recorded'):
+        recorder.start_recording(source.user, SID)
+
+    assert recorder.recordings == {(UID, SID): session}
+    assert session.is_recording
+    assert len(emitter.listeners('stream_data')) == 1
+
+
+async def test_stops_every_playback(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter
+) -> None:
+    save_recording(recordings / 'source.rec')
+    sids = [SID, SID + 1, SID + 2]
+    connection.register_stream.side_effect = sids
+    recorder = StreamRecorder(connection, recordings)
+    for _ in sids:
+        await recorder.play_recording('source.rec')
+    playbacks = recorder.playlist.copy()
+    assert len(emitter.listeners('frame_step')) == 3
+
+    await recorder.stop_playback()
+
+    assert connection.unregister_stream.await_args_list == [
+        call(sid) for sid in sids
+    ]
+    assert recorder.playlist == []
+    assert not emitter.listeners('frame_step')
+    for playback in playbacks:
+        assert playback.status is PlaybackStatus.STOPPED
+
+
+@pytest.mark.parametrize('drops', [False, True])
+async def test_stops_each_playback_once(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    drops: bool
+) -> None:
+    save_recording(recordings / 'source.rec')
+    connection.register_stream.side_effect = [SID, SID + 1]
+    recorder = StreamRecorder(connection, recordings)
+    for _ in range(2):
+        await recorder.play_recording('source.rec')
+
+    async def unregister(sid: int) -> None:
+        # Something else stops the playbacks while this one is sending.
+        if sid == SID:
+            if drops:
+                recorder.end_session()
+            else:
+                await recorder.stop_playback()
+
+    connection.unregister_stream.side_effect = unregister
+    await recorder.stop_playback()
+
+    # The ids mean nothing after a drop.
+    sids = [SID] if drops else [SID, SID + 1]
+    assert connection.unregister_stream.await_args_list == [
+        call(sid) for sid in sids
+    ]
+    assert recorder.playlist == []
+    assert not emitter.listeners('frame_step')
+
+
+async def test_failed_unregister_leaves_no_listener(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter
+) -> None:
+    save_recording(recordings / 'source.rec')
+    connection.unregister_stream.side_effect = ConnectionError
+    recorder = StreamRecorder(connection, recordings)
+    await recorder.play_recording('source.rec')
+
+    with pytest.raises(ConnectionError):
+        await recorder.stop_playback(SID)
+
+    assert recorder.playlist == []
+    assert not emitter.listeners('frame_step')
+
+
+async def test_end_of_a_session_stops_playbacks(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter
+) -> None:
+    save_recording(recordings / 'source.rec')
+    recorder = StreamRecorder(connection, recordings)
+    await recorder.play_recording('source.rec')
+    [playback] = recorder.playlist
+
+    recorder.end_session()
+
+    assert playback.status is PlaybackStatus.STOPPED
+    assert recorder.playlist == []
+    assert not emitter.listeners('frame_step')
+    connection.unregister_stream.assert_not_called()
+
+
+async def test_plays_recording_with_one_frame(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    recording = Recording.load(recordings, 'source.rec')
+    assert recording.frames == [FRAME]
+    playback = PlaybackSession(connection, recording)
+    await playback.play()
+
+    for _ in range(3):
+        await playback._on_frame_step(FrameStepEvent(0.05))
+
+    assert connection.send_actor_stream_data.await_args_list == [
+        call(SID, FRAME)
+    ] * 3

@@ -61,19 +61,19 @@ def resolve_recording(folder: Path, filename: str) -> Path:
 class RecordingStatus(Enum):
     """The status of a recording."""
 
-    NONE = auto()
-    """No recording is happening."""
+    STOPPED = auto()
+    """The recording hasn't started, or it has ended."""
     RECORDING = auto()
     PAUSED = auto()
-    STOPPED = auto()
 
 
 class PlaybackStatus(Enum):
-    NONE = auto()
-    """No playback is happening."""
+    """The status of a playback."""
+
     STOPPED = auto()
-    PAUSED = auto()
+    """The playback hasn't started, or it has ended."""
     PLAYING = auto()
+    PAUSED = auto()
 
 
 class Recording(BaseModel):
@@ -158,7 +158,7 @@ class Recording(BaseModel):
         :param folder: The recordings folder, which has to exist.
         """
         if not self.frames:
-            raise StreamRecordingError('ERROR-NO_DATA_RECORDED')
+            raise StreamRecordingError('Nothing was recorded')
 
         logger.info('[REC] Saving recording %s', self.filename)
 
@@ -191,7 +191,7 @@ class RecordingSession:
         """
         self.server = server
         self.recording = recording
-        self._status = RecordingStatus.NONE
+        self._status = RecordingStatus.STOPPED
 
     @property
     def is_recording(self) -> bool:
@@ -265,7 +265,7 @@ class PlaybackSession:
         """
         self.server = server
         self.recording = recording
-        self._status = PlaybackStatus.NONE
+        self._status = PlaybackStatus.STOPPED
         self._stream_id: int | None = None
         self._time_delta = 0.0
         self._last_frame_idx = 0
@@ -314,8 +314,10 @@ class PlaybackSession:
                 # advance 1 frame in index
                 self._last_frame_idx = self._curr_frame_idx
                 self._curr_frame_idx += 1
-                if self._curr_frame_idx > len(self.recording.frames) - 1:
-                    self._curr_frame_idx = 1
+                frame_count = len(self.recording.frames)
+                if self._curr_frame_idx >= frame_count:
+                    # A single frame repeats on every step.
+                    self._curr_frame_idx = min(1, frame_count - 1)
                     self._last_frame_idx = 0
 
                 # stream the frame
@@ -352,20 +354,18 @@ class PlaybackSession:
 
     async def stop(self) -> None:
         """Stop playback, and remove the stream from the server."""
-        logger.info('[REC] Stopping playback %s', self.recording.filename)
-
-        self.pause()
-
         if self._stream_id is None:
             raise StreamRecordingError('ERROR-NO_STREAM_ID')
 
+        # Sending can fail.
+        self.end()
         await self.server.unregister_stream(self._stream_id)
-        self.server.remove_listener(FrameStepEvent, self._on_frame_step)
 
     def end(self) -> None:
-        """Stop playback after the connection ended, when nothing can be
-        sent."""
-        self.pause()
+        """Stop playback without telling the server, such as after the
+        connection ended."""
+        logger.info('[REC] Stopping playback %s', self.recording.filename)
+        self._status = PlaybackStatus.STOPPED
         self.server.remove_listener(FrameStepEvent, self._on_frame_step)
 
 
@@ -426,7 +426,7 @@ class StreamRecorder:
         key = (user.unique_id, stream.origin_stream_id)
         # Replacing the other recording would leave its listener behind.
         if key in self.recordings:
-            raise StreamRecordingError('ERROR-ALREADY_RECORDING')
+            raise StreamRecordingError('That stream is already being recorded')
 
         recording = Recording(
             user=user,
@@ -545,7 +545,12 @@ class StreamRecorder:
                 playback.resume()
 
     async def stop_playback(self, stream_id: int | None = None) -> None:
-        for playback in self.playlist:
-            if stream_id is None or playback.stream_id == stream_id:
-                await playback.stop()
+        stopping = [
+            playback for playback in self.playlist
+            if stream_id is None or playback.stream_id == stream_id
+        ]
+        for playback in stopping:
+            # Another stop, or the end of the connection, can come first.
+            if playback in self.playlist:
                 self.playlist.remove(playback)
+                await playback.stop()
