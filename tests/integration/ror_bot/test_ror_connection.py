@@ -3,7 +3,7 @@ import contextlib
 import logging
 import struct
 import time
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -1680,6 +1680,63 @@ async def test_current_stream_of_the_bot(
         vehicle = connection.users.get_current_stream(player)
         assert vehicle.position == Vector3(x=50)
         assert bot.stats.meters_driven == 0
+
+
+async def register_truck(connection: RoRConnection) -> int:
+    """Register a vehicle of the bot, and get its stream id"""
+    return await connection.register_stream(
+        stream_register_factory(pack_stream(StreamType.ACTOR, 'agorao.truck'))
+    )
+
+
+async def send_truck(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    sid: int
+) -> int:
+    """Send a frame of the bot's vehicle, and get the time that arrives"""
+    await connection.send_actor_stream_data(
+        sid,
+        ActorStreamData.from_bytes(pack_truck(0))
+    )
+    while True:
+        # The bot's character sends the same type.
+        frame = await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
+        if frame.stream_id == sid:
+            return ActorStreamData.from_bytes(frame.payload).time
+
+
+async def test_actor_time_restarts_when_the_field_is_full(
+    server: FakeRoRServer,
+    connection: RoRConnection
+) -> None:
+    async with connected(connection):
+        sid = await register_truck(connection)
+        connection._joined_at -= 25 * 24 * 60 * 60
+        sent_time = await send_truck(server, connection, sid)
+
+    # 25 days in milliseconds, minus 2**31.
+    assert 0 <= sent_time - 12_516_352 < 5000
+
+
+async def test_system_clock_does_not_change_the_actor_time(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = time.time()
+    sent_times = []
+
+    async with connected(connection):
+        sid = await register_truck(connection)
+        for clock_change in 0, -3600, 3600:
+            clock = Mock(return_value=now + clock_change)
+            monkeypatch.setattr(time, 'time', clock)
+            sent_times.append(await send_truck(server, connection, sid))
+            await asyncio.sleep(0.05)
+
+    first, second, third = sent_times
+    assert 0 <= first < second < third < 5000
 
 
 async def test_handlers_emit_events(
