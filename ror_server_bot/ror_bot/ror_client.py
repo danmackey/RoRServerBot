@@ -228,7 +228,7 @@ class RoRClient:
             # The server gives the same user and stream ids to other players
             # after a reconnect.
             self._dispatcher.forget_all_users()
-            self.stream_recorder.end_session()
+            await self.stream_recorder.end_session()
 
     async def _on_frame_step(self, event: FrameStepEvent) -> None:
         self._frame_count += 1
@@ -546,7 +546,7 @@ class RoRClient:
                 self.stream_recorder.start_recording(uid, sid, filename)
                 await ctx.reply(f'Started recording uid={uid} sid={sid}')
             case RecordingCommand.STOP:
-                saved = self.stream_recorder.stop_recording(uid, sid)
+                saved = await self.stream_recorder.stop_recording(uid, sid)
                 await ctx.reply(
                     f'Stopped recording uid={uid} sid={sid}, saved as {saved}'
                 )

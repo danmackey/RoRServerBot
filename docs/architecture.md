@@ -30,7 +30,7 @@ These are outside the goal:
 | `chat.py` | Splits long replies into chat messages that the game can show, and cuts text to a number of bytes |
 | `packet_handlers.py` | Finds the `@handles(MessageType.X)` methods of `RoRConnection`, one for each message type |
 | `UnreadablePacketLog` | Logs the packets that `RoRConnection` can't read, with a limit on how often |
-| `StreamRecorder` | The recordings folder, the active recordings by user id and stream id, and the active playbacks. It saves a recording and announces the file when the player leaves, the vehicle is removed, or the recording is full |
+| `StreamRecorder` | The recordings folder, the active recordings by user id and stream id, and the active playbacks. It saves a recording and announces the file when the player leaves, the vehicle is removed, or the recording is full. A thread of its own saves and loads the files in order, so that they don't hold up the event loop |
 | `Recording` | The user, stream register, and frames of a recording, as plain data that it saves and loads |
 | `RecordingSession` | Captures the frames of one stream of a user from the events of `RoRConnection` |
 | `PlaybackSession` | Registers a stream of the bot, and sends the frames of a recording when they're due |

@@ -1,9 +1,12 @@
+import asyncio
+import contextvars
 import json
 import logging
 import ntpath
 import re
 import struct
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from enum import auto, Enum
 from pathlib import Path
@@ -305,11 +308,13 @@ class Recording(BaseModel):
             'recording': recording
         }
 
-        contents = json.dumps(data).encode()
         path = folder / self.filename
         try:
             with open(path, 'xb') as file:
-                file.write(contents)
+                # `json.dumps` would hold the interpreter lock for the whole
+                # recording, and block the event loop even from a thread.
+                for chunk in json.JSONEncoder().iterencode(data):
+                    file.write(chunk.encode())
         except FileExistsError as exc:
             raise FilenameTakenError() from exc
         except OSError:
@@ -573,6 +578,13 @@ class StreamRecorder:
         self.recordings: dict[tuple[int, int], RecordingSession] = {}
         """The active recordings, by user id and stream id."""
 
+        # One worker keeps the files in order: a playback can load what was
+        # saved just before, and `last_recording` is the last one to stop.
+        self._file_worker = ThreadPoolExecutor(1, 'recorder')
+        self._saving: set[str] = set()
+        """The casefolded filenames of the recordings that wait for the
+        worker, or that it's saving."""
+
         server.on(UserLeaveEvent, self._on_user_leave)
         server.on(StreamUnregisterEvent, self._on_stream_unregister)
 
@@ -580,6 +592,30 @@ class StreamRecorder:
     def available_recordings(self) -> list[Path]:
         """Get a list of all available recordings."""
         return list(self._folder.glob(RECORDING_PATTERN))
+
+    def _run_in_worker[**P, T](
+        self,
+        func: Callable[P, T],
+        *args: P.args,
+        **kwargs: P.kwargs
+    ) -> asyncio.Future[T]:
+        """Run a function that uses files in the worker thread, after the
+        earlier ones.
+
+        It's submitted before this returns, and runs even if the caller is
+        cancelled.
+
+        :param func: The function.
+        :return: A future with the result.
+        """
+        # The context has the id of the client, for the log.
+        context = contextvars.copy_context()
+        return asyncio.shield(
+            asyncio.get_running_loop().run_in_executor(
+                self._file_worker,
+                lambda: context.run(func, *args, **kwargs)
+            )
+        )
 
     def start_recording(
         self,
@@ -634,8 +670,8 @@ class StreamRecorder:
 
         :param filename: The filename, with or without the extension.
         :return: The filename with the extension.
-        :raises StreamRecordingError: If it isn't valid, or a file or an
-        active recording has it.
+        :raises StreamRecordingError: If it isn't valid, or a file or a
+        recording that isn't saved yet has it.
         """
         path = resolve_recording(self._folder, filename)
         # On Windows, names that only differ in case are the same file.
@@ -643,7 +679,8 @@ class StreamRecorder:
             str(session.recording.filename).casefold()
             for session in self.recordings.values()
         }
-        if path.exists() or path.name.casefold() in active:
+        # `_saving` comes first. A save that ends in between leaves a file.
+        if path.name.casefold() in active | self._saving or path.exists():
             raise FilenameTakenError()
         return Path(path.name)
 
@@ -679,13 +716,14 @@ class StreamRecorder:
         return [sessions[sid]]
 
     def _save(self, recording: Recording) -> str:
-        """Save a recording. If that fails, it's tried again with the default
-        filename: another client can have taken the first one, or it can make
-        the path too long for Windows.
+        """Save a recording, in the worker thread. If that fails, it's tried
+        again with the default filename: another client can have taken the
+        first one, or it can make the path too long for Windows.
 
         :param recording: The recording to save.
         :return: The filename.
         """
+        filename = recording.filename.name
         try:
             recording.save(self._folder)
         except (FilenameTakenError, OSError) as exc:
@@ -696,11 +734,22 @@ class StreamRecorder:
             )
             recording.reset_filename()
             recording.save(self._folder)
+        finally:
+            self._saving.discard(filename.casefold())
 
         self.last_recording = recording.filename.name
         return self.last_recording
 
-    def stop_recording(self, uid: int, sid: int | None = None) -> str:
+    async def stop_recording(self, uid: int, sid: int | None = None) -> str:
+        """Stop and save a recording.
+
+        :param uid: The user who owns the stream, or whose current stream it
+        is.
+        :param sid: The stream, or None for the user's current one.
+        :return: The filename.
+        :raises StreamRecordingError: If the stream isn't being recorded, or
+        nothing was recorded.
+        """
         if sid is None:
             users = self.server.users
             register = users.get_current_stream(users[uid]).register
@@ -712,31 +761,56 @@ class StreamRecorder:
 
         # Saving can fail, such as when nothing was recorded.
         del self.recordings[uid, sid]
-        session.stop()
-        return self._save(session.recording)
+        return await self._run_in_worker(self._save, self._stop(session))
 
-    def end_session(self) -> None:
+    async def end_session(self) -> None:
         """Stop every playback, and stop and save every recording, after the
         connection ended. The user and stream ids mean nothing on the next
-        connection."""
+        connection.
+
+        This returns when all files are written, including those of
+        recordings that stopped earlier."""
         for playback in self.playlist:
             playback.end()
         self.playlist.clear()
 
-        for session in self.recordings.values():
-            self._stop_and_save(session)
+        sessions = list(self.recordings.values())
         self.recordings.clear()
+        await self._stop_and_save(sessions)
 
-    def _stop_and_save(self, session: RecordingSession) -> str:
-        """Stop and save a recording that nobody asked to stop. An error is
-        only logged, because there is no command to answer.
+    def _stop(self, session: RecordingSession) -> Recording:
+        """Stop a session, and reserve the filename until it's saved.
 
-        :param session: The session of the recording.
+        :param session: The session.
+        :return: The recording, which has to be saved with `_save`.
+        """
+        session.stop()
+        self._saving.add(session.recording.filename.name.casefold())
+        return session.recording
+
+    def _stop_and_save(
+        self,
+        sessions: Iterable[RecordingSession]
+    ) -> asyncio.Future[list[str]]:
+        """Stop recordings that nobody asked to stop, and start to save them.
+        Both happen before this returns.
+
+        :param sessions: The sessions of the recordings.
+        :return: A future with what happened to each recording, for the chat.
+        """
+        recordings = [self._stop(session) for session in sessions]
+        return self._run_in_worker(
+            lambda: [self._try_save(recording) for recording in recordings]
+        )
+
+    def _try_save(self, recording: Recording) -> str:
+        """Save a recording, in the worker thread. An error is only logged,
+        because there is no command to answer.
+
+        :param recording: The recording to save.
         :return: What happened to the recording, for a chat message.
         """
-        recording = session.recording
         try:
-            session.stop()
             if not recording.frames:
                 return 'nothing was recorded'
             return f'saved as {self._save(recording)}'
@@ -754,26 +828,32 @@ class StreamRecorder:
     ) -> ListenerResult:
         """Stop and save recordings whose source is gone, or that are full.
 
-        This happens before the return, and not in the coroutine. The stream
-        id could be in use again by the time that it runs, and the end of the
-        connection would cancel it.
+        They stop, and the save starts, before the return and not in the
+        coroutine. The stream id could be in use again by the time that it
+        runs, and the end of the connection would cancel it.
 
         :param keys: The user and stream ids of the recordings.
         :param reason: Why they stop, for the chat message.
         :return: A coroutine that announces the results, or None if there
         are no recordings.
         """
-        messages = []
-        for key in keys:
-            result = self._stop_and_save(self.recordings.pop(key))
-            uid, sid = key
-            messages.append(
+        if not keys:
+            return None
+        results = self._stop_and_save(
+            [self.recordings.pop(key) for key in keys]
+        )
+        return self._announce(keys, reason, results)
+
+    async def _announce(
+        self,
+        keys: list[tuple[int, int]],
+        reason: str,
+        results: asyncio.Future[list[str]]
+    ) -> None:
+        for (uid, sid), result in zip(keys, await results, strict=True):
+            message = (
                 f'Stopped recording uid={uid} sid={sid} ({reason}), {result}'
             )
-        return self._announce(messages) if messages else None
-
-    async def _announce(self, messages: list[str]) -> None:
-        for message in messages:
             # A long filename may not fit in one chat message.
             for part in split_chat_message(message):
                 await self.server.send_chat(part)
@@ -802,6 +882,19 @@ class StreamRecorder:
         for session in self._find_recordings(uid, stream_id):
             session.resume()
 
+    def _load(self, filename: str | None) -> Recording:
+        """Load a recording, in the worker thread.
+
+        :param filename: The filename, or None for the latest recording.
+        :return: The recording.
+        """
+        if filename is None:
+            # An earlier save has to end before this is known.
+            if self.last_recording is None:
+                raise RecordingNotFoundError('There are no recordings to play')
+            filename = self.last_recording
+        return Recording.load(self._folder, filename)
+
     async def play_recording(
         self,
         filename: str | None,
@@ -817,12 +910,7 @@ class StreamRecorder:
         :return: The playback.
         :raises StreamRecordingError: With the reason, if it can't be played.
         """
-        if filename is None:
-            if self.last_recording is None:
-                raise RecordingNotFoundError('There are no recordings to play')
-            filename = self.last_recording
-
-        recording = Recording.load(self._folder, filename)
+        recording = await self._run_in_worker(self._load, filename)
         playback = PlaybackSession(
             self.server,
             recording,

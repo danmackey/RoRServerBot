@@ -1,3 +1,4 @@
+import threading
 import time
 from pathlib import Path
 from unittest.mock import Mock
@@ -6,12 +7,13 @@ import pytest
 
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
+    AuthStatus,
     MessageType,
     StreamType,
 )
 from ror_server_bot.ror_bot.models import ActorStreamData, ActorStreamRegister
 from ror_server_bot.ror_bot.stream_recorder import Recording
-from tests.integration.fake_server import connected, FakeRoRServer
+from tests.integration.fake_server import connected, FakeRoRServer, Frame
 from tests.integration.helpers import make_client, make_player
 
 
@@ -93,3 +95,60 @@ async def test_removes_vehicle_after_playing_once(
         frame = await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
         sent += frame.stream_id == playback.stream_id
     assert sent == len(playback.recording.frames)
+
+
+@pytest.mark.parametrize('is_command', [True, False])
+async def test_saving_does_not_delay_the_heartbeat(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    is_command: bool
+) -> None:
+    saving = threading.Event()
+    has_heartbeats = threading.Event()
+    save = Recording.save
+
+    def wait_and_save(recording: Recording, folder: Path) -> None:
+        saving.set()
+        # The event loop has to go on for the heartbeats to arrive.
+        assert has_heartbeats.wait(5), 'The save held up the heartbeat'
+        save(recording, folder)
+
+    monkeypatch.setattr(Recording, 'save', wait_and_save)
+    source = make_recording()
+    frame = ActorStreamData.from_bytes(
+        bytes(ActorStreamData.calc_size() + 2000)
+    )
+    client = make_client(server, tmp_path)
+    client.server._heartbeat_interval = 0.05
+    player = make_player(auth=AuthStatus.MOD)
+
+    async with connected(client):
+        await server.send(Frame(MessageType.USER_INFO, player.pack(), 8))
+        await server.send(
+            Frame(MessageType.STREAM_REGISTER, source.stream.pack(), 8, 12)
+        )
+        await server.send(Frame(MessageType.CHAT, b'>record start 12 lap', 8))
+        await server.receive(MessageType.CHAT)
+        # 10 minutes, with the 10 frames a second that the game sends at most
+        client.stream_recorder.recordings[8, 12].recording.frames.extend(
+            frame.model_copy(update={'time': index * 100})
+            for index in range(6_000)
+        )
+
+        if is_command:
+            await server.send(Frame(MessageType.CHAT, b'>record stop 12', 8))
+        else:
+            await server.send(Frame(MessageType.USER_LEAVE, b'bye', 8))
+        while not saving.is_set():
+            await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
+        for _ in range(3):
+            await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
+        assert server._received[MessageType.CHAT].empty()
+
+        has_heartbeats.set()
+        reply = await server.receive(MessageType.CHAT)
+        assert reply.payload.endswith(b'saved as lap.rec')
+
+    monkeypatch.undo()
+    assert len(Recording.load(tmp_path, 'lap').frames) == 6_000
