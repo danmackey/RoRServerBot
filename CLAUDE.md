@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Ordering** uses native "blocked by" relationships, which each issue also lists in its Dependencies section.
 - **Labels:** `type:` (task, epic, bug, decision, chore, research), `area:`, `priority:` (p1 needed for its milestone, p2 should have, p3 nice to have), `size:` (s, m, l), `status:` (blocked, needs-decision), and `gate: owner` (the owner approves the plan, PR and merge, even when a session runs on autopilot). Every issue is assigned to danmackey.
 - **Format:** new issues use the forms in `.github/ISSUE_TEMPLATE/`. When you create an issue with `gh`, copy the `###` sections from the matching form, attach it to its epic as a sub-issue, and set the milestone, labels and relationships.
-- **Decisions** are `type: decision` issues. When one is decided, fill in its Decision section, remove `status: needs-decision`, and close it. Record the outcome in `docs/architecture.md`.
+- **Decisions** are `type: decision` issues. When one is decided, fill in its Decision section, remove `status: needs-decision`, and close it. Record the outcome in `docs/architecture.md`, with the status of the code.
 - A PR body starts with `Closes #N`, and the PR copies the issue's labels and milestone.
 - The repository is public. Keep tokens, server passwords and local paths out of issues and docs.
 - `docs/architecture.md`: current and target structure, principles, and design decisions. `docs/protocol.md`: RoRnet facts that the headers don't make obvious. `docs/legacy-parity.md`: what the rewrite still lacks. `docs/testing.md`: test tiers and live checks.
