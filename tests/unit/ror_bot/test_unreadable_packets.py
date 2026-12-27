@@ -7,17 +7,38 @@ import struct
 import pytest
 from pydantic import ValidationError
 
-from ror_server_bot.ror_bot import unreadable_packets
 from ror_server_bot.ror_bot.enums import MessageType
 from ror_server_bot.ror_bot.models import CharacterPositionStreamData, Packet
-from ror_server_bot.ror_bot.unreadable_packets import UnreadablePacketLog
+from ror_server_bot.ror_bot.unreadable_packets import (
+    SUMMARY_INTERVAL,
+    UnreadablePacketLog,
+)
 
-INTERVAL = 0.05
+
+class Clock:
+    """The event loop's time, which moves only when a test advances it"""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def time(self) -> float:
+        return self.now
+
+    async def advance(self, seconds: float) -> None:
+        """Move the time forward, and run the timers that are then due"""
+        self.now += seconds
+        # The loop queues the due timers behind this task, so they have run
+        # only when it gets its second turn.
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
 
 
 @pytest.fixture(autouse=True)
-def short_interval(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(unreadable_packets, 'SUMMARY_INTERVAL', INTERVAL)
+async def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    """Stop the time, so that a slow machine can't end an interval"""
+    clock = Clock()
+    monkeypatch.setattr(asyncio.get_running_loop(), 'time', clock.time)
+    return clock
 
 
 def make_packet(
@@ -28,6 +49,7 @@ def make_packet(
 
 
 async def test_first_failure_is_logged_and_others_are_summarized(
+    clock: Clock,
     caplog: pytest.LogCaptureFixture
 ) -> None:
     log = UnreadablePacketLog()
@@ -37,13 +59,13 @@ async def test_first_failure_is_logged_and_others_are_summarized(
     first = f"[PCKT] Skipped unreadable type={data} uid=8 sid=3 size=1: 'Bad'"
     assert caplog.messages == [first]
 
-    async with asyncio.timeout(5):
-        count = 0
-        while len(caplog.messages) < 2:
-            log.add(make_packet(), ValueError('Bad'))
-            count += 1
-            await asyncio.sleep(0)
-    summary = f'[PCKT] Skipped {count} more unreadable type={data} uid=8'
+    await clock.advance(SUMMARY_INTERVAL / 2)
+    log.add(make_packet(), ValueError('Bad'))
+    log.add(make_packet(), ValueError('Bad'))
+    assert caplog.messages == [first]
+
+    await clock.advance(SUMMARY_INTERVAL / 2)
+    summary = f'[PCKT] Skipped 2 more unreadable type={data} uid=8'
     assert caplog.messages == [first, summary]
 
     # The next interval has started, so this one is only counted.
@@ -53,12 +75,13 @@ async def test_first_failure_is_logged_and_others_are_summarized(
 
 
 async def test_failure_after_a_quiet_interval_is_logged_at_once(
+    clock: Clock,
     caplog: pytest.LogCaptureFixture
 ) -> None:
     log = UnreadablePacketLog()
 
     log.add(make_packet(), ValueError('Old'))
-    await asyncio.sleep(INTERVAL * 2)
+    await clock.advance(SUMMARY_INTERVAL * 2)
     log.add(make_packet(), ValueError('New'))
     log.close()
 
@@ -66,17 +89,17 @@ async def test_failure_after_a_quiet_interval_is_logged_at_once(
 
 
 async def test_quiet_time_starts_at_the_last_failure(
+    clock: Clock,
     caplog: pytest.LogCaptureFixture
 ) -> None:
     log = UnreadablePacketLog()
 
     log.add(make_packet(), ValueError('Old'))
     log.add(make_packet(), ValueError('Old'))
-    async with asyncio.timeout(5):
-        while len(caplog.messages) < 2:
-            await asyncio.sleep(0)
+    await clock.advance(SUMMARY_INTERVAL)
+    assert len(caplog.messages) == 2
     # The interval that the summary started is still open.
-    await asyncio.sleep(INTERVAL / 2)
+    await clock.advance(SUMMARY_INTERVAL / 2)
     log.add(make_packet(), ValueError('New'))
     log.close()
 
@@ -116,6 +139,7 @@ async def test_failures_are_counted_per_source_and_type(
 
 
 async def test_close_logs_what_is_left_and_stops_the_timers(
+    clock: Clock,
     caplog: pytest.LogCaptureFixture
 ) -> None:
     log = UnreadablePacketLog()
@@ -126,7 +150,7 @@ async def test_close_logs_what_is_left_and_stops_the_timers(
 
     assert len(caplog.messages) == 2
     assert 'Skipped 1 more' in caplog.messages[1]
-    await asyncio.sleep(INTERVAL * 2)
+    await clock.advance(SUMMARY_INTERVAL * 2)
     log.close()
     assert len(caplog.messages) == 2
 
