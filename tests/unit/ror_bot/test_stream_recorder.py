@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import struct
 import traceback
@@ -577,6 +578,7 @@ async def test_play_command(
 async def test_recording_listens_to_events(
     caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.DEBUG, 'ror_server_bot')
     connection = RoRConnection(
         username='bot',
         user_token='',
@@ -611,6 +613,8 @@ async def test_recording_listens_to_events(
     session.stop()
     connection._emit(event)
     assert recording.frames == [data]
+    assert '[REC] Data frames=1 ' in caplog.text
+    assert 'frames=[' not in caplog.text
 
 
 @pytest.mark.usefixtures('recordings')
@@ -757,6 +761,40 @@ async def test_playback_leaves_recording_unchanged(connection: Mock) -> None:
 
     assert connection.send_actor_stream_data.await_count == 6
     assert recording == before
+
+
+def test_pauses_every_recording_of_a_user(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    source = Recording.load('source.rec')
+    recorder = StreamRecorder(connection)
+    other_uid = UID + 1
+    connection.users[other_uid] = Mock(spec=User)
+    keys = [(UID, SID), (UID, SID + 1), (other_uid, SID)]
+    for uid, sid in keys:
+        connection.users[uid].get_stream.return_value = Stream(
+            source.stream.model_copy(update={
+                'origin_source_id': uid,
+                'origin_stream_id': sid,
+            })
+        )
+        user = source.user.model_copy(update={'unique_id': uid})
+        recorder.start_recording(user, sid)
+
+    def active() -> list[tuple[int, int]]:
+        return [
+            key for key, session in recorder.recordings.items()
+            if session.is_recording
+        ]
+
+    recorder.pause_recording(UID)
+    assert active() == [(other_uid, SID)]
+    recorder.resume_recording(UID, SID)
+    assert active() == [(UID, SID), (other_uid, SID)]
+    recorder.resume_recording(UID)
+    assert active() == keys
 
 
 async def test_failed_save_does_not_stop_the_end_of_a_session(

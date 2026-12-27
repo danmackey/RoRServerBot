@@ -2,8 +2,6 @@ import logging
 from collections.abc import Iterator, Mapping
 from datetime import datetime
 
-from ror_server_bot.logging import pformat
-
 from .models import GlobalStats, UserInfo
 from .user import Stream, StreamNotFoundError, User
 
@@ -47,13 +45,11 @@ class UserRegistry(Mapping[int, User]):
         try:
             return self._users[uid]
         except KeyError as e:
-            # Formatting every user takes a while.
-            if logger.isEnabledFor(logging.DEBUG):
-                logger.debug(
-                    '[USER] uid=%d not found in users %s',
-                    uid,
-                    pformat(self._users)
-                )
+            logger.debug(
+                '[USER] uid=%d not found in uids=%s',
+                uid,
+                self._users.keys()
+            )
             raise UserNotFoundError(f'User uid={uid} not found') from e
 
     def __iter__(self) -> Iterator[int]:

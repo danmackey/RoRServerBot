@@ -5,7 +5,6 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from ror_server_bot.logging import pformat
 from ror_server_bot.ror_bot.enums import MessageType
 from ror_server_bot.ror_bot.models import Packet
 
@@ -81,8 +80,28 @@ def test_only_user_info_payloads_are_hidden(
     assert packet.has_secrets is is_hidden
     assert ('SECRET' not in str(packet)) is is_hidden
     assert ('SECRET' not in repr(packet)) is is_hidden
-    assert ('SECRET' not in str(pformat(packet))) is is_hidden
     assert packet.pack().endswith(b'SECRET')
+
+
+@pytest.mark.parametrize(('message_type', 'is_cut'), [
+    (MessageType.STREAM_DATA, True),
+    (MessageType.STREAM_DATA_DISCARDABLE, True),
+    (MessageType.CHAT, False),
+])
+def test_node_data_is_cut(message_type: MessageType, is_cut: bool) -> None:
+    fields = b'f' * 52
+    # The type of a received packet is a plain number.
+    text = str(Packet(message_type.value, 7, 10, fields + b'NODES' * 100))
+
+    assert repr(fields)[:-1] in text
+    assert ('NODES' not in text) is is_cut
+    assert ('<500 more>' in text) is is_cut
+
+
+def test_stream_data_without_node_data_is_shown() -> None:
+    packet = Packet(MessageType.STREAM_DATA, 7, 10, b'f' * 52)
+
+    assert repr(packet).endswith(f'payload={packet.payload!r})')
 
 
 def test_packet_is_frozen() -> None:
