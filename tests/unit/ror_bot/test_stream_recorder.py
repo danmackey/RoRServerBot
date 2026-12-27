@@ -686,10 +686,12 @@ async def test_playback_sends_frames_when_they_are_due(
     await playback.play()
 
     # The first frame is due at once, and the second one after 0.1 seconds.
-    for sent in (1, 1, 2):
+    # The next loop leaves out the first one, which has no time to wait.
+    expected = [*frames, frames[1]]
+    for sent in (1, 1, 2, 2, 3):
         await playback._on_frame_step(FrameStepEvent(0.0625))
         assert connection.send_actor_stream_data.await_args_list == [
-            call(SID, frame) for frame in frames[:sent]
+            call(SID, frame) for frame in expected[:sent]
         ]
 
 
