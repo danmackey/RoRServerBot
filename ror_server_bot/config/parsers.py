@@ -65,8 +65,9 @@ def parse_file(file_path: Path) -> Config:
 
     :param file_path: The path to the config file.
     :return: The Config object.
-    :raises ValueError: If the file's suffix isn't supported, or the file
-    or the `.env` file isn't valid.
+    :raises ValueError: If the file's suffix isn't supported, the file or
+    the `.env` file isn't valid, or there is a Discord token without a
+    Discord server.
     """
     match file_path.suffix:
         case '.json':
@@ -89,5 +90,15 @@ def parse_file(file_path: Path) -> Config:
         _apply_secrets(config, env_file)
     except UnicodeDecodeError:
         raise ValueError(f'{env_file} is not a UTF-8 text file') from None
+
+    # The model can't check this, because the token can come from outside.
+    if (
+        config.discord_client_token.get_secret_value()
+        and config.discord_guild_id is None
+    ):
+        raise ValueError(
+            'discord_guild_id: Set the id of the Discord server, or remove '
+            'the Discord token to run without Discord'
+        )
 
     return config

@@ -31,7 +31,7 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 
 - All work happens in the `ror_server_bot/` package, `tests/`, and `tools/`. The `check:` tasks cover all three.
 - The root-level scripts (`RoR_client.py`, `RoRnet.py`, `services_start.py`, `TruckToName.py`, `cr_dict.py`) are the legacy bot from the upstream fork. Read them as a reference when porting behaviour; never edit them.
-- The Discord bridge is not implemented in the new package yet; the legacy scripts are the reference for it.
+- The Discord bridge in `ror_server_bot/discord_bridge/` has only its base and the `help` command so far; the legacy scripts are the reference for the rest.
 
 ## Code style
 
@@ -56,6 +56,12 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 - Adding a packet type: add it to `MessageType`, and declare a method of `RoRConnection` with `@handles(MessageType.X)` from `ror_bot/packet_handlers.py`. All messages use the one `Packet` in `ror_bot/models/packets.py`. A type without a handler is logged and skipped, so don't add empty handlers. If the payload is a `UserInfo`, add the type to `Packet.has_secrets`, which keeps it out of the logs. To send a message, use `RoRConnection.send(type, payload, stream_id=...)`.
 - Adding a chat command: declare a method of `RoRClient` with `@command(...)` from `ror_bot/commands.py`, and answer with `ctx.reply()`. `CommandDispatcher` checks the permission and argument count first and writes the help. To refuse, raise `InvalidArgumentsError` or `ValueError` (sends the usage) or `CommandError` (sends its message). Don't send errors yourself.
 - `RoRConnection` talks upward only through the events in `ror_bot/events.py`, on a pyee `AsyncIOEventEmitter`; `RoRClient` and `StreamRecorder` subscribe with `.on(ChatEvent, listener)`, and the listener takes the one event object. Adding an event: add it to `RoRClientEvent`, declare a frozen dataclass with that `type`, and pass an instance to `_emit`. mypy checks a listener's parameter, and `tests/unit/ror_bot/test_events.py` keeps that check working.
+
+## Discord bridge
+
+- Adding a Discord command: declare a method of a cog in `ror_server_bot/discord_bridge/` with `@commands.hybrid_command(description=...)`, which makes both the slash and the `!` form. The description is what `help` shows. mypy can't infer the types of the decorator, so it needs `# type: ignore[arg-type]`. Add a new cog in `DiscordBridge._create_bot`.
+- `DiscordBridge` refuses commands outside the linked channels, logs which form was used, and answers unexpected errors, so a command doesn't. It finds the game server with `get_supervisor(ctx.channel.id)`.
+- A failed request to Discord raises one of `REQUEST_ERRORS`. It must never reach a client of a game server.
 
 ## Git
 

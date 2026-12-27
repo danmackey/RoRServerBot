@@ -61,9 +61,16 @@ log_file_max_bytes: 10000000
 # How many of those old files to keep. The bot deletes the oldest. At least 1.
 log_file_backup_count: 5
 
-# Token of the Discord bot, in quotes. Not used yet. It can come from
-# ROR_BOT_DISCORD_CLIENT_TOKEN instead.
+# Token of the Discord bot, in quotes. It can come from
+# ROR_BOT_DISCORD_CLIENT_TOKEN instead. Without a token, the bot runs without
+# Discord. The Discord application needs the Message Content Intent.
 discord_client_token: ''
+
+# Id of the Discord server that has the channels of all game servers.
+# Required if there is a token. To copy the id of a server or a channel, turn
+# on Developer Mode in Discord's settings and right-click the server or the
+# channel.
+discord_guild_id: null
 
 # The game servers to connect to, with one entry for each. At least one is
 # required.
@@ -105,8 +112,9 @@ ror_clients:
       # characters. The game uses the form en_US.
       language: en_US
 
-    # Id of the Discord channel to link to this server, or null for none. Not
-    # used yet.
+    # Id of the Discord channel to link to this server, or null for none. Two
+    # enabled entries can't have the same channel. The bot needs the View
+    # Channel and Send Messages permissions in it.
     discord_channel_id: null
 
     # What a chat line has to start with to be a command. Keep the quotes,

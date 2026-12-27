@@ -152,7 +152,6 @@ def write_config(
             'enabled': server not in disabled,
             'server': {'host': server.host, 'port': server.port},
             'user': user or {},
-            'discord_channel_id': 0,
             'reconnection_interval': 0,
             'reconnection_tries': tries,
         } for number, server in enumerate(servers)],
