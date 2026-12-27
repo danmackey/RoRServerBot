@@ -182,14 +182,14 @@ def test_port_is_refused(port: int) -> None:
         ServerConfig(port=port)
 
 
-@pytest.mark.parametrize('language', ['en_US', 'de-DE', 'de', 'a' * 10])
+@pytest.mark.parametrize('language', ['en_US', 'de-DE', 'de', 'a' * 9])
 def test_language_is_accepted(language: str) -> None:
     assert UserConfig(language=language).language == language
 
 
 @pytest.mark.parametrize('language', [
     '',
-    'a' * 11,
+    'a' * 10,
     'en US',
     'en_US\n',
     'fran\u00e7ais',

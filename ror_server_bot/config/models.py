@@ -110,10 +110,11 @@ class UserConfig(ConfigModel):
     @field_validator('language', mode='after')
     @classmethod
     def _check_language(cls, v: str) -> str:
-        # The field has 10 bytes in RoRnet.
-        if not re.fullmatch(r'[\w-]{1,10}', v, re.ASCII):
+        # The field has 10 bytes in RoRnet. The server reads it up to a null
+        # character, so one byte has to stay free.
+        if not re.fullmatch(r'[\w-]{1,9}', v, re.ASCII):
             raise ValueError(
-                'Expected a language code such as en_US, with at most 10 '
+                'Expected a language code such as en_US, with at most 9 '
                 'characters'
             )
         return v

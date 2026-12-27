@@ -19,7 +19,6 @@ def test_invalid_config_lists_every_problem(
 ) -> None:
     client: dict[str, Any] = {
         'id': 'test',
-        'enabled': True,
         'server': {'host': 'http://localhost', 'password': 987654},
         'user': {'language': 'English (US)'},
     }
@@ -32,6 +31,7 @@ def test_invalid_config_lists_every_problem(
     assert output.out == ''
     assert output.err.splitlines() == [
         'Could not load config.yaml:',
+        '  ror_clients.0.enabled: Field required',
         (
             '  ror_clients.0.server.host: Expected a hostname or an IPv4 '
             'address, without a port or "http://"'
@@ -39,7 +39,7 @@ def test_invalid_config_lists_every_problem(
         '  ror_clients.0.server.password: Input should be a valid string',
         (
             '  ror_clients.0.user.language: Expected a language code such as '
-            'en_US, with at most 10 characters'
+            'en_US, with at most 9 characters'
         ),
     ]
     # Nothing starts, so nothing is created either.

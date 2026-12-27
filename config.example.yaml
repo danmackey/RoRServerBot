@@ -100,7 +100,7 @@ ror_clients:
       # ROR_BOT_CLIENT_MY_SERVER_TOKEN.
       token: ''
 
-      # Language that the bot tells the server, as a code of at most 10
+      # Language that the bot tells the server, as a code of at most 9
       # characters. The game uses the form en_US.
       language: en_US
 
