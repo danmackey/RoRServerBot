@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import auto, StrEnum
+from pathlib import Path
 
 from pyee.asyncio import AsyncIOEventEmitter
 
@@ -103,14 +104,19 @@ class ClientSupervisor:
     """Runs the client of one server, and reconnects it until the server
     rejects it or too many attempts in a row fail."""
 
-    def __init__(self, client_config: RoRClientConfig) -> None:
+    def __init__(
+        self,
+        client_config: RoRClientConfig,
+        recordings_folder: Path
+    ) -> None:
         """Create a supervisor, without connecting yet.
 
         :param client_config: The configuration of the client.
+        :param recordings_folder: The folder of the recordings.
         """
         # The client logs the listeners that it adds.
         with log_client(client_config.id):
-            self.client = RoRClient(client_config)
+            self.client = RoRClient(client_config, recordings_folder)
             """The client. It stays the same for every connection, and so do
             the listeners on its `server`."""
 

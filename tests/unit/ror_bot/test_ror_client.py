@@ -12,7 +12,7 @@ from ror_server_bot.config import (
     ServerConfig,
     UserConfig,
 )
-from ror_server_bot.ror_bot import dispatcher, RoRClient, stream_recorder
+from ror_server_bot.ror_bot import dispatcher, RoRClient
 from ror_server_bot.ror_bot.chat import cut_text
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
@@ -83,7 +83,6 @@ MOVEBOT_HELP = (
 def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RoRClient:
     """A client that isn't connected and records what it sends"""
     monkeypatch.setattr(dispatcher, 'REPLY_DELAY_SEC', 0)
-    monkeypatch.setattr(stream_recorder, 'RECORDINGS_PATH', tmp_path)
     client = RoRClient(RoRClientConfig(
         id='test',
         enabled=True,
@@ -91,7 +90,7 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RoRClient:
         user=UserConfig(),
         discord_channel_id=0,
         command_prefix='>',
-    ))
+    ), tmp_path)
     monkeypatch.setattr(client.server, 'send_chat', AsyncMock())
     monkeypatch.setattr(client.server, 'move_bot', AsyncMock())
     monkeypatch.setattr(client.server, 'rotate_bot', AsyncMock())
@@ -246,7 +245,8 @@ async def test_dropped_legacy_commands_are_ignored(
 
 
 async def test_configured_prefix(
-    monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path
 ) -> None:
     monkeypatch.setattr(dispatcher, 'REPLY_DELAY_SEC', 0)
     client = RoRClient(RoRClientConfig(
@@ -256,7 +256,7 @@ async def test_configured_prefix(
         user=UserConfig(),
         discord_channel_id=0,
         command_prefix='bot:',
-    ))
+    ), tmp_path)
     send_chat = AsyncMock()
     monkeypatch.setattr(client.server, 'send_chat', send_chat)
     add_player(client, AuthStatus.MOD)

@@ -14,7 +14,6 @@ from ror_server_bot.log.logger import ClientFilter
 from ror_server_bot.ror_bot import (
     ClientSupervisor,
     dispatcher,
-    stream_recorder,
     supervisor,
     SupervisorState,
     SupervisorStateEvent,
@@ -33,7 +32,13 @@ from ror_server_bot.ror_bot.events import (
 )
 from ror_server_bot.ror_bot.models import ActorStreamData, ActorStreamRegister
 from tests.integration.fake_server import FakeRoRServer, Frame
-from tests.integration.helpers import ask, get_errors, make_config, make_player
+from tests.integration.helpers import (
+    ask,
+    get_errors,
+    make_config,
+    make_player,
+    NO_RECORDINGS,
+)
 
 CONNECTING = SupervisorState.CONNECTING
 CONNECTED = SupervisorState.CONNECTED
@@ -80,10 +85,12 @@ class Run:
         self,
         server: FakeRoRServer,
         tries: int = 2,
-        client_id: str = 'test'
+        client_id: str = 'test',
+        recordings_folder: Path = NO_RECORDINGS
     ) -> None:
         self.supervisor = ClientSupervisor(
-            make_config(server, tries, client_id=client_id)
+            make_config(server, tries, client_id=client_id),
+            recordings_folder
         )
         self.client = self.supervisor.client
         self.events: list[SupervisorStateEvent] = []
@@ -116,10 +123,11 @@ class Run:
 async def running(
     server: FakeRoRServer,
     tries: int = 2,
-    client_id: str = 'test'
+    client_id: str = 'test',
+    recordings_folder: Path = NO_RECORDINGS
 ) -> AsyncIterator[Run]:
     """Run a supervisor, and cancel it at the end"""
-    run = Run(server, tries, client_id)
+    run = Run(server, tries, client_id, recordings_folder)
     run.task = asyncio.create_task(run.supervisor.run())
     try:
         yield run
@@ -584,7 +592,6 @@ async def test_recorder_forgets_the_old_connection(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(stream_recorder, 'RECORDINGS_PATH', tmp_path)
     monkeypatch.setattr(dispatcher, 'DEFAULT_COOLDOWN_SEC', 0)
 
     register = Frame(
@@ -610,7 +617,7 @@ async def test_recorder_forgets_the_old_connection(
         SID
     )
 
-    async with running(server) as run:
+    async with running(server, recordings_folder=tmp_path) as run:
         connection = run.client.server
         emitter = connection._event_emitter
         recorder = run.client.stream_recorder

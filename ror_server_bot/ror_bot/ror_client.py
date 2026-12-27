@@ -2,6 +2,7 @@ import asyncio
 import logging
 import math
 from enum import auto, StrEnum
+from pathlib import Path
 from types import TracebackType
 from typing import Self
 
@@ -143,10 +144,15 @@ class RoRClient:
     """The bot on one server: the chat commands, the announcements and the
     stream recorder."""
 
-    def __init__(self, client_config: RoRClientConfig) -> None:
+    def __init__(
+        self,
+        client_config: RoRClientConfig,
+        recordings_folder: Path
+    ) -> None:
         """Create a new RoRClient.
 
         :param client_config: The configuration to use for the client.
+        :param recordings_folder: The folder of the recordings.
         """
         self.id = client_config.id
         """The id of the client in the config."""
@@ -162,7 +168,7 @@ class RoRClient:
             spawn_rotation=math.radians(client_config.spawn_rotation),
         )
 
-        self.stream_recorder = StreamRecorder(self.server)
+        self.stream_recorder = StreamRecorder(self.server, recordings_folder)
 
         self._announcements_handler = AnnouncementsHandler(
             client_config.announcements

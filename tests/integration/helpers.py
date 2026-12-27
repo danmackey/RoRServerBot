@@ -1,6 +1,7 @@
 """What the tests of a client and its supervisor share"""
 
 import logging
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -10,6 +11,9 @@ from ror_server_bot.ror_bot import RoRClient
 from ror_server_bot.ror_bot.enums import AuthStatus, MessageType
 from ror_server_bot.ror_bot.models import UserInfo
 from tests.integration.fake_server import FakeRoRServer, Frame
+
+NO_RECORDINGS = Path('missing', 'recordings')
+"""A folder that doesn't exist, for the tests that don't save recordings"""
 
 
 def get_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -45,9 +49,13 @@ def make_config(
     )
 
 
-def make_client(server: FakeRoRServer, **fields: Any) -> RoRClient:
+def make_client(
+    server: FakeRoRServer,
+    recordings_folder: Path = NO_RECORDINGS,
+    **fields: Any
+) -> RoRClient:
     """A client for the fake server that has not connected"""
-    return RoRClient(make_config(server, **fields))
+    return RoRClient(make_config(server, **fields), recordings_folder)
 
 
 def make_player(

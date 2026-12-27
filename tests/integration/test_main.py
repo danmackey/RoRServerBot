@@ -23,12 +23,14 @@ from ror_server_bot.ror_bot.enums import (
 )
 from ror_server_bot.ror_bot.events import StreamRegisterEvent
 from ror_server_bot.ror_bot.models import (
+    ActorStreamData,
     ActorStreamRegister,
     CharacterStreamRegister,
     load_truck_names,
     UserInfo,
 )
 from ror_server_bot.ror_bot.ror_connection import hash_secret
+from ror_server_bot.ror_bot.stream_recorder import Recording
 from ror_server_bot.ror_bot.user import Stream
 from tests.integration.fake_server import (
     BOT_UID,
@@ -490,6 +492,57 @@ async def test_secrets_reach_only_the_server(
     assert (tmp_path / 'recordings').is_dir()
 
 
+async def test_saves_recordings_in_the_configured_folder(
+    config_server: FakeRoRServer,
+    tmp_path: Path
+) -> None:
+    write_config(tmp_path, config_server, recordings_folder='my/tapes')
+    player = PLAYER.model_copy(update={'auth_status': AuthStatus.MOD})
+    register = ActorStreamRegister(
+        type=StreamType.ACTOR,
+        status=ActorStreamStatus.UNKNOWN,
+        origin_source_id=PLAYER_UID,
+        origin_stream_id=ACTOR_SID,
+        name='agorao.truck',
+        buffer_size=0,
+        timestamp=0,
+        skin='',
+        section_config='',
+    )
+
+    async with bot_process(tmp_path):
+        await wait_until_joined(config_server)
+        for type_, payload in (
+            (MessageType.USER_INFO, player.pack()),
+            (MessageType.STREAM_REGISTER, register.pack()),
+        ):
+            await config_server.send(
+                Frame(type_, payload, PLAYER_UID, ACTOR_SID)
+            )
+        await ask(
+            config_server,
+            PLAYER_UID,
+            f'-record start {ACTOR_SID}'.encode()
+        )
+        await config_server.send(Frame(
+            MessageType.STREAM_DATA,
+            bytes(ActorStreamData.calc_size()),
+            PLAYER_UID,
+            ACTOR_SID
+        ))
+        await ask(
+            config_server,
+            PLAYER_UID,
+            f'-record stop {ACTOR_SID}'.encode()
+        )
+
+        folder = tmp_path / 'my' / 'tapes'
+        (path,) = folder.iterdir()
+        recording = Recording.load(folder, path.name)
+        assert recording.stream.name == 'agorao.truck'
+        assert len(recording.frames) == 1
+
+
 async def test_command_starts_from_another_directory(
     config_server: FakeRoRServer,
     tmp_path: Path
@@ -524,7 +577,7 @@ async def test_starts_from_another_directory(
     load_truck_names.cache_clear()
 
     (client_config,) = parse_file(config_path).ror_clients
-    client = RoRClient(client_config)
+    client = RoRClient(client_config, tmp_path)
     streams: asyncio.Queue[Stream] = asyncio.Queue()
     client.server.on(
         StreamRegisterEvent,
