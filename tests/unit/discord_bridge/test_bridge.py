@@ -127,22 +127,57 @@ async def test_connects_and_syncs_to_the_guild(
     make_http_error(503),
     OSError('no network'),
     TimeoutError(),
+    # What `connect` raises if its first attempt fails.
+    AttributeError('sequence'),
 ])
-async def test_login_is_tried_again(
+@pytest.mark.parametrize('method', ['login', 'connect'])
+async def test_connection_is_tried_again(
     bridge: DiscordBridge,
     stub: StubDiscord,
     lines: pytest.LogCaptureFixture,
+    *,
+    method: str,
     error: Exception
 ) -> None:
-    stub.login.side_effect = [error, error, None]
+    getattr(stub, method).side_effect = [error, error, None]
 
     await bridge.run()
 
     assert stub.login.await_count == 3
     assert stub.close.await_count == 3
     assert stub.delays == [1, 2]
-    stub.connect.assert_awaited_once_with()
+    assert stub.connect.await_count == (1 if method == 'login' else 3)
     assert len(get_lines(lines, logging.WARNING)) == 2
+
+
+@pytest.mark.parametrize(('seconds', 'expected'), [(0, [1, 2]), (60, [1, 1])])
+async def test_stable_connection_ends_the_row_of_failures(
+    bridge: DiscordBridge,
+    stub: StubDiscord,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    seconds: int,
+    expected: list[int]
+) -> None:
+    now = 0
+
+    async def connect() -> None:
+        nonlocal now
+        if stub.connect.await_count == 3:
+            return
+        now += seconds
+        raise OSError
+
+    monkeypatch.setattr(commands.Bot, 'is_ready', lambda _: True)
+    monkeypatch.setattr(
+        'ror_server_bot.discord_bridge.bridge.time',
+        SimpleNamespace(monotonic=lambda: now)
+    )
+    stub.connect.side_effect = connect
+
+    await bridge.run()
+
+    assert stub.delays == expected
 
 
 @pytest.mark.parametrize(('method', 'error', 'expected'), [
@@ -158,7 +193,6 @@ async def test_login_is_tried_again(
         'Message Content Intent',
         id='intent'
     ),
-    pytest.param('connect', KeyError('x'), 'unexpected error', id='other'),
 ])
 async def test_refusal_ends_only_the_bridge(
     bridge: DiscordBridge,
@@ -188,6 +222,29 @@ async def test_connects_without_slash_commands(
     stub.sync.side_effect = make_http_error()
 
     await bridge.run()
+
+    stub.connect.assert_awaited_once_with()
+    ((_, line),) = get_lines(lines, logging.ERROR)
+    assert 'Could not register the slash commands' in line
+
+
+async def test_rate_limited_sync_does_not_hold_up_the_connection(
+    bridge: DiscordBridge,
+    stub: StubDiscord,
+    lines: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def hang(**_: object) -> None:
+        await asyncio.get_running_loop().create_future()
+
+    monkeypatch.setattr(
+        'ror_server_bot.discord_bridge.bridge.SYNC_TIMEOUT_SEC',
+        0.01
+    )
+    stub.sync.side_effect = hang
+
+    async with asyncio.timeout(5):
+        await bridge.run()
 
     stub.connect.assert_awaited_once_with()
     ((_, line),) = get_lines(lines, logging.ERROR)
@@ -233,22 +290,17 @@ def make_channel(
     return channel
 
 
-def make_bot(channels: dict[int, MagicMock] | None) -> Any:
-    """A bot that has logged in
-
-    :param channels: The channels of the Discord server, or None if the bot
-    isn't a member of it.
-    """
-    guild = None
-    if channels is not None:
-        guild = SimpleNamespace(
-            unavailable=False,
-            me=None,
-            get_channel=channels.get
-        )
+def make_guild(
+    channels: dict[int, MagicMock],
+    guild_id: int = GUILD_ID,
+    *,
+    unavailable: bool = False
+) -> Any:
     return SimpleNamespace(
-        user='bot',
-        get_guild={GUILD_ID: guild}.get,
+        id=guild_id,
+        unavailable=unavailable,
+        me=None,
+        get_channel=channels.get
     )
 
 
@@ -258,8 +310,12 @@ async def test_startup_line_is_posted_once(
 ) -> None:
     channels = {CHANNEL_ID: make_channel(), OTHER_CHANNEL_ID: make_channel()}
 
+    await bridge._on_guild(make_guild(channels, GUILD_ID + 1))
+    for channel in channels.values():
+        channel.send.assert_not_called()
+
     for _ in range(2):
-        await bridge._on_ready(make_bot(channels))
+        await bridge._on_guild(make_guild(channels))
 
     for channel, name in zip(
         channels.values(),
@@ -307,7 +363,7 @@ async def test_bad_channel_does_not_affect_the_other(
         channel.send = AsyncMock(side_effect=make_http_error())
         channels[CHANNEL_ID] = channel
 
-    await bridge._on_ready(make_bot(channels))
+    await bridge._on_guild(make_guild(channels))
 
     ((client, line),) = get_lines(lines, logging.ERROR)
     assert client == 'first'
@@ -315,18 +371,32 @@ async def test_bad_channel_does_not_affect_the_other(
     good_channel.send.assert_awaited_once()
 
 
-async def test_bot_is_not_in_the_guild(
+@pytest.mark.parametrize(('guild', 'has_error'), [
+    pytest.param(None, True, id='missing'),
+    pytest.param(make_guild({}, unavailable=True), True, id='unavailable'),
+    pytest.param(make_guild({}), False, id='available'),
+])
+async def test_guild_is_checked(
     bridge: DiscordBridge,
+    lines: pytest.LogCaptureFixture,
+    *,
+    guild: Any,
+    has_error: bool
+) -> None:
+    bot: Any = SimpleNamespace(user='bot', get_guild={GUILD_ID: guild}.get)
+    await bridge._on_ready(bot)
+
+    errors = get_lines(lines, logging.ERROR)
+    assert len(errors) == has_error
+    if has_error:
+        assert 'The Discord server 100 is unavailable' in errors[0][1]
+
+
+async def test_no_linked_channels(
+    stub: StubDiscord,
     lines: pytest.LogCaptureFixture
 ) -> None:
-    await bridge._on_ready(make_bot(None))
-
-    ((_, line),) = get_lines(lines, logging.ERROR)
-    assert 'The Discord server 100 is unavailable' in line
-
-
-async def test_no_linked_channels(lines: pytest.LogCaptureFixture) -> None:
-    await DiscordBridge('SECRET', GUILD_ID, {})._on_ready(make_bot({}))
+    await DiscordBridge('SECRET', GUILD_ID, {}).run()
 
     ((_, line),) = get_lines(lines, logging.WARNING)
     assert 'nothing is linked to Discord' in line

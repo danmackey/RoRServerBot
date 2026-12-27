@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from collections.abc import Mapping
 from typing import Any
 
@@ -11,7 +12,10 @@ from discord.ext import commands
 
 from ror_server_bot.log import log_client
 from ror_server_bot.ror_bot import ClientSupervisor
-from ror_server_bot.ror_bot.supervisor import get_retry_delay
+from ror_server_bot.ror_bot.supervisor import (
+    get_retry_delay,
+    STABLE_CONNECTION_SEC,
+)
 
 from .information import InformationCog
 
@@ -19,8 +23,13 @@ logger = logging.getLogger(__name__)
 
 type Context = commands.Context[commands.Bot]
 
-LOGIN_RETRY_SEC = 5
-"""The wait after the first failed login. It doubles after each further one."""
+RETRY_SEC = 5
+"""The wait after the first failed connection. It doubles after each further
+one."""
+
+SYNC_TIMEOUT_SEC = 30.0
+"""How long the slash commands can hold up the connection. discord.py waits
+for the end of a rate limit, which can take hours."""
 
 CLOSE_TIMEOUT_SEC = 2.0
 """How long the exit waits for Discord."""
@@ -69,9 +78,15 @@ class DiscordBridge:
     async def run(self) -> None:
         """Stay connected to Discord. To disconnect, cancel it.
 
-        It returns if Discord refuses the bot, or after an unexpected error,
-        which it logs. The clients of the game servers keep running.
+        It returns if Discord refuses the bot, and tries again after any
+        other error. The clients of the game servers keep running.
         """
+        if not self._supervisors:
+            logger.warning(
+                'No enabled client has a discord_channel_id, so nothing is '
+                'linked to Discord'
+            )
+
         try:
             await self._run()
         except discord.LoginFailure:
@@ -91,31 +106,42 @@ class DiscordBridge:
             )
 
     async def _run(self) -> None:
-        """Log in, however often it takes, and stay connected."""
+        """Connect, however often it takes.
+
+        :raises LoginFailure: If Discord refuses the token.
+        :raises PrivilegedIntentsRequired: If the Discord application lacks
+        an intent.
+        """
         failures = 0
         while True:
-            # A bot that failed to log in can't be used again.
+            started_at = time.monotonic()
+            # A bot can't be used again after an error.
             bot = await self._create_bot()
             try:
-                try:
-                    await bot.login(self._token)
-                except REQUEST_ERRORS as exc:
-                    error = exc
-                else:
-                    await self._sync_commands(bot)
-                    # This reconnects by itself.
-                    await bot.connect()
-                    return
+                await bot.login(self._token)
+                await self._sync_commands(bot)
+                # This reconnects by itself, but only after a first success.
+                await bot.connect()
+                return
+            except (discord.LoginFailure, discord.PrivilegedIntentsRequired):
+                raise
+            except Exception as exc:
+                error = exc
+                if (
+                    bot.is_ready()
+                    and time.monotonic() - started_at >= STABLE_CONNECTION_SEC
+                ):
+                    failures = 0
             finally:
                 await self._close(bot)
 
             failures += 1
-            delay = get_retry_delay(LOGIN_RETRY_SEC, failures)
+            delay = get_retry_delay(RETRY_SEC, failures)
             logger.warning(
-                'Could not log in to Discord: %a. Trying again in %.0f '
-                'seconds',
+                'Not connected to Discord: %a. Trying again in %.0f seconds',
                 error,
-                delay
+                delay,
+                exc_info=None if isinstance(error, REQUEST_ERRORS) else error
             )
             await asyncio.sleep(delay)
 
@@ -139,6 +165,8 @@ class DiscordBridge:
             await self._on_ready(bot)
 
         bot.add_listener(on_ready)
+        bot.add_listener(self._on_guild, 'on_guild_available')
+        bot.add_listener(self._on_guild, 'on_guild_join')
         bot.add_listener(self._on_command, 'on_command')
         bot.add_listener(self._on_command_error, 'on_command_error')
         bot.add_check(self._check_channel)
@@ -155,7 +183,8 @@ class DiscordBridge:
         guild = discord.Object(self._guild_id)
         bot.tree.copy_global_to(guild=guild)
         try:
-            await bot.tree.sync(guild=guild)
+            async with asyncio.timeout(SYNC_TIMEOUT_SEC):
+                await bot.tree.sync(guild=guild)
         except REQUEST_ERRORS as exc:
             logger.error(
                 'Could not register the slash commands in the Discord server '
@@ -177,22 +206,11 @@ class DiscordBridge:
             logger.warning('Could not close the Discord connection: %a', exc)
 
     async def _on_ready(self, bot: commands.Bot) -> None:
-        """Check each channel and post that the bot has started. Discord
-        repeats this event when the bot reconnects.
+        """Check that the bot is in the Discord server.
 
         :param bot: The bot.
         """
-        if self._has_started:
-            return
-        self._has_started = True
         logger.info('Logged in to Discord as %a', str(bot.user))
-
-        if not self._supervisors:
-            logger.warning(
-                'No enabled client has a discord_channel_id, so nothing is '
-                'linked to Discord'
-            )
-            return
 
         guild = bot.get_guild(self._guild_id)
         if guild is None or guild.unavailable:
@@ -201,7 +219,17 @@ class DiscordBridge:
                 'member of it. Check discord_guild_id',
                 self._guild_id
             )
+
+    async def _on_guild(self, guild: discord.Guild) -> None:
+        """Check each channel and post that the bot has started. Discord
+        repeats this event when the bot reconnects, and sends it later if the
+        server is unavailable at first.
+
+        :param guild: A Discord server that the bot can use.
+        """
+        if self._has_started or guild.id != self._guild_id:
             return
+        self._has_started = True
 
         for channel_id, supervisor in self._supervisors.items():
             client_id = supervisor.client.id
