@@ -182,6 +182,8 @@ class RoRConnection:
         """The bot's own character. Each connection has a new one."""
 
         self._connect_time: datetime
+        self._joined_at: float
+        """The `time.monotonic()` when the client joined."""
 
         self._transport: RoRTransport
         self._task_group: asyncio.TaskGroup
@@ -310,6 +312,7 @@ class RoRConnection:
             raise
 
         self._connect_time = datetime.now()
+        self._joined_at = time.monotonic()
 
         self._is_connected = True
 
@@ -1158,13 +1161,14 @@ class RoRConnection:
 
         :param sid: The stream ID.
         :param stream_data: The stream data to send.
-        :param recalculate_time: Whether or not to recalculate the
-        timestamp of the stream data.
+        :param recalculate_time: Whether to replace the timestamp of the
+        stream data with the time since the client joined.
         """
         if recalculate_time:
-            stream_data.time = math.floor(
-                (time.time() - self.connect_time.timestamp()) * 1000
-            )
+            time_ms = math.floor((time.monotonic() - self._joined_at) * 1000)
+            # The field is an int32, which is full after 24.8 days. Restart at
+            # 0, because the game never plays frames with a negative time.
+            stream_data.time = time_ms & 0x7FFFFFFF
         # A player can be a passenger in the bot's vehicle.
         # `User.set_position` would count the distance as the bot's.
         stream = self.users[self.unique_id].get_stream(sid)
