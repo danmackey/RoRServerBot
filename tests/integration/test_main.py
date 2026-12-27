@@ -52,6 +52,13 @@ else:
 MODULE = (sys.executable, '-X', 'dev', '-m', 'ror_server_bot')
 COMMAND = shutil.which('ror-server-bot', path=Path(sys.executable).parent)
 
+# These only end a test that hangs. The bot starts in about a second, but that
+# can take more than ten times as long when every core is busy.
+START_TIMEOUT = 60.0
+PROCESS_TIMEOUT = 120.0
+EXIT_TIMEOUT = 30.0
+KILL_TIMEOUT = 30.0
+
 PLAYER_UID = 8
 CHARACTER_SID = 11
 ACTOR_SID = 12
@@ -143,6 +150,8 @@ async def bot_process(
 ) -> AsyncIterator[asyncio.subprocess.Process]:
     """Run the bot as a process, and kill it if it's still there at the end
 
+    The block fails if it takes longer than `PROCESS_TIMEOUT`.
+
     :param folder: The folder to start in.
     :param command: The command that starts the bot.
     :return: The process, whose output is in `stdout`.
@@ -155,12 +164,26 @@ async def bot_process(
         creationflags=CREATION_FLAGS,
     )
     try:
-        async with asyncio.timeout(30):
+        async with asyncio.timeout(PROCESS_TIMEOUT):
             yield process
     finally:
         if process.returncode is None:
             process.kill()
-            await process.wait()
+            async with asyncio.timeout(KILL_TIMEOUT):
+                # `wait` would hang if the bot left a lot of output unread.
+                await process.communicate()
+
+
+async def wait_until_joined(server: FakeRoRServer) -> None:
+    """Wait until a bot that runs as a process has joined the server
+
+    This includes the time that the process takes to start.
+    """
+    # The bot sends this only after the handshake.
+    await server.receive(
+        MessageType.STREAM_DATA_DISCARDABLE,
+        limit=START_TIMEOUT
+    )
 
 
 async def run_bot(
@@ -179,8 +202,7 @@ async def run_bot(
     """
     async with bot_process(folder, command) as process:
         if frames:
-            # The bot sends this only after the handshake.
-            await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
+            await wait_until_joined(server)
             for frame in frames:
                 await server.send(frame)
         output, _ = await process.communicate()
@@ -254,8 +276,7 @@ async def test_reconnects_after_a_kick(
             config_server,
             Frame(MessageType.USER_LEAVE, b'kicked', BOT_UID)
         ))
-        async with asyncio.timeout(20):
-            await config_server._received[MessageType.HELLO].get()
+        await config_server.receive(MessageType.HELLO, limit=START_TIMEOUT)
         # The server has already answered the first one.
         config_server.hello_reply = Frame(MessageType.BANNED)
 
@@ -277,7 +298,7 @@ async def test_unreachable_server_does_not_affect_the_other(
         async for line in process.stdout:
             if b'Could not connect' in line:
                 break
-        await config_server.receive(MessageType.STREAM_DATA_DISCARDABLE)
+        await wait_until_joined(config_server)
         await config_server.send(
             Frame(MessageType.USER_INFO, PLAYER.pack(), PLAYER_UID)
         )
@@ -346,9 +367,9 @@ async def test_signal_leaves_every_server(
 
     async with bot_process(tmp_path) as process:
         for server in servers:
-            await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
+            await wait_until_joined(server)
         process.send_signal(stop_signal)
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(EXIT_TIMEOUT):
             output, _ = await process.communicate()
         for server in servers:
             await server.receive(MessageType.USER_LEAVE)

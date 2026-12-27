@@ -20,6 +20,7 @@ _HEADER = struct.Struct('<IiII')
 
 _TIMEOUT = 5.0
 _CONNECTED_TIMEOUT = 15.0
+_STOP_TIMEOUT = 15.0
 
 
 class Frame(NamedTuple):
@@ -99,14 +100,18 @@ class FakeRoRServer:
         )
 
     async def stop(self) -> None:
-        """Close all connections and stop accepting new ones"""
+        """Close all connections and stop accepting new ones
+
+        :raises TimeoutError: If a connection stays open.
+        """
         if self._server is None:
             self._socket.close()
             return
         self._server.close()
         # The bot can leave an earlier connection open when it reconnects.
         self._server.close_clients()
-        await self._server.wait_closed()
+        async with asyncio.timeout(_STOP_TIMEOUT):
+            await self._server.wait_closed()
 
     async def send(self, frame: Frame) -> None:
         """Send a message to the bot, on its latest connection"""
@@ -132,12 +137,21 @@ class FakeRoRServer:
         assert isinstance(transport, asyncio.Transport)
         return transport
 
-    async def receive(self, message_type: MessageType) -> Frame:
+    async def receive(
+        self,
+        message_type: MessageType,
+        limit: float = _TIMEOUT
+    ) -> Frame:
         """Wait for the next message of a type from the bot
 
         Messages of other types stay available.
+
+        :param message_type: The type to wait for.
+        :param limit: The longest wait in seconds, defaults to 5.0.
+        :return: The message.
+        :raises TimeoutError: If the bot doesn't send one in time.
         """
-        async with asyncio.timeout(_TIMEOUT):
+        async with asyncio.timeout(limit):
             return await self._received[message_type].get()
 
     def make_bot_info(self) -> Frame:
