@@ -17,6 +17,8 @@ from .commands import CommandError
 from .events import FrameStepEvent, StreamDataEvent
 from .models import ActorStreamData, ActorStreamRegister, UserInfo
 from .ror_connection import RoRConnection
+from .user import StreamNotFoundError
+from .user_registry import UserNotFoundError
 
 RECORDING_FORMAT_VERSION = '0.2.0'
 """The version of the files that the bot saves."""
@@ -484,36 +486,39 @@ class StreamRecorder:
 
     def start_recording(
         self,
-        user: UserInfo,
+        uid: int,
         stream_id: int,
         filename: Path | None = None,
     ) -> None:
-        stream = (
-            self.server.users[user.unique_id].get_stream(stream_id).register
-        )
+        """Start recording a stream of any player.
+
+        :param uid: The user who owns the stream.
+        :param stream_id: The stream to record.
+        :param filename: The filename of the recording, or None for one with
+        the ids and the time.
+        :raises StreamRecordingError: If the stream can't be recorded, or
+        already is.
+        """
+        # The server doesn't send the bot its own stream data.
+        if uid == self.server.unique_id:
+            raise StreamRecordingError("I can't record my own vehicles")
+
+        try:
+            user = self.server.users[uid]
+            stream = user.get_stream(stream_id).register
+        except (UserNotFoundError, StreamNotFoundError) as exc:
+            raise StreamRecordingError('Could not find that stream') from exc
 
         if not isinstance(stream, ActorStreamRegister):
-            raise StreamRecordingError(
-                'You can only record actor streams...'
-            )
+            raise StreamRecordingError('I can only record vehicles')
 
-        if stream.origin_source_id != user.unique_id:
-            raise StreamRecordingError(
-                'You can only record your own streams...'
-            )
-
-        if user.unique_id != stream.origin_source_id:
-            raise StreamRecordingError(
-                'User and stream origin source id mismatch'
-            )
-
-        key = (user.unique_id, stream.origin_stream_id)
+        key = (uid, stream_id)
         # Replacing the other recording would leave its listener behind.
         if key in self.recordings:
             raise StreamRecordingError('That stream is already being recorded')
 
         recording = Recording(
-            user=user,
+            user=user.info,
             stream=stream,
             filename=filename or Path()
         )
