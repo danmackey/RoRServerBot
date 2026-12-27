@@ -15,6 +15,7 @@ from ror_server_bot.config import RoRClientConfig
 from ror_server_bot.log import log_client
 
 from .events import ListenerResult
+from .listener import Listener
 from .ror_client import RoRClient
 from .ror_connection import ConnectionRejectedError, ServerFullError
 
@@ -126,7 +127,8 @@ class ClientSupervisor:
         self._state = SupervisorState.STOPPED
         # Closing a connection cancels the listeners of its own emitter.
         self._event_emitter = AsyncIOEventEmitter()
-        self._event_emitter.add_listener('error', self._on_listener_error)
+        # `Listener` has already logged the error.
+        self._event_emitter.add_listener('error', lambda _: None)
 
     @property
     def state(self) -> SupervisorState:
@@ -139,9 +141,13 @@ class ClientSupervisor:
     ) -> None:
         """Call a listener each time the state changes.
 
-        :param listener: The listener. A coroutine runs as a task.
+        :param listener: The listener. A coroutine runs as a task. An error is
+        logged, and doesn't end the connection.
         """
-        self._event_emitter.add_listener(_STATE_EVENT, listener)
+        self._event_emitter.add_listener(
+            _STATE_EVENT,
+            Listener(_STATE_EVENT, listener)
+        )
 
     async def run(self) -> None:
         """Stay connected to the server. This returns when the bot gives up
@@ -254,10 +260,3 @@ class ClientSupervisor:
             _STATE_EVENT,
             SupervisorStateEvent(state, reason)
         )
-
-    def _on_listener_error(self, error: Exception) -> None:
-        """Log the error of a listener, which must not end the connection.
-
-        :param error: The error that the listener raised.
-        """
-        logger.error('[EVENT] error=%r', error, exc_info=error)
