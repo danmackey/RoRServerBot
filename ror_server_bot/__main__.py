@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from ror_server_bot.log import configure_logging
 
 from .config import parse_file
+from .event_loop import BotEventLoop
 from .ror_bot import ClientSupervisor
 
 # With `python -m`, `__name__` isn't in the package, whose logger is the one
@@ -115,7 +116,7 @@ def main() -> int:
             logger.info('Skipping %r, which is disabled', client_config.id)
 
     try:
-        asyncio.run(_run(supervisors))
+        asyncio.run(_run(supervisors), loop_factory=BotEventLoop)
     except (KeyboardInterrupt, asyncio.CancelledError):
         return 0
     # Every supervisor gave up or was rejected.
