@@ -28,7 +28,10 @@ These are outside the goal:
 | `CommandDispatcher` | Checks cooldowns, permissions, and arguments, calls the command's handler, and answers errors |
 | `packet_handlers.py` | Finds the `@handles(MessageType.X)` methods of `RoRConnection`, one for each message type |
 | `UnreadablePacketLog` | Logs the packets that `RoRConnection` can't read, with a limit on how often |
-| `StreamRecorder` | Recording and playback |
+| `StreamRecorder` | The active recordings by user id and stream id, and the active playbacks |
+| `Recording` | The user, stream register, and frames of a recording, as plain data that it saves and loads |
+| `RecordingSession` | Captures the frames of one stream of a user from the events of `RoRConnection` |
+| `PlaybackSession` | Registers a stream of the bot, and sends the frames of a recording when they're due |
 | `events.py` | A dataclass for each event that `RoRConnection` emits |
 | `ror_bot/models/` | Packets, message structs, and stream data. The models hold only what's in the packet |
 | `User` and `Stream` | A player, and each of their streams: the stream register, with the position, rotation, and actor type that aren't in the packet |
