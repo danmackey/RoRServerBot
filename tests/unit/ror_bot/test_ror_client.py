@@ -779,15 +779,13 @@ async def test_records_the_vehicle_of_another_player(
     await client._on_chat(ChatEvent(UID, f'>record stop 12 {DRIVER_UID}'))
     assert [path.name for path in tmp_path.iterdir()] == ['lap.rec']
 
-    await client._on_chat(ChatEvent(UID, '>record start LAP.rec'))
     await client._on_chat(ChatEvent(UID, '>record start lap'))
     await client._on_chat(ChatEvent(UID, '>record start ../lap'))
     assert isinstance(client.server.send_chat, AsyncMock)
     replies = [
         args.args[0] for args in client.server.send_chat.await_args_list
     ]
-    # Whether the third one is taken depends on the file system.
-    assert replies[:2] + replies[3:] == [
+    assert replies == [
         'Started recording uid=9 sid=12',
         'Stopped recording uid=9 sid=12, saved as lap.rec',
         'There already is a recording with that name',
