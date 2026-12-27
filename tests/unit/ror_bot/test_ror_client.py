@@ -343,6 +343,7 @@ async def test_player_position(
     ('record start', 'Could not find your current stream'),
     ('record stop', 'Could not find your current stream'),
     ('record start 5', 'Could not find that stream'),
+    ('record start 5 99', 'Could not find that stream'),
 ])
 async def test_no_current_stream(
     client: RoRClient,
@@ -520,7 +521,7 @@ async def test_record(
 
     subcommand = args.split(maxsplit=1)[0]
     assert recorder.mock_calls == [
-        call.start_recording(user.info, sid, None)
+        call.start_recording(UID, sid, None)
         if subcommand == 'start'
         else getattr(call, f'{subcommand}_recording')(UID, sid)
     ]

@@ -27,7 +27,9 @@ from ror_server_bot.ror_bot.events import (
 from ror_server_bot.ror_bot.models import (
     ActorStreamData,
     ActorStreamRegister,
+    CharacterStreamRegister,
     ChatStreamRegister,
+    StreamRegister,
     UserInfo,
 )
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
@@ -43,6 +45,7 @@ from ror_server_bot.ror_bot.user import Stream, User
 from ror_server_bot.ror_bot.user_registry import UserRegistry
 
 UID = 1
+BOT_UID = 9
 SID = 10
 
 TOKEN = 'FAKE-TOKEN'  # noqa: S105
@@ -169,6 +172,7 @@ def connection() -> Mock:
     """A connection with one user, which registers every stream"""
     connection = Mock(spec=RoRConnection)
     connection.register_stream.return_value = SID
+    connection.unique_id = BOT_UID
     connection.users = {UID: Mock(spec=User)}
     return connection
 
@@ -182,6 +186,18 @@ def emitter(connection: Mock) -> AsyncIOEventEmitter:
     connection.on = real.on
     connection.remove_listener = real.remove_listener
     return real._event_emitter
+
+
+def add_stream(
+    connection: Mock,
+    user: UserInfo,
+    register: StreamRegister
+) -> None:
+    """Add a stream, and the user who owns it, to the connection"""
+    if not isinstance(connection.users, UserRegistry):
+        connection.users = UserRegistry()
+    connection.users.update(user)
+    connection.users[user.unique_id].add_stream(register)
 
 
 def save_recording(path: Path) -> None:
@@ -365,11 +381,11 @@ async def test_plays_recording_that_just_stopped(
 ) -> None:
     save_recording(recordings / 'source.rec')
     source = Recording.load(recordings, 'source.rec')
-    connection.users[UID].get_stream.return_value = Stream(source.stream)
+    add_stream(connection, source.user, source.stream)
 
     new_frame = make_actor_data(1)
     recorder = StreamRecorder(connection, recordings)
-    recorder.start_recording(source.user, SID)
+    recorder.start_recording(UID, SID)
     recorder.recordings[UID, SID].recording.frames.append(new_frame)
     name = recorder.stop_recording(UID, SID)
     await recorder.play_recording(None)
@@ -385,10 +401,10 @@ def test_saved_file_has_no_secrets(
 ) -> None:
     save_old_recording(recordings / 'old.rec')
     source = Recording.load(recordings, 'old.rec')
-    connection.users[UID].get_stream.return_value = Stream(source.stream)
+    add_stream(connection, source.user, source.stream)
 
     recorder = StreamRecorder(connection, recordings)
-    recorder.start_recording(source.user, SID)
+    recorder.start_recording(UID, SID)
     recorder.recordings[UID, SID].recording.frames.append(FRAME)
     name = recorder.stop_recording(UID, SID)
 
@@ -517,13 +533,49 @@ async def test_rejects_unreadable_frame(
     connection.register_stream.assert_not_called()
 
 
-def test_records_only_actors(recordings: Path, connection: Mock) -> None:
-    connection.users[UID].get_stream.return_value = Stream(CHAT_REGISTER)
+@pytest.mark.parametrize(('key', 'message'), [
+    ((UID, SID + 1), 'Could not find that stream'),
+    ((UID + 1, SID), 'Could not find that stream'),
+    ((UID, SID + 2), 'I can only record vehicles'),
+    ((UID, SID + 3), 'I can only record vehicles'),
+    ((BOT_UID, SID), "I can't record my own vehicles"),
+])
+async def test_refuses_to_record_a_stream(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    key: tuple[int, int],
+    message: str
+) -> None:
     save_recording(recordings / 'source.rec')
-    user = Recording.load(recordings, 'source.rec').user
+    source = Recording.load(recordings, 'source.rec')
+    add_stream(connection, source.user, source.stream)
+    add_stream(
+        connection,
+        source.user,
+        CHAT_REGISTER.model_copy(update={'origin_stream_id': SID + 2})
+    )
+    add_stream(connection, source.user, CharacterStreamRegister(
+        type=StreamType.CHARACTER,
+        status=0,
+        origin_source_id=UID,
+        origin_stream_id=SID + 3,
+        name='default',
+        reg_data='',
+    ))
+    add_stream(
+        connection,
+        source.user.model_copy(update={'unique_id': BOT_UID}),
+        source.stream.model_copy(update={'origin_source_id': BOT_UID})
+    )
+    recorder = StreamRecorder(connection, recordings)
 
-    with pytest.raises(StreamRecordingError, match='only record actor'):
-        StreamRecorder(connection, recordings).start_recording(user, SID)
+    with pytest.raises(StreamRecordingError) as exc_info:
+        recorder.start_recording(*key)
+
+    assert str(exc_info.value) == message
+    assert recorder.recordings == {}
+    assert not emitter.listeners('stream_data')
 
 
 def test_stops_recording_of_current_stream(
@@ -533,16 +585,14 @@ def test_stops_recording_of_current_stream(
     save_recording(recordings / 'source.rec')
     source = Recording.load(recordings, 'source.rec')
     passenger_uid = UID + 1
-    connection.users = UserRegistry()
-    connection.users.add(source.user)
+    add_stream(connection, source.user, source.stream)
     connection.users.add(
         source.user.model_copy(update={'unique_id': passenger_uid})
     )
-    connection.users[UID].add_stream(source.stream)
     connection.users[passenger_uid].set_current_stream(UID, SID)
 
     recorder = StreamRecorder(connection, recordings)
-    recorder.start_recording(source.user, SID)
+    recorder.start_recording(UID, SID)
     recorder.recordings[UID, SID].recording.frames.append(FRAME)
     recorder.stop_recording(passenger_uid)
 
@@ -842,17 +892,17 @@ def test_pauses_every_recording_of_a_user(
     source = Recording.load(recordings, 'source.rec')
     recorder = StreamRecorder(connection, recordings)
     other_uid = UID + 1
-    connection.users[other_uid] = Mock(spec=User)
     keys = [(UID, SID), (UID, SID + 1), (other_uid, SID)]
     for uid, sid in keys:
-        connection.users[uid].get_stream.return_value = Stream(
+        add_stream(
+            connection,
+            source.user.model_copy(update={'unique_id': uid}),
             source.stream.model_copy(update={
                 'origin_source_id': uid,
                 'origin_stream_id': sid,
             })
         )
-        user = source.user.model_copy(update={'unique_id': uid})
-        recorder.start_recording(user, sid)
+        recorder.start_recording(uid, sid)
 
     def active() -> list[tuple[int, int]]:
         return [
@@ -876,10 +926,10 @@ async def test_failed_save_does_not_stop_the_end_of_a_session(
 ) -> None:
     save_recording(recordings / 'source.rec')
     source = Recording.load(recordings, 'source.rec')
-    connection.users[UID].get_stream.return_value = Stream(source.stream)
+    add_stream(connection, source.user, source.stream)
 
     recorder = StreamRecorder(connection, recordings)
-    recorder.start_recording(source.user, SID)
+    recorder.start_recording(UID, SID)
     recorder.recordings[UID, SID].recording.frames.append(FRAME)
     monkeypatch.setattr(Recording, 'save', Mock(side_effect=OSError('full')))
     recorder.end_session()
@@ -900,8 +950,8 @@ async def test_end_of_a_session_after_a_failed_stop(
 
     for sid in (SID, SID + 1):
         register = source.stream.model_copy(update={'origin_stream_id': sid})
-        connection.users[UID].get_stream.return_value = Stream(register)
-        recorder.start_recording(source.user, sid)
+        add_stream(connection, source.user, register)
+        recorder.start_recording(UID, sid)
     with pytest.raises(StreamRecordingError, match='Nothing was recorded'):
         recorder.stop_recording(UID, SID)
 
@@ -921,10 +971,10 @@ async def test_stop_without_frames_leaves_nothing_behind(
 ) -> None:
     save_recording(recordings / 'source.rec')
     source = Recording.load(recordings, 'source.rec')
-    connection.users[UID].get_stream.return_value = Stream(source.stream)
+    add_stream(connection, source.user, source.stream)
     recorder = StreamRecorder(connection, recordings)
 
-    recorder.start_recording(source.user, SID)
+    recorder.start_recording(UID, SID)
     assert len(emitter.listeners('stream_data')) == 1
     with pytest.raises(StreamRecordingError, match='Nothing was recorded'):
         recorder.stop_recording(UID, SID)
@@ -935,7 +985,7 @@ async def test_stop_without_frames_leaves_nothing_behind(
     assert recorder.last_recording == 'source.rec'
 
     # The same stream can be recorded again.
-    recorder.start_recording(source.user, SID)
+    recorder.start_recording(UID, SID)
     recorder.recordings[UID, SID].recording.frames.append(FRAME)
     recorder.stop_recording(UID, SID)
     assert not emitter.listeners('stream_data')
@@ -948,13 +998,13 @@ async def test_refuses_second_recording_of_a_stream(
 ) -> None:
     save_recording(recordings / 'source.rec')
     source = Recording.load(recordings, 'source.rec')
-    connection.users[UID].get_stream.return_value = Stream(source.stream)
+    add_stream(connection, source.user, source.stream)
     recorder = StreamRecorder(connection, recordings)
 
-    recorder.start_recording(source.user, SID)
+    recorder.start_recording(UID, SID)
     session = recorder.recordings[UID, SID]
     with pytest.raises(StreamRecordingError, match='already being recorded'):
-        recorder.start_recording(source.user, SID)
+        recorder.start_recording(UID, SID)
 
     assert recorder.recordings == {(UID, SID): session}
     assert session.is_recording
