@@ -1105,7 +1105,10 @@ async def test_end_of_a_session_after_a_failed_stop(
     recording = recorder.recordings[UID, SID + 1].recording
     recording.frames.append(FRAME)
     recorder.end_session()
+    await asyncio.sleep(0)
 
+    # There is no connection to announce it on.
+    connection.send_chat.assert_not_called()
     assert (recordings / recording.filename).is_file()
     assert recorder.recordings == {}
     assert not emitter.listeners('stream_data')
