@@ -263,6 +263,53 @@ async def test_connects_after_refusals(
     assert get_errors(caplog) == []
 
 
+async def test_waits_before_each_new_attempt(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps: list[tuple[str, float]] = []
+    delays = iter([30, 90])
+    sleep = asyncio.sleep
+
+    async def refuse(*args: Any, **kwargs: Any) -> None:
+        steps.append(('attempt', 0))
+        raise ConnectionRefusedError
+
+    def get_delay(
+        interval: float,
+        failures: int,
+        *,
+        is_server_full: bool
+    ) -> float:
+        steps.append(('interval', interval))
+        return next(delays)
+
+    async def skip_wait(delay: float) -> None:
+        # An attempt that doesn't wait for this comes before the step.
+        await sleep(0)
+        steps.append(('waited', delay))
+
+    monkeypatch.setattr(asyncio, 'open_connection', refuse)
+    monkeypatch.setattr(supervisor, 'get_retry_delay', get_delay)
+    monkeypatch.setattr(asyncio, 'sleep', skip_wait)
+
+    config = make_config(server, tries=3).model_copy(
+        update={'reconnection_interval': 7}
+    )
+    async with asyncio.timeout(5):
+        await ClientSupervisor(config, NO_RECORDINGS).run()
+
+    assert steps == [
+        ('attempt', 0),
+        ('interval', 7),
+        ('waited', 30),
+        ('attempt', 0),
+        ('interval', 7),
+        ('waited', 90),
+        ('attempt', 0),
+    ]
+
+
 @pytest.mark.parametrize('tries', [1, 3])
 async def test_gives_up_after_every_try(
     server: FakeRoRServer,
