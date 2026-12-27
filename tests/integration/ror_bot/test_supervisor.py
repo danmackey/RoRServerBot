@@ -263,6 +263,53 @@ async def test_connects_after_refusals(
     assert get_errors(caplog) == []
 
 
+async def test_waits_before_each_new_attempt(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps: list[tuple[str, float]] = []
+    delays = iter([30, 90])
+    sleep = asyncio.sleep
+
+    async def refuse(*args: Any, **kwargs: Any) -> None:
+        steps.append(('attempt', 0))
+        raise ConnectionRefusedError
+
+    def get_delay(
+        interval: float,
+        failures: int,
+        *,
+        is_server_full: bool
+    ) -> float:
+        steps.append(('interval', interval))
+        return next(delays)
+
+    async def skip_wait(delay: float) -> None:
+        # An attempt that doesn't wait for this comes before the step.
+        await sleep(0)
+        steps.append(('waited', delay))
+
+    monkeypatch.setattr(asyncio, 'open_connection', refuse)
+    monkeypatch.setattr(supervisor, 'get_retry_delay', get_delay)
+    monkeypatch.setattr(asyncio, 'sleep', skip_wait)
+
+    config = make_config(server, tries=3).model_copy(
+        update={'reconnection_interval': 7}
+    )
+    async with asyncio.timeout(5):
+        await ClientSupervisor(config, NO_RECORDINGS).run()
+
+    assert steps == [
+        ('attempt', 0),
+        ('interval', 7),
+        ('waited', 30),
+        ('attempt', 0),
+        ('interval', 7),
+        ('waited', 90),
+        ('attempt', 0),
+    ]
+
+
 @pytest.mark.parametrize('tries', [1, 3])
 async def test_gives_up_after_every_try(
     server: FakeRoRServer,
@@ -549,24 +596,40 @@ async def test_bug_stops_only_its_own_client(
     assert isinstance(record.exc_info[1], ExceptionGroup)
 
 
+@pytest.mark.parametrize('is_async', [False, True], ids=['sync', 'async'])
 async def test_listener_error_does_not_stop_the_client(
     server: FakeRoRServer,
-    caplog: pytest.LogCaptureFixture
+    caplog: pytest.LogCaptureFixture,
+    is_async: bool
 ) -> None:
-    run = Run(server)
+    broken = KeyError('broken')
 
-    def fail(event: SupervisorStateEvent) -> None:
+    def fail_to_listen(event: SupervisorStateEvent) -> None:
         if event.state is CONNECTING:
-            raise KeyError('broken')
+            raise broken
 
-    run.supervisor.on_state_change(fail)
-    run.task = asyncio.create_task(run.supervisor.run())
-    await run.wait_for(CONNECTED)
-    run.task.cancel()
-    await asyncio.gather(run.task, return_exceptions=True)
+    async def fail_in_task(event: SupervisorStateEvent) -> None:
+        await asyncio.sleep(0)
+        fail_to_listen(event)
 
-    (error,) = get_errors(caplog)
-    assert 'broken' in error
+    listener = fail_in_task if is_async else fail_to_listen
+    async with running(server) as run:
+        run.supervisor.on_state_change(listener)
+        await run.wait_for(CONNECTED)
+        await join(server)
+        assert await ask(server, 8, b'>ping') == b'pong'
+
+    assert run.states == [CONNECTING, CONNECTED, STOPPED]
+    (record,) = (
+        record for record in caplog.records
+        if record.levelno >= logging.ERROR
+    )
+    assert record.message == (
+        "[EVENT] error=KeyError('broken') event='supervisor_state' "
+        f'listener={listener.__qualname__!r}'
+    )
+    assert record.exc_info is not None
+    assert record.exc_info[1] is broken
 
 
 async def test_stable_connection_ends_a_row_of_failures(

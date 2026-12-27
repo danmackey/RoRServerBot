@@ -90,7 +90,9 @@ ror_clients:
 
     # The user that the bot joins as.
     user:
-      # Name that the bot has in the game.
+      # Name that the bot has in the game, with at most 39 bytes in UTF-8.
+      # That's 39 ASCII characters. Any other character takes at least 2 bytes,
+      # and an emoji takes 4 or more.
       name: RoR Server Bot
 
       # User token that the server uses to recognize the bot, in quotes. Put
