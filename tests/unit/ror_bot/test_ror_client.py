@@ -589,6 +589,28 @@ async def test_does_not_record_the_bots_vehicle(
     )
 
 
+async def test_does_not_record_a_character(client: RoRClient) -> None:
+    add_player(client, AuthStatus.MOD)
+    user = client.server.users[UID]
+    user.add_stream(CharacterStreamRegister(
+        type=StreamType.CHARACTER,
+        status=0,
+        origin_source_id=UID,
+        origin_stream_id=5,
+        name='default',
+        reg_data='',
+    ))
+    user.set_current_stream(UID, 5)
+
+    await client._on_chat(ChatEvent(UID, '>record start'))
+
+    assert not client.stream_recorder.recordings
+    assert isinstance(client.server.send_chat, AsyncMock)
+    client.server.send_chat.assert_awaited_once_with(
+        'I can only record vehicles'
+    )
+
+
 @pytest.mark.parametrize(('args', 'is_own'), [
     ('', False),
     (' 12', True),
