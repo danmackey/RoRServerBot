@@ -916,6 +916,62 @@ async def test_playback_sends_frames_when_they_are_due(
         ]
 
 
+async def test_playback_takes_as_long_as_the_recording(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    recording = Recording.load(recordings, 'source.rec')
+    # The gaps of a player at 144 fps. They don't divide by the step.
+    gap, step = 0.104, 0.051
+    frame_count = 500
+    recording.frames[:] = [
+        make_actor_data(round(idx * gap * 1000))
+        for idx in range(frame_count)
+    ]
+    playback = PlaybackSession(connection, recording)
+    await playback.play()
+
+    # The time before the first frame doesn't count.
+    await playback._on_frame_step(FrameStepEvent(3))
+    send = connection.send_actor_stream_data
+    assert send.await_count == 1
+
+    elapsed = 0.0
+    while send.await_count < frame_count:
+        sent = send.await_count
+        await playback._on_frame_step(FrameStepEvent(step))
+        elapsed += step
+        if send.await_count > sent:
+            # Never early, and late by less than a step.
+            assert 0 <= elapsed - sent * gap + 1e-6 < step + 2e-6
+
+    assert elapsed == pytest.approx((frame_count - 1) * gap, abs=step)
+    assert send.await_args_list == [
+        call(SID, frame) for frame in recording.frames
+    ]
+
+
+async def test_playback_ignores_time_that_goes_backwards(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    recording = Recording.load(recordings, 'source.rec')
+    frames = [make_actor_data(time) for time in (60_000, 0, 100, 200)]
+    recording.frames[:] = frames
+    playback = PlaybackSession(connection, recording)
+    await playback.play()
+
+    # The second frame is due at once, so it goes out on the next step. The
+    # others are due 0.1 and 0.2 seconds after the first one.
+    for sent in (1, 2, 3, 3, 4):
+        await playback._on_frame_step(FrameStepEvent(0.0625))
+        assert connection.send_actor_stream_data.await_args_list == [
+            call(SID, frame) for frame in frames[:sent]
+        ]
+
+
 async def test_playback_waits_for_pending_send(
     recordings: Path,
     connection: Mock
@@ -945,8 +1001,8 @@ async def test_playback_waits_for_pending_send(
         assert playback.curr_frame == frames[1]
         can_send.set()
 
-    # The next frame is overdue, but the one after it isn't.
-    for sent in (2, 2, 3):
+    # Both frames are overdue, but a step sends only one.
+    for sent in (2, 3):
         await playback._on_frame_step(FrameStepEvent(0.0625))
         assert connection.send_actor_stream_data.call_args_list == [
             call(SID, frame) for frame in frames[:sent]
