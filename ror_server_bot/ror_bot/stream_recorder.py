@@ -306,11 +306,16 @@ class Recording(BaseModel):
         }
 
         contents = json.dumps(data).encode()
+        path = folder / self.filename
         try:
-            with open(folder / self.filename, 'xb') as file:
+            with open(path, 'xb') as file:
                 file.write(contents)
         except FileExistsError as exc:
             raise FilenameTakenError() from exc
+        except OSError:
+            # An incomplete file would keep the filename.
+            path.unlink(missing_ok=True)
+            raise
 
 
 class RecordingSession:

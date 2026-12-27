@@ -8,7 +8,7 @@ import sys
 import traceback
 from pathlib import Path
 from typing import cast
-from unittest.mock import AsyncMock, call, Mock
+from unittest.mock import AsyncMock, call, MagicMock, Mock
 
 import pytest
 from pyee.asyncio import AsyncIOEventEmitter
@@ -1295,12 +1295,14 @@ async def test_refuses_to_record_to_name(
     assert not emitter.listeners('stream_data')
 
 
+@pytest.mark.parametrize('is_stopped', [True, False])
 @pytest.mark.parametrize('is_file', [True, False])
 async def test_falls_back_to_default_filename(
     recordings: Path,
     connection: Mock,
     emitter: AsyncIOEventEmitter,
-    is_file: bool
+    is_file: bool,
+    is_stopped: bool
 ) -> None:
     recorder = StreamRecorder(connection, recordings)
     start_recordings(recorder, (UID, SID))
@@ -1314,13 +1316,36 @@ async def test_falls_back_to_default_filename(
         session = recorder.recordings[UID, SID]
         session.recording.filename = Path('missing', 'lap.rec')
 
-    name = recorder.stop_recording(UID, SID)
+    if is_stopped:
+        recorder.stop_recording(UID, SID)
+    else:
+        recorder.end_session()
 
+    name = recorder.last_recording
+    assert name is not None
     assert name.startswith('0001-10-')
-    assert recorder.last_recording == name
     assert Recording.load(recordings, name).frames == [FRAME]
     if is_file:
         assert (recordings / 'lap.rec').read_text() == 'other'
+
+
+def test_failed_write_leaves_no_file(
+    recordings: Path,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def open_full(path: Path, mode: str) -> Mock:
+        path.open(mode).close()
+        file = MagicMock()
+        file.__enter__.return_value = file
+        file.__exit__.return_value = None
+        file.write.side_effect = OSError('No space left on device')
+        return file
+
+    monkeypatch.setattr(stream_recorder, 'open', open_full, raising=False)
+    with pytest.raises(OSError, match='No space left'):
+        save_recording(recordings / 'lap.rec')
+
+    assert list(recordings.iterdir()) == []
 
 
 async def test_splits_announcement_with_long_filename(
