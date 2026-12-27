@@ -32,7 +32,7 @@ from ror_server_bot.ror_bot.models import (
 from ror_server_bot.ror_bot.ror_client import (
     AnnouncementsHandler,
     ROLEPLAY_MAX_CHARS,
-    SAY_MAX_BYTES,
+    SERVER_COMMAND_MAX_BYTES,
 )
 
 UID = 8
@@ -894,7 +894,8 @@ async def test_error_reply_is_one_message(
     await client.send_error_reply(UID, f'Invalid command: {line}')
 
     text = 'Invalid command: >-' + 'é' * 82 + '\n!kick 5 x ' + 'é' * 30
-    assert SAY_MAX_BYTES - 1 <= len(text.encode()) <= SAY_MAX_BYTES
+    size = len(text.encode())
+    assert SERVER_COMMAND_MAX_BYTES - 1 <= size <= SERVER_COMMAND_MAX_BYTES
     assert isinstance(client.server.send_chat, AsyncMock)
     client.server.send_chat.assert_awaited_once_with(prefix + text)
 
@@ -912,19 +913,23 @@ async def test_server_commands_are_not_split(
     client.server.send_chat.assert_awaited_once_with(f'!{command} 8 {reason}')
 
 
+@pytest.mark.parametrize('command', ['say', 'kick', 'ban'])
 @pytest.mark.parametrize(('text', 'expected'), [
     ('hello  there', 'hello  there'),
-    ('x' * SAY_MAX_BYTES, 'x' * SAY_MAX_BYTES),
-    ('x' * 300, 'x' * SAY_MAX_BYTES),
+    ('x' * SERVER_COMMAND_MAX_BYTES, 'x' * SERVER_COMMAND_MAX_BYTES),
+    ('x' * 300, 'x' * SERVER_COMMAND_MAX_BYTES),
     ('x' + 'é' * 200, 'x' + 'é' * 127),
     ('é' * 200, 'é' * 127),
 ])
-async def test_say_fits_the_server(
+async def test_server_commands_fit_the_server(
     client: RoRClient,
+    command: str,
     text: str,
     expected: str
 ) -> None:
-    await client.say(UID, text)
+    await getattr(client, command)(UID, text)
 
     assert isinstance(client.server.send_chat, AsyncMock)
-    client.server.send_chat.assert_awaited_once_with(f'!say 8 {expected}')
+    client.server.send_chat.assert_awaited_once_with(
+        f'!{command} 8 {expected}'
+    )
