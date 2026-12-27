@@ -1216,6 +1216,7 @@ wheels = [
 name = "ror-server-bot"
 source = { editable = "." }
 dependencies = [
+    { name = "aiohttp" },
     { name = "discord-py" },
     { name = "pathvalidate" },
     { name = "pydantic" },
@@ -1240,6 +1241,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", specifier = ">=3.14.5" },
     { name = "discord-py", specifier = ">=2.7.1" },
     { name = "pathvalidate", specifier = ">=3.3.1" },
     { name = "pydantic", specifier = ">=2.14.1" },

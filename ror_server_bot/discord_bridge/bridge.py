@@ -65,6 +65,8 @@ class DiscordBridge:
         self._guild_id = guild_id
         self._supervisors = supervisors
         self._has_started = False
+        self._ready_at: float | None = None
+        """When the current connection got ready, or None if it didn't."""
 
     def get_supervisor(self, channel_id: int) -> ClientSupervisor | None:
         """Find the game server that a Discord channel is linked to.
@@ -114,7 +116,7 @@ class DiscordBridge:
         """
         failures = 0
         while True:
-            started_at = time.monotonic()
+            self._ready_at = None
             # A bot can't be used again after an error.
             bot = await self._create_bot()
             try:
@@ -128,8 +130,9 @@ class DiscordBridge:
             except Exception as exc:
                 error = exc
                 if (
-                    bot.is_ready()
-                    and time.monotonic() - started_at >= STABLE_CONNECTION_SEC
+                    self._ready_at is not None
+                    and time.monotonic() - self._ready_at
+                    >= STABLE_CONNECTION_SEC
                 ):
                     failures = 0
             finally:
@@ -210,6 +213,8 @@ class DiscordBridge:
 
         :param bot: The bot.
         """
+        if self._ready_at is None:
+            self._ready_at = time.monotonic()
         logger.info('Logged in to Discord as %a', str(bot.user))
 
         guild = bot.get_guild(self._guild_id)

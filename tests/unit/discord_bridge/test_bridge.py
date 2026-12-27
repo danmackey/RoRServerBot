@@ -160,15 +160,16 @@ async def test_stable_connection_ends_the_row_of_failures(
     expected: list[int]
 ) -> None:
     now = 0
+    bot: Any = SimpleNamespace(user='bot', get_guild=lambda _: None)
 
     async def connect() -> None:
         nonlocal now
         if stub.connect.await_count == 3:
             return
+        await bridge._on_ready(bot)
         now += seconds
         raise OSError
 
-    monkeypatch.setattr(commands.Bot, 'is_ready', lambda _: True)
     monkeypatch.setattr(
         'ror_server_bot.discord_bridge.bridge.time',
         SimpleNamespace(monotonic=lambda: now)
@@ -304,18 +305,25 @@ def make_guild(
     )
 
 
+@pytest.mark.parametrize('event', ['guild_available', 'guild_join'])
 async def test_startup_line_is_posted_once(
     bridge: DiscordBridge,
-    lines: pytest.LogCaptureFixture
+    lines: pytest.LogCaptureFixture,
+    event: str
 ) -> None:
+    bot = await bridge._create_bot()
+    # `login` sets this.
+    bot.loop = asyncio.get_running_loop()
     channels = {CHANNEL_ID: make_channel(), OTHER_CHANNEL_ID: make_channel()}
 
-    await bridge._on_guild(make_guild(channels, GUILD_ID + 1))
+    bot.dispatch(event, make_guild(channels, GUILD_ID + 1))
+    await finish_listeners()
     for channel in channels.values():
         channel.send.assert_not_called()
 
     for _ in range(2):
-        await bridge._on_guild(make_guild(channels))
+        bot.dispatch(event, make_guild(channels))
+        await finish_listeners()
 
     for channel, name in zip(
         channels.values(),
@@ -376,15 +384,20 @@ async def test_bad_channel_does_not_affect_the_other(
     pytest.param(make_guild({}, unavailable=True), True, id='unavailable'),
     pytest.param(make_guild({}), False, id='available'),
 ])
-async def test_guild_is_checked(
+async def test_guild_is_checked_when_ready(
     bridge: DiscordBridge,
     lines: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
     *,
     guild: Any,
     has_error: bool
 ) -> None:
-    bot: Any = SimpleNamespace(user='bot', get_guild={GUILD_ID: guild}.get)
-    await bridge._on_ready(bot)
+    bot = await bridge._create_bot()
+    # `login` sets this.
+    bot.loop = asyncio.get_running_loop()
+    monkeypatch.setattr(bot, 'get_guild', {GUILD_ID: guild}.get)
+    bot.dispatch('ready')
+    await finish_listeners()
 
     errors = get_lines(lines, logging.ERROR)
     assert len(errors) == has_error
@@ -633,6 +646,19 @@ async def test_failed_command_is_logged(
         ('second', '[CMD] The Discord command broken failed'),
     ] * 2
     assert 'reason' in lines.text
+
+
+async def test_commands_are_registered_in_the_guild(
+    tester: CommandTester
+) -> None:
+    guild = discord.Object(GUILD_ID)
+    assert [
+        command.name for command in tester.bot.tree.get_commands(guild=guild)
+    ] == ['help']
+
+
+async def test_message_text_is_requested(tester: CommandTester) -> None:
+    assert tester.bot.intents.message_content
 
 
 async def test_mentions_never_ping(tester: CommandTester) -> None:
