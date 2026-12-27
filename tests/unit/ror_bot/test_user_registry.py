@@ -1,3 +1,4 @@
+import logging
 import time
 from datetime import datetime
 
@@ -121,6 +122,19 @@ def test_unknown_uid(users: UserRegistry, uid: int) -> None:
     with pytest.raises(UserNotFoundError, match=f'uid={uid} not found'):
         users.delete(uid)
     assert users.stats.connection_times == []
+
+
+def test_unknown_uid_logs_only_the_known_uids(
+    users: UserRegistry,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, 'ror_server_bot')
+
+    assert users.get(3) is None
+
+    (message,) = caplog.messages
+    assert str(list(users)) in message
+    assert 'username' not in message
 
 
 def test_add_keeps_user_with_same_uid(users: UserRegistry) -> None:

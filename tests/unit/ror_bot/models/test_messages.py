@@ -14,7 +14,6 @@ from enum import IntFlag
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from ror_server_bot.logging import pformat
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
     AuthStatus,
@@ -736,7 +735,16 @@ def test_bytes_and_str() -> None:
     assert "username='Jürgen'" in str(USER_INFO)
 
 
-@pytest.mark.parametrize('to_text', [str, repr, pformat])
+@pytest.mark.parametrize('to_text', [str, repr])
+def test_actor_data_hides_node_data(to_text: Callable[[object], str]) -> None:
+    text = to_text(ACTOR_DATA)
+
+    assert 'engine_speed=850.5' in text
+    assert 'nodes' not in text
+    assert 'node_data' not in text
+
+
+@pytest.mark.parametrize('to_text', [str, repr])
 @pytest.mark.parametrize('is_nested', [False, True])
 def test_user_info_redacts_secrets(
     to_text: Callable[[object], str],

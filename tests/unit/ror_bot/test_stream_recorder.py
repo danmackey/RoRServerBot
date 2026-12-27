@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import struct
 import traceback
@@ -537,6 +538,7 @@ def make_actor_data(time: int) -> ActorStreamData:
 async def test_recording_listens_to_events(
     caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.DEBUG, 'ror_server_bot')
     connection = RoRConnection(
         username='bot',
         user_token='',
@@ -570,6 +572,8 @@ async def test_recording_listens_to_events(
     recording.stop_recording()
     connection._emit(event)
     assert recording.frames == [data.pack()]
+    assert '[REC] Data frames=1 ' in caplog.text
+    assert 'frames=[' not in caplog.text
 
 
 @pytest.mark.usefixtures('recordings')
