@@ -182,6 +182,33 @@ def test_port_is_refused(port: int) -> None:
         ServerConfig(port=port)
 
 
+@pytest.mark.parametrize('language', ['en_US', 'de-DE', 'de', 'a' * 9])
+def test_language_is_accepted(language: str) -> None:
+    assert UserConfig(language=language).language == language
+
+
+@pytest.mark.parametrize('language', [
+    '',
+    'a' * 10,
+    'en US',
+    'en_US\n',
+    'fran\u00e7ais',
+])
+def test_language_is_refused(language: str) -> None:
+    with pytest.raises(ValidationError, match='Expected a language code'):
+        UserConfig(language=language)
+
+
+def test_discord_channel_id_is_optional() -> None:
+    config = RoRClientConfig(
+        id='test',
+        enabled=True,
+        server=ServerConfig(host='127.0.0.1'),
+        user=UserConfig(),
+    )
+    assert config.discord_channel_id is None
+
+
 def test_secrets_without_a_value_are_empty() -> None:
     server = ServerConfig.model_validate({'password': None})
     user = UserConfig.model_validate({'token': None})

@@ -74,8 +74,7 @@ ror_clients:
   # punctuation aren't allowed.
   - id: my-server
 
-    # Whether to connect to this server. Not used yet: the bot connects to
-    # every server in the list.
+    # Whether to connect to this server. At least one entry has to be enabled.
     enabled: true
 
     # The game server to connect to.
@@ -101,12 +100,13 @@ ror_clients:
       # ROR_BOT_CLIENT_MY_SERVER_TOKEN.
       token: ''
 
-      # Language of the bot. Not used yet: the bot always sends en-US.
+      # Language that the bot tells the server, as a code of at most 9
+      # characters. The game uses the form en_US.
       language: en_US
 
-    # Id of the Discord channel to link to this server. Not used yet, but
-    # required.
-    discord_channel_id: 0
+    # Id of the Discord channel to link to this server, or null for none. Not
+    # used yet.
+    discord_channel_id: null
 
     # What a chat line has to start with to be a command. Keep the quotes,
     # because YAML gives characters such as - and > a meaning. The prefix
