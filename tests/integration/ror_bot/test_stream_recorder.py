@@ -16,6 +16,7 @@ from ror_server_bot.ror_bot.enums import (
 )
 from ror_server_bot.ror_bot.models import ActorStreamData, ActorStreamRegister
 from ror_server_bot.ror_bot.stream_recorder import Recording
+from ror_server_bot.ror_bot.user import MAX_STREAMS_PER_USER
 from tests.integration.fake_server import connected, FakeRoRServer, Frame
 from tests.integration.helpers import make_client, make_player
 
@@ -98,6 +99,27 @@ async def test_removes_vehicle_after_playing_once(
         frame = await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
         sent += frame.stream_id == playback.stream_id
     assert sent == len(playback.recording.frames)
+
+
+async def test_ended_playbacks_do_not_count_towards_the_stream_limit(
+    server: FakeRoRServer,
+    tmp_path: Path
+) -> None:
+    make_recording().save(tmp_path)
+    client = make_client(server, tmp_path)
+    recorder = client.stream_recorder
+
+    async with connected(client):
+        bot = client.server.users[client.server.unique_id]
+        own_sids = bot.stream_ids
+        for _ in range(MAX_STREAMS_PER_USER + 1):
+            playback = await recorder.play_recording('truck')
+            assert bot.stream_ids == [*own_sids, playback.stream_id]
+            await recorder.stop_playback()
+
+            frame = await server.receive(MessageType.STREAM_UNREGISTER)
+            assert frame.stream_id == playback.stream_id
+            assert bot.stream_ids == own_sids
 
 
 @pytest.mark.parametrize('is_command', [True, False])
