@@ -425,7 +425,13 @@ async def test_signal_during_a_blocked_lookup(
         await config_server.receive(MessageType.USER_LEAVE)
 
     text = output.decode()
-    for problem in ('Traceback', 'was destroyed', '| ERROR |', 'Warning:'):
+    for problem in (
+        'Traceback',
+        'was destroyed',
+        '| ERROR |',
+        '| WARNING |',
+        'Warning:',
+    ):
         assert problem not in text
     assert process.returncode == 0
 

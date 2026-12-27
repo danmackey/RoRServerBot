@@ -46,6 +46,8 @@ def test_failed_lookup_reaches_open_connection(
         )
 
 
+# Without this, pytest only warns about an error in a thread.
+@pytest.mark.filterwarnings('error')
 @pytest.mark.parametrize('error', [None, socket.gaierror('too late')])
 def test_lookup_can_end_after_it_is_cancelled(
     monkeypatch: pytest.MonkeyPatch,
@@ -81,5 +83,4 @@ def test_lookup_can_end_after_it_is_cancelled(
     can_end.set()
     threads[0].join()
 
-    # pytest also fails a test if one of its threads raises an error.
     assert not caplog.records

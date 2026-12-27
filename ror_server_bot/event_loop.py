@@ -1,9 +1,11 @@
 """The event loop that the bot runs on."""
 
 import asyncio
-import concurrent.futures
+import contextlib
 import socket
 import threading
+from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 
@@ -25,21 +27,23 @@ class BotEventLoop(asyncio.EventLoop):
         :return: The addresses.
         :raises OSError: If the lookup fails.
         """
-        lookup: concurrent.futures.Future[list[Any]] = (
-            concurrent.futures.Future()
-        )
+        future: asyncio.Future[list[Any]] = self.create_future()
+
+        def finish(set_outcome: Callable[[], None]) -> None:
+            if not future.cancelled():
+                set_outcome()
 
         def look_up() -> None:
-            # From here on, cancelling the task can't cancel `lookup`, so
-            # setting its result is safe.
-            if not lookup.set_running_or_notify_cancel():
-                return
+            set_outcome: Callable[[], None]
             try:
                 addresses = socket.getaddrinfo(*args, **kwargs)
             except Exception as exc:
-                lookup.set_exception(exc)
+                set_outcome = partial(future.set_exception, exc)
             else:
-                lookup.set_result(addresses)
+                set_outcome = partial(future.set_result, addresses)
+            # The loop is closed if the bot has stopped in the meantime.
+            with contextlib.suppress(RuntimeError):
+                self.call_soon_threadsafe(finish, set_outcome)
 
         threading.Thread(target=look_up, name='lookup', daemon=True).start()
-        return await asyncio.wrap_future(lookup, loop=self)
+        return await future
