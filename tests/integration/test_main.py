@@ -56,6 +56,7 @@ COMMAND = shutil.which('ror-server-bot', path=Path(sys.executable).parent)
 # can take more than ten times as long when every core is busy.
 START_TIMEOUT = 60.0
 PROCESS_TIMEOUT = 120.0
+EXIT_TIMEOUT = 30.0
 KILL_TIMEOUT = 30.0
 
 PLAYER_UID = 8
@@ -318,7 +319,8 @@ async def test_signal_leaves_every_server(
         for server in servers:
             await wait_until_joined(server)
         process.send_signal(stop_signal)
-        output, _ = await process.communicate()
+        async with asyncio.timeout(EXIT_TIMEOUT):
+            output, _ = await process.communicate()
         for server in servers:
             await server.receive(MessageType.USER_LEAVE)
 
