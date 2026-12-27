@@ -7,7 +7,7 @@ This is a bot for Rigs of Rods multiplayer servers running RoRNet 2.43 (RoR vers
 # Features
 
 - Monitor and control RoR servers outside of RoR via Discord
-- Vehicle recording and playback (Video demo: https://streamable.com/lecig)
+- Vehicle recording and playback (Video demo: https://streamable.com/lecig). The new version of the bot, in `ror_server_bot`, saves recordings in another format. It can't play or convert the `.rec` files of the legacy bot.
 - Extra commands 
 
 # Installation
