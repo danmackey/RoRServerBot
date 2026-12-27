@@ -1,3 +1,4 @@
+import logging
 import threading
 import time
 from pathlib import Path
@@ -5,6 +6,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from ror_server_bot.log import log_client
+from ror_server_bot.log.logger import ClientFilter
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
     AuthStatus,
@@ -152,3 +155,39 @@ async def test_saving_does_not_delay_the_heartbeat(
 
     monkeypatch.undo()
     assert len(Recording.load(tmp_path, 'lap').frames) == 6_000
+
+
+async def test_client_waits_for_its_files_when_it_disconnects(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path
+) -> None:
+    save = Recording.save
+
+    def save_slowly(recording: Recording, folder: Path) -> None:
+        time.sleep(0.2)
+        save(recording, folder)
+
+    monkeypatch.setattr(Recording, 'save', save_slowly)
+    source = make_recording()
+    client = make_client(server, tmp_path)
+    recorder = client.stream_recorder
+    client_filter = ClientFilter()
+    caplog.handler.addFilter(client_filter)
+
+    with caplog.at_level(logging.INFO), log_client('test'):
+        async with connected(client):
+            client.server.users.update(source.user)
+            client.server.users[8].add_stream(source.stream)
+            recorder.start_recording(8, 12, 'lap')
+            recorder.recordings[8, 12].recording.frames += source.frames
+        assert (tmp_path / 'lap.rec').is_file()
+    caplog.handler.removeFilter(client_filter)
+
+    # The thread that saves it keeps the client of the log lines.
+    (record,) = (
+        record for record in caplog.records
+        if record.message.startswith('[REC] Saving')
+    )
+    assert record.__dict__['client'] == 'test'

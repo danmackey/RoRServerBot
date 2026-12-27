@@ -57,6 +57,11 @@ MAX_FILENAME_BYTES = 255
 
 logger = logging.getLogger(__name__)
 
+_file_worker = ThreadPoolExecutor(1, 'recorder')
+"""Saves and loads the recordings of all clients, which share a folder. One
+thread keeps them in order: nothing loads a file that is still being written,
+and `StreamRecorder.last_recording` is the last one to stop."""
+
 
 class StreamRecordingError(CommandError):
     """Raised when there is an error with the stream recording."""
@@ -578,9 +583,6 @@ class StreamRecorder:
         self.recordings: dict[tuple[int, int], RecordingSession] = {}
         """The active recordings, by user id and stream id."""
 
-        # One worker keeps the files in order: a playback can load what was
-        # saved just before, and `last_recording` is the last one to stop.
-        self._file_worker = ThreadPoolExecutor(1, 'recorder')
         self._saving: set[str] = set()
         """The casefolded filenames of the recordings that wait for the
         worker, or that it's saving."""
@@ -612,7 +614,7 @@ class StreamRecorder:
         context = contextvars.copy_context()
         return asyncio.shield(
             asyncio.get_running_loop().run_in_executor(
-                self._file_worker,
+                _file_worker,
                 lambda: context.run(func, *args, **kwargs)
             )
         )

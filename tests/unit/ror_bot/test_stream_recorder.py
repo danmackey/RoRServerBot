@@ -1880,6 +1880,56 @@ async def test_save_goes_on_after_cancellation(
     connection.send_chat.assert_not_called()
 
 
+async def test_other_client_waits_for_a_save(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    held_save: threading.Event
+) -> None:
+    recorder = StreamRecorder(connection, recordings)
+    other = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID))
+    name = recorder.recordings[UID, SID].recording.filename.name
+    emit_frame(connection, emitter, UID, SID)
+
+    stop = asyncio.create_task(recorder.stop_recording(UID, SID))
+    await asyncio.sleep(0)
+    playback = asyncio.create_task(other.play_recording(name))
+    # Without the wait, this is enough to find that there is no file.
+    await asyncio.sleep(0.1)
+    assert not playback.done()
+    held_save.set()
+
+    await stop
+    assert (await playback).recording.frames == [make_actor_data(0)]
+
+
+def test_saves_in_small_pieces(
+    recordings: Path,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sizes: list[int] = []
+
+    def open_spy(path: Path, mode: str) -> MagicMock:
+        file = MagicMock()
+        file.__enter__.return_value.write.side_effect = (
+            lambda data: sizes.append(len(data))
+        )
+        file.__exit__.return_value = None
+        return file
+
+    save_recording(recordings / 'lap.rec')
+    recording = Recording.load(recordings, 'lap.rec')
+    recording.frames = [FRAME] * 1000
+    monkeypatch.setattr(stream_recorder, 'open', open_spy, raising=False)
+    recording.save(recordings)
+
+    # Encoding all of it at once would block the event loop.
+    frame_size = len(FRAME.pack().hex())
+    assert sum(sizes) > 1000 * frame_size
+    assert max(sizes) < 2 * frame_size
+
+
 async def test_uses_files_outside_of_the_event_loop(
     recordings: Path,
     connection: Mock,
