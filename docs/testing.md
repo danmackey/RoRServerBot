@@ -8,7 +8,7 @@ To run the tests, use `task test`. Arguments after `--` go to pytest, so `task t
 
 | Tier | Folder | Covers |
 |---|---|---|
-| Unit | `tests/unit/` | Message models, the command dispatcher, the user registry, and the recorder's states |
+| Unit | `tests/unit/` | Message models, the command dispatcher, the user registry, the recorder's states, and the [local server](#local-server) script's checks |
 | Integration | `tests/integration/` | The handshake, reader loop, and reconnecting, against a scripted fake server |
 
 A test gets its tier's marker from its folder, through `tests/conftest.py`, so don't set the marker by hand.
@@ -74,6 +74,8 @@ The admin token is any text that you make up. Set the same value as the bot's `t
 To run a Windows build of the server instead of Docker, set the `ROR_SERVER_EXE` environment variable to the path of a RoRnet 2.45 `rorserver.exe`. That server listens on every network interface and announces itself on the local network, while the Docker one is reachable only from your machine.
 
 The local server never appears in the public server list, and doesn't send user names or tokens to it. No user is ranked on it, because it can't look them up.
+
+The tests never start this server or call Docker. If you change how `tools/ror_server/server.py` starts or stops it, run both tasks by hand.
 
 ## Discord
 
