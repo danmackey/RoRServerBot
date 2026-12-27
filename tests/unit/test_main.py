@@ -132,3 +132,29 @@ def test_unusable_folder(
     assert problem.startswith(f'  {field}: ')
     # The reason of the system, which names the path.
     assert repr(str(path)) in problem
+
+
+@pytest.mark.parametrize('field', ['log_folder', 'recordings_folder'])
+def test_invalid_folder_name(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    field: str
+) -> None:
+    if field != 'log_folder':
+        # It would change the loggers of the other tests.
+        monkeypatch.setattr(
+            'ror_server_bot.__main__.configure_logging',
+            lambda **_: None
+        )
+    client = {'id': 'test', 'enabled': True, 'server': {'host': 'localhost'}}
+    Path('config.yaml').write_text(json.dumps({
+        field: 'a\0b',
+        'ror_clients': [client | {'user': {}}],
+    }))
+
+    assert main() == 2
+
+    title, problem = capsys.readouterr().err.splitlines()
+    assert title == 'Could not load config.yaml:'
+    assert problem.startswith(f'  {field}: ')
+    assert 'null character' in problem

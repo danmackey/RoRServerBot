@@ -253,6 +253,22 @@ def test_log_folder_is_not_changed(tmp_path: Path) -> None:
     assert [path.name for path in tmp_path.iterdir()] == ['bot:1']
 
 
+@pytest.mark.skipif(
+    sys.platform == 'win32',
+    reason='Windows needs extra rights to create a symlink'
+)
+def test_log_folder_above_symlink(tmp_path: Path) -> None:
+    release = tmp_path / 'releases' / '5'
+    release.mkdir(parents=True)
+    current = tmp_path / 'current'
+    current.symlink_to(release)
+    configure(current / '..' / 'logs')
+
+    # The system follows the symlink before it applies the `..`.
+    assert (tmp_path / 'releases' / 'logs' / LOG_FILE_NAME).is_file()
+    assert not (tmp_path / 'logs').exists()
+
+
 def test_console_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     configure(None, console_style='rich', file_log_level='DEBUG')

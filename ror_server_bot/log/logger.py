@@ -181,6 +181,9 @@ def configure_logging(
 
     if log_dir is not None:
         log_dir.mkdir(parents=True, exist_ok=True)
+        # The file handler drops `..` without following symlinks, so it could
+        # end up in another folder than the one that was created.
+        log_dir = log_dir.resolve()
 
         handlers['file'] = {
             '()': LogFileHandler,
