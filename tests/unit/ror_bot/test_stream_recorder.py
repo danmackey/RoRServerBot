@@ -1387,7 +1387,7 @@ async def test_saves_recording_that_is_full(
     assert recorder.recordings == {}
     assert not emitter.listeners('stream_data')
     connection.send_chat.assert_awaited_once_with(
-        'Stopped recording uid=1 sid=10 (maximum length reached), '
+        'Stopped recording uid=1 sid=10 (limit reached), '
         f'saved as {name}'
     )
 

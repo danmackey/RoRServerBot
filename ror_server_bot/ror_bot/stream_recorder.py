@@ -551,7 +551,7 @@ class StreamRecorder:
         session = RecordingSession(
             self.server,
             recording,
-            lambda: self._finish_recordings([key], 'maximum length reached')
+            lambda: self._finish_recordings([key], 'limit reached')
         )
         self.recordings[key] = session
         session.start()
