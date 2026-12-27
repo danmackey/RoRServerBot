@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from ror_server_bot.__main__ import main
+from ror_server_bot.log.logger import LOG_FILE_NAME
 
 
 @pytest.fixture(autouse=True)
@@ -93,3 +94,41 @@ def test_unreadable_config(
     title, problem = capsys.readouterr().err.splitlines()
     assert title == f'Could not load {name}:'
     assert expected in problem
+
+
+@pytest.mark.parametrize(('field', 'blocked'), [
+    pytest.param('log_folder', 'data', id='log-folder'),
+    pytest.param('log_folder', f'data/{LOG_FILE_NAME}', id='log-file'),
+    pytest.param('recordings_folder', 'data', id='recordings-folder'),
+])
+def test_unusable_folder(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    field: str,
+    blocked: str
+) -> None:
+    path = Path(blocked).absolute()
+    if path.suffix:
+        # A folder where the file should be.
+        path.mkdir(parents=True)
+    else:
+        path.write_text('')
+    if field != 'log_folder':
+        # It would change the loggers of the other tests.
+        monkeypatch.setattr(
+            'ror_server_bot.__main__.configure_logging',
+            lambda **_: None
+        )
+    client = {'id': 'test', 'enabled': True, 'server': {'host': 'localhost'}}
+    Path('config.yaml').write_text(json.dumps({
+        field: 'data',
+        'ror_clients': [client | {'user': {}}],
+    }))
+
+    assert main() == 2
+
+    title, problem = capsys.readouterr().err.splitlines()
+    assert title == 'Could not load config.yaml:'
+    assert problem.startswith(f'  {field}: ')
+    # The reason of the system, which names the path.
+    assert repr(str(path)) in problem

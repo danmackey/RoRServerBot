@@ -8,8 +8,6 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Literal, override
 
-from pathvalidate import sanitize_filepath
-
 logger = logging.getLogger(__name__)
 
 LOG_FILE_NAME = 'ror_server_bot.log'
@@ -172,6 +170,9 @@ def configure_logging(
     :param log_file_backup_count: The number of old log files to keep
     :param log_dir: The directory in which to store the log files. If
     None, no log file will be written
+    :raises OSError: If the directory can't be created
+    :raises ValueError: If the log file can't be opened, with the reason as
+    its cause, or if the path isn't valid
     """
     handlers = {
         'console': _get_console_handler(console_style, console_log_level),
@@ -179,7 +180,6 @@ def configure_logging(
     levels = [console_log_level]
 
     if log_dir is not None:
-        log_dir = sanitize_filepath(log_dir)
         log_dir.mkdir(parents=True, exist_ok=True)
 
         handlers['file'] = {

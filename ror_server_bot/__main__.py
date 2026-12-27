@@ -51,6 +51,20 @@ def _get_problems(error: Exception) -> list[str]:
     return problems
 
 
+def _print_problems(config_path: Path, problems: Iterable[str]) -> None:
+    """Tell the user why the bot can't start with a config.
+
+    :param config_path: The path to the config file.
+    :param problems: The problems with it.
+    """
+    print(
+        f'Could not load {config_path}:',
+        *problems,
+        sep='\n  ',
+        file=sys.stderr
+    )
+
+
 async def _run(supervisors: Iterable[ClientSupervisor]) -> None:
     """Run every client until it stops by itself, or a signal asks for it.
 
@@ -80,29 +94,35 @@ def main() -> int:
     """Run the bot.
 
     :return: The exit code: 0 after a request to stop, 1 if every enabled
-    client stopped by itself, and 2 if the config can't be loaded.
+    client stopped by itself, and 2 if the config can't be loaded or
+    its folders can't be used.
     """
     config_path: Path = _parse_args().config
     try:
         config = parse_file(config_path)
     except (OSError, ValueError) as e:
-        print(
-            f'Could not load {config_path}:',
-            *_get_problems(e),
-            sep='\n  ',
-            file=sys.stderr
-        )
+        _print_problems(config_path, _get_problems(e))
         return 2
 
-    configure_logging(
-        console_log_level=config.console_log_level,
-        console_style=config.console_style,
-        file_log_level=config.file_log_level,
-        log_file_max_bytes=config.log_file_max_bytes,
-        log_file_backup_count=config.log_file_backup_count,
-        log_dir=config.log_folder,
-    )
-    config.recordings_folder.mkdir(parents=True, exist_ok=True)
+    try:
+        configure_logging(
+            console_log_level=config.console_log_level,
+            console_style=config.console_style,
+            file_log_level=config.file_log_level,
+            log_file_max_bytes=config.log_file_max_bytes,
+            log_file_backup_count=config.log_file_backup_count,
+            log_dir=config.log_folder,
+        )
+    except (OSError, ValueError) as e:
+        # If the file can't be opened, only the cause says why.
+        _print_problems(config_path, [f'log_folder: {e.__cause__ or e}'])
+        return 2
+
+    try:
+        config.recordings_folder.mkdir(parents=True, exist_ok=True)
+    except (OSError, ValueError) as e:
+        _print_problems(config_path, [f'recordings_folder: {e}'])
+        return 2
 
     supervisors = []
     for client_config in config.ror_clients:

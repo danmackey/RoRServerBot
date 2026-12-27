@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -238,6 +239,18 @@ def test_other_packages_log_from_warning(tmp_path: Path, name: str) -> None:
     text = read_log(tmp_path)
     assert 'hidden' not in text
     assert 'shown' in text
+
+
+@pytest.mark.skipif(
+    sys.platform == 'win32',
+    reason='Windows forbids the name'
+)
+def test_log_folder_is_not_changed(tmp_path: Path) -> None:
+    folder = tmp_path / 'bot:1' / 'logs'
+    configure(folder)
+
+    assert (folder / LOG_FILE_NAME).is_file()
+    assert [path.name for path in tmp_path.iterdir()] == ['bot:1']
 
 
 def test_console_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
