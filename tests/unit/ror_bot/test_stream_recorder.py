@@ -6,8 +6,9 @@ import pickle
 import struct
 import subprocess
 import sys
+import threading
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock, call, MagicMock, Mock
@@ -446,7 +447,7 @@ async def test_plays_recording_that_just_stopped(
     recorder = StreamRecorder(connection, recordings)
     recorder.start_recording(UID, SID)
     recorder.recordings[UID, SID].recording.frames.append(new_frame)
-    name = recorder.stop_recording(UID, SID)
+    name = await recorder.stop_recording(UID, SID)
     await recorder.play_recording(None)
 
     assert (recordings / name).is_file()
@@ -454,7 +455,7 @@ async def test_plays_recording_that_just_stopped(
     assert recorder.playlist[0].recording.frames == [new_frame]
 
 
-def test_saved_file_has_no_secrets(
+async def test_saved_file_has_no_secrets(
     recordings: Path,
     connection: Mock
 ) -> None:
@@ -465,7 +466,7 @@ def test_saved_file_has_no_secrets(
     recorder = StreamRecorder(connection, recordings)
     recorder.start_recording(UID, SID)
     recorder.recordings[UID, SID].recording.frames.append(FRAME)
-    name = recorder.stop_recording(UID, SID)
+    name = await recorder.stop_recording(UID, SID)
 
     # An old recording that is saved again
     source.filename = Path('again.rec')
@@ -749,7 +750,7 @@ async def test_refuses_to_record_a_stream(
     assert not emitter.listeners('stream_data')
 
 
-def test_stops_recording_of_current_stream(
+async def test_stops_recording_of_current_stream(
     recordings: Path,
     connection: Mock
 ) -> None:
@@ -765,7 +766,7 @@ def test_stops_recording_of_current_stream(
     recorder = StreamRecorder(connection, recordings)
     recorder.start_recording(UID, SID)
     recorder.recordings[UID, SID].recording.frames.append(FRAME)
-    recorder.stop_recording(passenger_uid)
+    await recorder.stop_recording(passenger_uid)
 
     assert not recorder.recordings
 
@@ -1213,7 +1214,7 @@ async def test_failed_save_does_not_stop_the_end_of_a_session(
     recorder.start_recording(UID, SID)
     recorder.recordings[UID, SID].recording.frames.append(FRAME)
     monkeypatch.setattr(Recording, 'save', Mock(side_effect=OSError('full')))
-    recorder.end_session()
+    await recorder.end_session()
 
     assert recorder.recordings == {}
     assert recorder.last_recording == 'source.rec'
@@ -1234,11 +1235,11 @@ async def test_end_of_a_session_after_a_failed_stop(
         add_stream(connection, source.user, register)
         recorder.start_recording(UID, sid)
     with pytest.raises(StreamRecordingError, match='Nothing was recorded'):
-        recorder.stop_recording(UID, SID)
+        await recorder.stop_recording(UID, SID)
 
     recording = recorder.recordings[UID, SID + 1].recording
     recording.frames.append(FRAME)
-    recorder.end_session()
+    await recorder.end_session()
     await asyncio.sleep(0)
 
     # There is no connection to announce it on.
@@ -1261,7 +1262,7 @@ async def test_stop_without_frames_leaves_nothing_behind(
     recorder.start_recording(UID, SID)
     assert len(emitter.listeners('stream_data')) == 1
     with pytest.raises(StreamRecordingError, match='Nothing was recorded'):
-        recorder.stop_recording(UID, SID)
+        await recorder.stop_recording(UID, SID)
 
     assert recorder.recordings == {}
     assert not emitter.listeners('stream_data')
@@ -1271,7 +1272,7 @@ async def test_stop_without_frames_leaves_nothing_behind(
     # The same stream can be recorded again.
     recorder.start_recording(UID, SID)
     recorder.recordings[UID, SID].recording.frames.append(FRAME)
-    recorder.stop_recording(UID, SID)
+    await recorder.stop_recording(UID, SID)
     assert not emitter.listeners('stream_data')
 
 
@@ -1284,14 +1285,14 @@ async def test_records_to_custom_filename(
 ) -> None:
     recorder = StreamRecorder(connection, recordings)
     start_recordings(recorder, (UID, SID), (UID, SID + 1))
-    recorder.end_session()
+    await recorder.end_session()
 
     recorder.start_recording(UID, SID, name)
     # A name that only differs in case is the same file on Windows.
     with pytest.raises(FilenameTakenError):
         recorder.start_recording(UID, SID + 1, 'LAP')
     emit_frame(connection, emitter, UID, SID)
-    assert recorder.stop_recording(UID, SID) == 'lap.rec'
+    assert await recorder.stop_recording(UID, SID) == 'lap.rec'
     saved = (recordings / 'lap.rec').read_bytes()
 
     with pytest.raises(FilenameTakenError):
@@ -1313,7 +1314,7 @@ async def test_refuses_to_record_to_name(
 ) -> None:
     recorder = StreamRecorder(connection, recordings)
     start_recordings(recorder, (UID, SID))
-    recorder.end_session()
+    await recorder.end_session()
 
     with pytest.raises(InvalidFilenameError):
         recorder.start_recording(UID, SID, name)
@@ -1333,7 +1334,7 @@ async def test_falls_back_to_default_filename(
 ) -> None:
     recorder = StreamRecorder(connection, recordings)
     start_recordings(recorder, (UID, SID))
-    recorder.end_session()
+    await recorder.end_session()
     recorder.start_recording(UID, SID, 'lap')
     emit_frame(connection, emitter, UID, SID)
     if is_file:
@@ -1344,9 +1345,9 @@ async def test_falls_back_to_default_filename(
         session.recording.filename = Path('missing', 'lap.rec')
 
     if is_stopped:
-        recorder.stop_recording(UID, SID)
+        await recorder.stop_recording(UID, SID)
     else:
-        recorder.end_session()
+        await recorder.end_session()
 
     name = recorder.last_recording
     assert name is not None
@@ -1383,7 +1384,7 @@ async def test_splits_announcement_with_long_filename(
     name = 'x' * 80 + '.rec'
     recorder = StreamRecorder(connection, recordings)
     start_recordings(recorder, (UID, SID))
-    recorder.end_session()
+    await recorder.end_session()
     recorder.start_recording(UID, SID, name)
     emit_frame(connection, emitter, UID, SID)
 
@@ -1534,7 +1535,7 @@ async def test_stops_each_playback_once(
         # Something else stops the playbacks while this one is sending.
         if sid == SID:
             if drops:
-                recorder.end_session()
+                await recorder.end_session()
             else:
                 await recorder.stop_playback()
 
@@ -1577,7 +1578,7 @@ async def test_end_of_a_session_stops_playbacks(
     await recorder.play_recording('source.rec')
     [playback] = recorder.playlist
 
-    recorder.end_session()
+    await recorder.end_session()
 
     assert playback.status is PlaybackStatus.STOPPED
     assert recorder.playlist == []
@@ -1656,15 +1657,15 @@ async def test_saves_recordings_of_a_user_who_leaves(
 
     emitter.emit('user_leave', UserLeaveEvent(UID, connection.users[UID]))
 
-    # The files don't wait for the announcement.
-    assert {path.name for path in recordings.iterdir()} == set(names)
+    # They stop before anything else can happen.
     assert list(recorder.recordings) == [other]
     assert len(emitter.listeners('stream_data')) == 1
+
+    await emitter.wait_for_complete()
+    assert {path.name for path in recordings.iterdir()} == set(names)
     assert recorder.last_recording == names[1]
     for name in names:
         assert len(Recording.load(recordings, name).frames) == 1
-
-    await emitter.wait_for_complete()
     assert connection.send_chat.await_args_list == [
         call(
             f'Stopped recording uid=1 sid={sid} (player left), '
@@ -1755,3 +1756,216 @@ async def test_user_leaves_without_a_saved_recording(
     connection.send_chat.assert_awaited_once_with(
         f'Stopped recording uid=1 sid=10 (player left), {result}'
     )
+
+
+@pytest.fixture
+def held_save(monkeypatch: pytest.MonkeyPatch) -> Iterator[threading.Event]:
+    """Hold every save until the event is set"""
+    event = threading.Event()
+    save = Recording.save
+
+    def wait_and_save(recording: Recording, folder: Path) -> None:
+        # On the event loop, nothing could set it.
+        assert event.wait(5), 'The save held up the event loop'
+        save(recording, folder)
+
+    monkeypatch.setattr(Recording, 'save', wait_and_save)
+    yield event
+    event.set()
+
+
+async def test_recorder_stays_usable_while_saving(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    held_save: threading.Event
+) -> None:
+    recorder = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID + 1))
+    add_stream(
+        connection,
+        connection.users[UID].info,
+        recorder.recordings[UID, SID + 1].recording.stream.model_copy(
+            update={'origin_stream_id': SID}
+        )
+    )
+    recorder.start_recording(UID, SID, 'first')
+    emit_frame(connection, emitter, UID, SID, 1)
+    emit_frame(connection, emitter, UID, SID + 1, 2)
+
+    first = asyncio.create_task(recorder.stop_recording(UID, SID))
+    await asyncio.sleep(0)
+    with pytest.raises(StreamRecordingError, match='is not being recorded'):
+        await recorder.stop_recording(UID, SID)
+    with pytest.raises(FilenameTakenError):
+        recorder.start_recording(UID, SID, 'FIRST')
+    # The stream can be recorded again, with another name.
+    recorder.start_recording(UID, SID, 'second')
+    emit_frame(connection, emitter, UID, SID, 3)
+    second = asyncio.create_task(recorder.stop_recording(UID, SID))
+    await asyncio.sleep(0)
+    # This waits for both, and so plays the latest one.
+    playback = asyncio.create_task(recorder.play_recording(None))
+    await asyncio.sleep(0)
+    assert list(recordings.iterdir()) == []
+
+    held_save.set()
+    assert await first == 'first.rec'
+    assert await second == 'second.rec'
+    assert (await playback).recording.frames == [make_actor_data(3)]
+    assert recorder.last_recording == 'second.rec'
+    assert list(recorder.recordings) == [(UID, SID + 1)]
+    assert Recording.load(recordings, 'first').frames == [make_actor_data(1)]
+
+    # A name is free again once its file is gone.
+    (recordings / 'first.rec').unlink()
+    recorder.start_recording(UID, SID, 'first')
+
+
+async def test_name_of_empty_recording_is_free(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter
+) -> None:
+    recorder = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID))
+    await recorder.end_session()
+
+    recorder.start_recording(UID, SID, 'lap')
+    with pytest.raises(StreamRecordingError, match='Nothing was recorded'):
+        await recorder.stop_recording(UID, SID)
+    recorder.start_recording(UID, SID, 'lap')
+    emitter.emit('stream_unregister', StreamUnregisterEvent(UID, SID))
+    recorder.start_recording(UID, SID, 'lap')
+
+
+@pytest.mark.parametrize('is_command', [True, False])
+async def test_save_goes_on_after_cancellation(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    held_save: threading.Event,
+    is_command: bool
+) -> None:
+    recorder = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID), (UID + 1, SID))
+    recording = recorder.recordings[UID, SID].recording
+    emit_frame(connection, emitter, UID, SID)
+
+    if is_command:
+        task = asyncio.create_task(recorder.stop_recording(UID, SID))
+        await asyncio.sleep(0)
+        task.cancel()
+    else:
+        # Fill the worker, so that the next save has to wait in line.
+        emit_frame(connection, emitter, UID + 1, SID)
+        user = connection.users[UID + 1]
+        emitter.emit('user_leave', UserLeaveEvent(UID + 1, user))
+        emitter.emit('user_leave', UserLeaveEvent(UID, connection.users[UID]))
+        await asyncio.sleep(0)
+        # This is what the end of the connection does.
+        for listener in emitter._waiting:
+            listener.cancel()
+    await emitter.wait_for_complete()
+
+    end = asyncio.create_task(recorder.end_session())
+    await asyncio.sleep(0)
+    assert not end.done()
+    held_save.set()
+    await end
+
+    # The end of the session waited for the file.
+    assert (recordings / recording.filename).is_file()
+    assert recorder.last_recording == recording.filename.name
+    connection.send_chat.assert_not_called()
+
+
+async def test_other_client_waits_for_a_save(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    held_save: threading.Event
+) -> None:
+    recorder = StreamRecorder(connection, recordings)
+    other = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID))
+    name = recorder.recordings[UID, SID].recording.filename.name
+    emit_frame(connection, emitter, UID, SID)
+
+    stop = asyncio.create_task(recorder.stop_recording(UID, SID))
+    await asyncio.sleep(0)
+    playback = asyncio.create_task(other.play_recording(name))
+    # Without the wait, this is enough to find that there is no file.
+    await asyncio.sleep(0.1)
+    assert not playback.done()
+    held_save.set()
+
+    await stop
+    assert (await playback).recording.frames == [make_actor_data(0)]
+
+
+def test_saves_in_small_pieces(
+    recordings: Path,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sizes: list[int] = []
+
+    def open_spy(path: Path, mode: str) -> MagicMock:
+        file = MagicMock()
+        file.__enter__.return_value.write.side_effect = (
+            lambda data: sizes.append(len(data))
+        )
+        file.__exit__.return_value = None
+        return file
+
+    save_recording(recordings / 'lap.rec')
+    recording = Recording.load(recordings, 'lap.rec')
+    recording.frames = [FRAME] * 1000
+    monkeypatch.setattr(stream_recorder, 'open', open_spy, raising=False)
+    recording.save(recordings)
+
+    # Encoding all of it at once would block the event loop.
+    frame_size = len(FRAME.pack().hex())
+    assert sum(sizes) > 1000 * frame_size
+    assert max(sizes) < 2 * frame_size
+
+
+async def test_uses_files_outside_of_the_event_loop(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, bool]] = []
+    save, load = Recording.save, Recording.load
+
+    def is_outside() -> bool:
+        return threading.current_thread() is not threading.main_thread()
+
+    def spy_save(recording: Recording, folder: Path) -> None:
+        calls.append(('save', is_outside()))
+        save(recording, folder)
+
+    def spy_load(folder: Path, filename: str) -> Recording:
+        calls.append(('load', is_outside()))
+        return load(folder, filename)
+
+    monkeypatch.setattr(Recording, 'save', spy_save)
+    monkeypatch.setattr(Recording, 'load', spy_load)
+    monkeypatch.setattr(stream_recorder, 'MAX_RECORDING_FRAMES', 2)
+    recorder = StreamRecorder(connection, recordings)
+    keys = [(UID + 1, SID), *((UID, SID + index) for index in range(4))]
+    start_recordings(recorder, *keys)
+    for uid, sid in keys:
+        emit_frame(connection, emitter, uid, sid)
+
+    await recorder.stop_recording(UID, SID)
+    emit_frame(connection, emitter, UID, SID + 1)  # full
+    emitter.emit('stream_unregister', StreamUnregisterEvent(UID, SID + 2))
+    user = connection.users[UID + 1]
+    emitter.emit('user_leave', UserLeaveEvent(UID + 1, user))
+    await emitter.wait_for_complete()
+    await recorder.end_session()
+    await recorder.play_recording(None)
+
+    assert calls == [('save', True)] * 5 + [('load', True)]
