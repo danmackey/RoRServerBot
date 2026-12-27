@@ -785,8 +785,11 @@ class StreamRecorder:
         :return: The recording, which has to be saved with `_save`.
         """
         session.stop()
-        self._saving.add(session.recording.filename.name.casefold())
-        return session.recording
+        recording = session.recording
+        # Without frames, there won't be a file.
+        if recording.frames:
+            self._saving.add(recording.filename.name.casefold())
+        return recording
 
     def _stop_and_save(
         self,

@@ -2,12 +2,13 @@ import asyncio
 import json
 import logging
 import os
+import pickle
 import struct
 import subprocess
 import sys
 import threading
 import traceback
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock, call, MagicMock, Mock
@@ -119,6 +120,28 @@ RECORDING_0_1_0 = {
     },
 }
 """A file as the code before format version 0.2.0 wrote it"""
+
+
+def fail_unpickling() -> None:
+    pytest.fail('The recording was unpickled')
+
+
+class UnpicklingTrap:
+    """Fails the test when it's unpickled"""
+
+    def __reduce__(self) -> tuple[Callable[[], None], tuple[()]]:
+        return fail_unpickling, ()
+
+
+LEGACY_RECORDING = pickle.dumps({
+    'filename': 'FAKE',
+    'active': False,
+    'playInfo': {'protocol': 'RoRnet_2.43', 'count': 1},
+    'user': UnpicklingTrap(),
+    'stream': UnpicklingTrap(),
+    'data': [UnpicklingTrap()],
+})
+"""A file in the format of the legacy bot"""
 
 REJECTED_NAMES = [
     # Path traversal
@@ -547,6 +570,7 @@ def test_folder_is_unreadable(recordings: Path) -> None:
 UNREADABLE = {
     'empty file': b'',
     'binary': b'\x80\x04\x95FAKE',
+    'legacy recording': LEGACY_RECORDING,
     'text': b'FAKE',
     'nested too deeply': b'[' * 200_000,
     'long number': b'1' * 5000,
@@ -789,6 +813,7 @@ def test_load_error_hides_secrets(
     ('../x.rec', 'That is not a valid filename'),
     ('missing.rec', 'Could not find that recording'),
     ('bad.rec', 'That file is unreadable, or not a recording'),
+    ('legacy.rec', 'That file is unreadable, or not a recording'),
     (
         'format.rec',
         'That recording has format version 0.3.0, but the current one is 0.2.0'
@@ -818,6 +843,7 @@ async def test_play_command(
         ),
     ):
         (recordings / file).write_text(contents)
+    (recordings / 'legacy.rec').write_bytes(LEGACY_RECORDING)
     monkeypatch.setattr('asyncio.sleep', AsyncMock())
     client = RoRClient(RoRClientConfig(
         id='test',
@@ -1794,6 +1820,23 @@ async def test_recorder_stays_usable_while_saving(
     # A name is free again once its file is gone.
     (recordings / 'first.rec').unlink()
     recorder.start_recording(UID, SID, 'first')
+
+
+async def test_name_of_empty_recording_is_free(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter
+) -> None:
+    recorder = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID))
+    await recorder.end_session()
+
+    recorder.start_recording(UID, SID, 'lap')
+    with pytest.raises(StreamRecordingError, match='Nothing was recorded'):
+        await recorder.stop_recording(UID, SID)
+    recorder.start_recording(UID, SID, 'lap')
+    emitter.emit('stream_unregister', StreamUnregisterEvent(UID, SID))
+    recorder.start_recording(UID, SID, 'lap')
 
 
 @pytest.mark.parametrize('is_command', [True, False])
