@@ -11,7 +11,6 @@ from pathvalidate import sanitize_filename
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ror_server_bot import PROJECT_DIRECTORY, RORNET_VERSION
-from ror_server_bot.logging import pformat
 
 from .commands import CommandError
 from .events import FrameStepEvent, StreamDataEvent
@@ -80,26 +79,19 @@ class PlaybackStatus(Enum):
 
 
 class Recording(BaseModel):
+    """The frames of one stream, and what is needed to play them back."""
+
     # `hide_input_in_errors` has to be set here too, because the setting on
     # `UserInfo` doesn't apply when it is validated as part of a recording.
-    model_config = ConfigDict(
-        arbitrary_types_allowed=True,
-        hide_input_in_errors=True,
-    )
+    model_config = ConfigDict(hide_input_in_errors=True)
 
-    server: RoRConnection
     user: UserInfo
     stream: ActorStreamRegister
-    frames: list[bytes] = Field(default_factory=list)
+    frames: list[ActorStreamData] = Field(default_factory=list, repr=False)
     filename: Path = Field(default_factory=Path)
-
-    _playback: PlaybackStatus = PlaybackStatus.NONE
-    _recording: RecordingStatus = RecordingStatus.NONE
-    _time_delta: float = 0.0
-    _last_frame_idx: int = 0
-    _curr_frame_idx: int = 0
-    _stream_id: int | None = None
-    _is_sending: bool = False
+    format_version: str = __version__
+    """The version of the file that the recording was loaded from. Saving
+    always writes the current one."""
 
     @model_validator(mode='after')
     def _default_filename(self) -> Self:
@@ -111,38 +103,14 @@ class Recording(BaseModel):
         return self
 
     @property
-    def playback(self) -> PlaybackStatus:
-        return self._playback
-
-    @property
-    def is_recording(self) -> bool:
-        return self._recording is RecordingStatus.RECORDING
-
-    @property
     def full_path(self) -> Path:
         return RECORDINGS_PATH / self.filename
 
-    @property
-    def stream_id(self) -> int | None:
-        """Gets the stream id of the recording when it is being played."""
-        return self._stream_id
-
-    @property
-    def curr_frame(self) -> ActorStreamData:
-        """Gets the current frame of the recording."""
-        return ActorStreamData.from_bytes(self.frames[self._curr_frame_idx])
-
-    @property
-    def last_frame(self) -> ActorStreamData:
-        """Gets the last frame of the recording."""
-        return ActorStreamData.from_bytes(self.frames[self._last_frame_idx])
-
     @classmethod
-    def load(cls, filename: str, server: RoRConnection) -> Self:
+    def load(cls, filename: str) -> Self:
         """Load a recording from a file.
 
         :param filename: The filename of the recording to load.
-        :param server: The connection to play the recording on.
         :return: The loaded recording.
         """
         recording_path = resolve_recording(filename)
@@ -179,21 +147,64 @@ class Recording(BaseModel):
 
         recording = data['recording']
         recording['frames'] = [
-            bytes.fromhex(frame) for frame in recording['frames']
+            ActorStreamData.from_bytes(bytes.fromhex(frame))
+            for frame in recording['frames']
         ]
+        # The stored filename could lead out of the recordings folder.
+        recording['filename'] = recording_path.name
+        recording['format_version'] = data['version']
 
-        return cls(server=server, **recording)
+        return cls(**recording)
 
-    def __str__(self) -> str:
-        return pformat(self)
+    def save(self) -> None:
+        """Save the recording to a file, without the user's token and
+        password."""
+        if not self.frames:
+            raise StreamRecordingError('ERROR-NO_DATA_RECORDED')
+
+        logger.info('[REC] Saving recording %s', self.filename)
+
+        recording = self.model_dump(
+            mode='json',
+            exclude={'frames', 'format_version'}
+        )
+        # Playback doesn't need these, but loading expects the fields.
+        recording['user'] |= {'user_token': '', 'server_password': ''}
+        recording['frames'] = [frame.pack().hex() for frame in self.frames]
+
+        data = {
+            'version': __version__,
+            'protocol': RORNET_VERSION,
+            'recording': recording
+        }
+
+        with open(self.full_path, 'wb') as file:
+            file.write(json.dumps(data).encode())
+
+
+class RecordingSession:
+    """Captures the frames of one stream of a user while they arrive."""
+
+    def __init__(self, server: RoRConnection, recording: Recording) -> None:
+        """Create a session. It captures nothing until it's started.
+
+        :param server: The connection that receives the stream.
+        :param recording: The recording to add the frames to.
+        """
+        self.server = server
+        self.recording = recording
+        self._status = RecordingStatus.NONE
+
+    @property
+    def is_recording(self) -> bool:
+        return self._status is RecordingStatus.RECORDING
 
     def _on_stream_data(self, event: StreamDataEvent) -> None:
-        """Record a stream. This is a callback for the RoRConnection. It is
-        called when stream data is received.
+        """Record a frame if it is from the stream of this session.
 
         :param event: The stream data, and the user and stream it is from.
         """
-        if event.uid != self.user.unique_id:
+        if event.uid != self.recording.user.unique_id:
             return  # not our user
 
         register = event.stream.register
@@ -203,18 +214,89 @@ class Recording(BaseModel):
         ):
             return
 
-        if register.origin_stream_id != self.stream.origin_stream_id:
+        if register.origin_stream_id != self.recording.stream.origin_stream_id:
             return
 
         if not self.is_recording:
             return
 
-        self.frames.append(event.data.pack())
+        self.recording.frames.append(event.data)
+
+    def start(self) -> None:
+        """Start recording. This will attach a listener to the RoRConnection
+        to record the stream data.
+        """
+        logger.info('[REC] Starting recording %s', self.recording.filename)
+        self._status = RecordingStatus.RECORDING
+        self.server.on(StreamDataEvent, self._on_stream_data)
+
+    def pause(self) -> None:
+        """Pause recording."""
+        logger.info('[REC] Pausing recording %s', self.recording.filename)
+        self._status = RecordingStatus.PAUSED
+
+    def resume(self) -> None:
+        """Unpause recording."""
+        logger.info('[REC] Resuming recording %s', self.recording.filename)
+        self._status = RecordingStatus.RECORDING
+
+    def stop(self) -> None:
+        """Stop recording. This will remove the listener from the RoRConnection
+        that was recording the stream data.
+        """
+        logger.info('[REC] Stopping recording %s', self.recording.filename)
+        self._status = RecordingStatus.STOPPED
+
+        logger.debug(
+            '[REC] Data frames=%d %s',
+            len(self.recording.frames),
+            self.recording
+        )
+
+        self.server.remove_listener(StreamDataEvent, self._on_stream_data)
+
+
+class PlaybackSession:
+    """Plays a recording as a stream of the bot."""
+
+    def __init__(self, server: RoRConnection, recording: Recording) -> None:
+        """Create a session. It sends nothing until it's played.
+
+        :param server: The connection to play the recording on.
+        :param recording: The recording to play. It isn't changed.
+        """
+        self.server = server
+        self.recording = recording
+        self._status = PlaybackStatus.NONE
+        self._stream_id: int | None = None
+        self._time_delta = 0.0
+        self._last_frame_idx = 0
+        self._curr_frame_idx = 0
+        self._is_sending = False
+
+    @property
+    def status(self) -> PlaybackStatus:
+        return self._status
+
+    @property
+    def stream_id(self) -> int | None:
+        """The stream id of the playback, once it's registered."""
+        return self._stream_id
+
+    @property
+    def curr_frame(self) -> ActorStreamData:
+        """The frame to send next."""
+        return self.recording.frames[self._curr_frame_idx]
+
+    @property
+    def last_frame(self) -> ActorStreamData:
+        """The frame that was sent last."""
+        return self.recording.frames[self._last_frame_idx]
 
     async def _on_frame_step(self, event: FrameStepEvent) -> None:
         """Send the next frame if it is due. Each step runs as a task of its
         own, so a step can come while an earlier one is still sending."""
-        if self._playback is PlaybackStatus.PLAYING:
+        if self._status is PlaybackStatus.PLAYING:
             self._time_delta += event.delta
 
             if self._is_sending:
@@ -228,12 +310,13 @@ class Recording(BaseModel):
                 if self._stream_id is None:
                     raise StreamRecordingError('ERROR-NO_STREAM_ID')
 
-                frame = self.curr_frame
+                # Sending replaces the time, which the next loop still needs.
+                frame = self.curr_frame.model_copy()
 
                 # advance 1 frame in index
                 self._last_frame_idx = self._curr_frame_idx
                 self._curr_frame_idx += 1
-                if self._curr_frame_idx > len(self.frames) - 1:
+                if self._curr_frame_idx > len(self.recording.frames) - 1:
                     self._curr_frame_idx = 1
                     self._last_frame_idx = 0
 
@@ -247,80 +330,33 @@ class Recording(BaseModel):
                 finally:
                     self._is_sending = False
 
-    def save(self) -> None:
-        """Save the recording to a file, without the user's token and
-        password."""
-        if not self.frames:
-            raise StreamRecordingError('ERROR-NO_DATA_RECORDED')
-
-        logger.info('[REC] Saving recording %s', self.filename)
-
-        recording = self.model_dump(mode='json', exclude={'server', 'frames'})
-        # Playback doesn't need these, but loading expects the fields.
-        recording['user'] |= {'user_token': '', 'server_password': ''}
-        recording['frames'] = [frame.hex() for frame in self.frames]
-
-        data = {
-            'version': __version__,
-            'protocol': RORNET_VERSION,
-            'recording': recording
-        }
-
-        with open(self.full_path, 'wb') as file:
-            file.write(json.dumps(data).encode())
-
-    def start_recording(self) -> None:
-        """Start recording. This will attach a listener to the RoRConnection
-        to record the stream data.
-        """
-        logger.info('[REC] Starting recording %s', self.filename)
-        self._recording = RecordingStatus.RECORDING
-        self.server.on(StreamDataEvent, self._on_stream_data)
-
-    def pause_recording(self) -> None:
-        """Pause recording."""
-        logger.info('[REC] Pausing recording %s', self.filename)
-        self._recording = RecordingStatus.PAUSED
-
-    def resume_recording(self) -> None:
-        """Unpause recording."""
-        logger.info('[REC] Resuming recording %s', self.filename)
-        self._recording = RecordingStatus.RECORDING
-
-    def stop_recording(self) -> None:
-        """Stop recording. This will remove the listener from the RoRConnection
-        that was recording the stream data.
-        """
-        logger.info('[REC] Stopping recording %s', self.filename)
-        self._recording = RecordingStatus.STOPPED
-
-        logger.debug('[REC] Data %s', self)
-
-        self.server.remove_listener(StreamDataEvent, self._on_stream_data)
-
     async def play(self) -> None:
         """Play the recording. This will stream the recording to the
         server."""
-        logger.info('[REC] Playing recording %s', self.filename)
+        logger.info('[REC] Playing recording %s', self.recording.filename)
 
-        self._playback = PlaybackStatus.PLAYING
-        self._stream_id = await self.server.register_stream(self.stream)
+        self._status = PlaybackStatus.PLAYING
+        # Registering a stream gives it the ids of the bot.
+        self._stream_id = await self.server.register_stream(
+            self.recording.stream.model_copy()
+        )
         self.server.on(FrameStepEvent, self._on_frame_step)
 
-    def pause_playback(self) -> None:
+    def pause(self) -> None:
         """Pause playback."""
-        logger.info('[REC] Pausing playback %s', self.filename)
-        self._playback = PlaybackStatus.PAUSED
+        logger.info('[REC] Pausing playback %s', self.recording.filename)
+        self._status = PlaybackStatus.PAUSED
 
-    def resume_playback(self) -> None:
+    def resume(self) -> None:
         """Resume playback."""
-        logger.info('[REC] Resuming playback %s', self.filename)
-        self._playback = PlaybackStatus.PLAYING
+        logger.info('[REC] Resuming playback %s', self.recording.filename)
+        self._status = PlaybackStatus.PLAYING
 
-    async def stop_playback(self) -> None:
-        logger.info('[REC] Stopping playback %s', self.filename)
+    async def stop(self) -> None:
+        """Stop playback, and remove the stream from the server."""
+        logger.info('[REC] Stopping playback %s', self.recording.filename)
 
-        self.pause_playback()
+        self.pause()
 
         if self._stream_id is None:
             raise StreamRecordingError('ERROR-NO_STREAM_ID')
@@ -328,94 +364,11 @@ class Recording(BaseModel):
         await self.server.unregister_stream(self._stream_id)
         self.server.remove_listener(FrameStepEvent, self._on_frame_step)
 
-
-class UserRecordings(dict[int, Recording]):
-    def __init__(self, uid: int) -> None:
-        self.uid = uid
-        super().__init__()
-
-    def __str__(self) -> str:
-        return pformat(self)
-
-    def start_recording(
-        self,
-        server: RoRConnection,
-        user: UserInfo,
-        stream: ActorStreamRegister,
-        filename: Path | None = None,
-    ) -> None:
-        """Start recording for the given user and stream.
-
-        :param server: The connection that receives the stream.
-        :param user: The user info for the user to record.
-        :param stream: The stream to record.
-        :param filename: The filename to save the recording to.
-        """
-        if stream.origin_source_id != user.unique_id:
-            raise StreamRecordingError('ERROR-STREAM_USER_MISMATCH')
-
-        # Replacing the other recording would leave its listener behind.
-        if stream.origin_stream_id in self:
-            raise StreamRecordingError('ERROR-ALREADY_RECORDING')
-
-        if filename is not None:
-            recording = Recording(
-                server=server,
-                user=user,
-                stream=stream,
-                filename=filename
-            )
-        else:
-            recording = Recording(server=server, user=user, stream=stream)
-
-        self[stream.origin_stream_id] = recording
-
-        recording.start_recording()
-
-    def pause_recording(self, sid: int | None = None) -> None:
-        """Pause recording. If sid is None, then all recordings for the
-        user will be paused. Otherwise, only the recording with the
-        given sid will be paused.
-
-        :param sid: The stream id of the recording to pause,
-        defaults to None
-        """
-        recordings = self.values() if sid is None else [self[sid]]
-
-        for recording in recordings:
-            recording.pause_recording()
-
-    def resume_recording(self, sid: int | None = None) -> None:
-        """Unpause recording. If sid is None, then all recordings for the
-        user will be unpaused. Otherwise, only the recording with the
-        given sid will be unpaused.
-
-        :param sid: The stream id of the recording to unpause,
-        defaults to None
-        """
-        recordings = self.values() if sid is None else [self[sid]]
-
-        for recording in recordings:
-            recording.resume_recording()
-
-    def stop_recording(self, sid: int | None = None) -> Recording:
-        """Stop recording. If sid is None, then all recordings for the
-        user will be stopped. Otherwise, only the recording with the
-        given sid will be stopped.
-
-        :param sid: The stream id of the recording to stop,
-        defaults to None
-        :return: The last recording that was stopped.
-        """
-        recordings = list(self.values()) if sid is None else [self[sid]]
-
-        for recording in recordings:
-            # Saving can fail, such as when nothing was recorded.
-            self.pop(recording.stream.origin_stream_id)
-            recording.stop_recording()
-            recording.save()
-
-        return recordings[-1]
+    def end(self) -> None:
+        """Stop playback after the connection ended, when nothing can be
+        sent."""
+        self.pause()
+        self.server.remove_listener(FrameStepEvent, self._on_frame_step)
 
 
 class StreamRecorder:
@@ -431,12 +384,9 @@ class StreamRecorder:
         self.last_recording: str | None = last_recording
 
         self.server = server
-        self.playlist: list[Recording] = []
-        self.recordings: dict[int, UserRecordings] = {}
-        """A dictionary of active recordings for each user."""
-
-    def __str__(self) -> str:
-        return pformat(self)
+        self.playlist: list[PlaybackSession] = []
+        self.recordings: dict[tuple[int, int], RecordingSession] = {}
+        """The active recordings, by user id and stream id."""
 
     @property
     def available_recordings(self) -> list[Path]:
@@ -468,12 +418,47 @@ class StreamRecorder:
                 'User and stream origin source id mismatch'
             )
 
-        user_recordings = self.recordings.setdefault(
-            user.unique_id,
-            UserRecordings(user.unique_id)
-        )
+        key = (user.unique_id, stream.origin_stream_id)
+        # Replacing the other recording would leave its listener behind.
+        if key in self.recordings:
+            raise StreamRecordingError('ERROR-ALREADY_RECORDING')
 
-        user_recordings.start_recording(self.server, user, stream, filename)
+        recording = Recording(user=user, stream=stream)
+        if filename is not None:
+            recording.filename = filename
+
+        session = RecordingSession(self.server, recording)
+        self.recordings[key] = session
+        session.start()
+
+    def _find_recordings(
+        self,
+        uid: int,
+        sid: int | None
+    ) -> list[RecordingSession]:
+        """Find the active recordings of a user's streams.
+
+        :param uid: The user who owns the streams.
+        :param sid: The stream, or None for all of the user's streams.
+        :return: The recordings, at least one.
+        """
+        sessions = {
+            stream_id: session
+            for (user_id, stream_id), session in self.recordings.items()
+            if user_id == uid
+        }
+        if not sessions:
+            raise StreamRecordingError(f'ERROR-NO_RECORDINGS_FOR_USER-{uid}')
+
+        if sid is None:
+            return list(sessions.values())
+
+        if sid not in sessions:
+            raise StreamRecordingError(
+                f'ERROR-NO_RECORDINGS_FOR_STREAM-{sid}'
+            )
+
+        return [sessions[sid]]
 
     def stop_recording(self, uid: int, sid: int | None = None) -> str:
         if sid is None:
@@ -483,21 +468,14 @@ class StreamRecorder:
             uid = register.origin_source_id
             sid = register.origin_stream_id
 
-        if uid not in self.recordings:
-            raise StreamRecordingError(f'ERROR-NO_RECORDINGS_FOR_USER-{uid}')
+        [session] = self._find_recordings(uid, sid)
 
-        user_recordings = self.recordings[uid]
+        # Saving can fail, such as when nothing was recorded.
+        del self.recordings[uid, sid]
+        session.stop()
+        session.recording.save()
 
-        if sid not in user_recordings:
-            raise StreamRecordingError(
-                f'ERROR-NO_RECORDINGS_FOR_STREAM-{sid}'
-            )
-
-        self.last_recording = user_recordings.stop_recording(sid).filename.name
-
-        if not user_recordings:
-            self.recordings.pop(uid)
-
+        self.last_recording = session.recording.filename.name
         return self.last_recording
 
     def end_session(self) -> None:
@@ -505,51 +483,33 @@ class StreamRecorder:
         connection ended. The user and stream ids mean nothing on the next
         connection."""
         for playback in self.playlist:
-            playback.pause_playback()
-            self.server.remove_listener(
-                FrameStepEvent,
-                playback._on_frame_step
-            )
+            playback.end()
         self.playlist.clear()
 
-        for user_recordings in self.recordings.values():
-            for recording in user_recordings.values():
-                try:
-                    recording.stop_recording()
-                    if not recording.frames:
-                        continue
-                    recording.save()
-                except Exception:
-                    # The bot still has to reconnect.
-                    logger.exception(
-                        '[REC] Could not save recording %s',
-                        recording.filename
-                    )
-                else:
-                    self.last_recording = recording.filename.name
+        for session in self.recordings.values():
+            recording = session.recording
+            try:
+                session.stop()
+                if not recording.frames:
+                    continue
+                recording.save()
+            except Exception:
+                # The bot still has to reconnect.
+                logger.exception(
+                    '[REC] Could not save recording %s',
+                    recording.filename
+                )
+            else:
+                self.last_recording = recording.filename.name
         self.recordings.clear()
 
     def pause_recording(self, uid: int, stream_id: int | None = None) -> None:
-        if uid not in self.recordings:
-            raise StreamRecordingError(f'ERROR-NO_RECORDINGS_FOR_USER-{uid}')
-
-        if stream_id is not None and stream_id not in self.recordings[uid]:
-            raise StreamRecordingError(
-                f'ERROR-NO_RECORDINGS_FOR_STREAM-{stream_id}'
-            )
-
-        self.recordings[uid].pause_recording(stream_id)
+        for session in self._find_recordings(uid, stream_id):
+            session.pause()
 
     def resume_recording(self, uid: int, stream_id: int | None = None) -> None:
-        if uid not in self.recordings:
-            raise StreamRecordingError(f'ERROR-NO_RECORDINGS_FOR_USER-{uid}')
-
-        if stream_id is not None and stream_id not in self.recordings[uid]:
-            raise StreamRecordingError(
-                f'ERROR-NO_RECORDINGS_FOR_STREAM-{stream_id}'
-            )
-
-        self.recordings[uid].resume_recording(stream_id)
+        for session in self._find_recordings(uid, stream_id):
+            session.resume()
 
     async def play_recording(self, filename: str | None) -> None:
         if filename is None:
@@ -559,26 +519,27 @@ class StreamRecorder:
 
         recording = None
         with contextlib.suppress(Exception):
-            recording = Recording.load(filename, self.server)
+            recording = Recording.load(filename)
 
         if recording is None:
             raise StreamRecordingError('ERROR-NO_RECORDING_FOUND')
 
-        await recording.play()
-        self.playlist.append(recording)
+        playback = PlaybackSession(self.server, recording)
+        await playback.play()
+        self.playlist.append(playback)
 
     def pause_playback(self, stream_id: int | None = None) -> None:
-        for recording in self.playlist:
-            if stream_id is None or recording.stream_id == stream_id:
-                recording.pause_playback()
+        for playback in self.playlist:
+            if stream_id is None or playback.stream_id == stream_id:
+                playback.pause()
 
     def resume_playback(self, stream_id: int | None = None) -> None:
-        for recording in self.playlist:
-            if stream_id is None or recording.stream_id == stream_id:
-                recording.resume_playback()
+        for playback in self.playlist:
+            if stream_id is None or playback.stream_id == stream_id:
+                playback.resume()
 
     async def stop_playback(self, stream_id: int | None = None) -> None:
-        for recording in self.playlist:
-            if stream_id is None or recording.stream_id == stream_id:
-                await recording.stop_playback()
-                self.playlist.remove(recording)
+        for playback in self.playlist:
+            if stream_id is None or playback.stream_id == stream_id:
+                await playback.stop()
+                self.playlist.remove(playback)
