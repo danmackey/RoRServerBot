@@ -63,6 +63,10 @@ testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# The last resort against a hang, in seconds: prints every stack and ends the
+# run. Longer than any limit inside a test.
+faulthandler_timeout = 300
+faulthandler_exit_on_timeout = true
 addopts = [
     "--strict-markers",
     "--strict-config",
@@ -70,6 +74,7 @@ addopts = [
     # The tiers mirror the same tree, so test files can share a name.
     "--import-mode=importlib",
     "--cov=ror_server_bot",
+    "--cov=tools",
     "--cov-report=term-missing",
 ]
 

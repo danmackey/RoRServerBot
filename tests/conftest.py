@@ -1,7 +1,10 @@
+import faulthandler
+from collections.abc import Generator
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from _pytest.faulthandler import fault_handler_stderr_fd_key
 
 # `stream_recorder` creates its recordings folder when it is imported. Import
 # it here first with `mkdir` disabled, so that collection writes nothing.
@@ -32,3 +35,20 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             continue
         if tier in _TIERS:
             item.add_marker(getattr(pytest.mark, tier))
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Generator[None]:
+    """Restart the `faulthandler_timeout` of pytest for the cleanup
+
+    pytest stops it when a test fails, so a cleanup that hangs after that
+    would hang the run. pytest stops this one too, after the cleanup.
+    """
+    timeout = float(item.config.getini('faulthandler_timeout') or 0)
+    if timeout > 0:
+        faulthandler.dump_traceback_later(
+            timeout,
+            file=item.config.stash[fault_handler_stderr_fd_key],
+            exit=item.config.getini('faulthandler_exit_on_timeout'),
+        )
+    return (yield)

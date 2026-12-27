@@ -8,7 +8,7 @@ To run the tests, use `task test`. Arguments after `--` go to pytest, so `task t
 
 | Tier | Folder | Covers |
 |---|---|---|
-| Unit | `tests/unit/` | Message models, the command dispatcher, the user registry, and the recorder's states |
+| Unit | `tests/unit/` | Message models, the command dispatcher, the user registry, the recorder's states, and the [local server](#local-server) script's checks |
 | Integration | `tests/integration/` | The handshake, reader loop, and reconnecting, against a scripted fake server |
 
 A test gets its tier's marker from its folder, through `tests/conftest.py`, so don't set the marker by hand.
@@ -25,6 +25,10 @@ The fake server is the `server` fixture, a `FakeRoRServer` from `tests/integrati
 To check reconnecting, run a `ClientSupervisor` with the `running()` helper in `tests/integration/ror_bot/test_supervisor.py`. A `RoRClient` makes only one attempt.
 
 Enter a `RoRConnection` or `RoRClient` through the `connected()` helper. It fails the test if the block takes longer than 15 seconds, so that a broken handshake or exit can't hang the run.
+
+A test that runs the bot as a process, such as those in `tests/integration/test_main.py`, starts it through `bot_process()`, which has a time limit too. Wait for the bot with `wait_until_joined()` instead of `receive()`, because the start alone can take longer than 5 seconds on a busy machine.
+
+If a test or its cleanup runs for 5 minutes, pytest prints every stack and ends the whole run with an error. The limit is `faulthandler_timeout` in `pyproject.toml`.
 
 If a test exposes a known defect, mark it `xfail(strict=True)` and name the task that fixes it. The fix then has to remove the marker.
 
@@ -74,6 +78,8 @@ The admin token is any text that you make up. Set the same value as the bot's `t
 To run a Windows build of the server instead of Docker, set the `ROR_SERVER_EXE` environment variable to the path of a RoRnet 2.45 `rorserver.exe`. That server listens on every network interface and announces itself on the local network, while the Docker one is reachable only from your machine.
 
 The local server never appears in the public server list, and doesn't send user names or tokens to it. No user is ranked on it, because it can't look them up.
+
+The tests never start this server or call Docker. If you change how `tools/ror_server/server.py` starts or stops it, run both tasks by hand.
 
 ## Discord
 

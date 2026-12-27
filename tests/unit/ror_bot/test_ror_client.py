@@ -22,6 +22,7 @@ from ror_server_bot.ror_bot.enums import (
 )
 from ror_server_bot.ror_bot.events import ChatEvent, FrameStepEvent
 from ror_server_bot.ror_bot.models import (
+    ActorStreamData,
     ActorStreamRegister,
     CharacterStreamRegister,
     ChatStreamRegister,
@@ -602,10 +603,10 @@ async def test_passenger_records_the_drivers_vehicle(
 
     await client._on_chat(ChatEvent(UID, f'>record start{args}'))
 
-    [(uid, recordings)] = client.stream_recorder.recordings.items()
-    assert uid == owner
-    assert recordings[12].user.unique_id == owner
-    assert recordings[12].stream is users[owner].get_stream(12).register
+    [(key, session)] = client.stream_recorder.recordings.items()
+    assert key == (owner, 12)
+    assert session.recording.user.unique_id == owner
+    assert session.recording.stream is users[owner].get_stream(12).register
     assert isinstance(client.server.send_chat, AsyncMock)
     client.server.send_chat.assert_awaited_once_with(
         f'Started recording uid={owner} sid=12'
@@ -619,9 +620,11 @@ async def test_passenger_records_the_drivers_vehicle(
 
     for subcommand, is_recording in ('pause', False), ('resume', True):
         await client._on_chat(ChatEvent(UID, f'>record {subcommand}{args}'))
-        assert recordings[12].is_recording is is_recording
+        assert session.is_recording is is_recording
 
-    recordings[12].frames.append(b'frame')
+    session.recording.frames.append(
+        ActorStreamData.from_bytes(bytes(ActorStreamData.calc_size()))
+    )
     await client._on_chat(ChatEvent(UID, f'>record stop{args}'))
     assert not client.stream_recorder.recordings
 
