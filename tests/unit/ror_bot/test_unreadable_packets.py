@@ -101,10 +101,14 @@ async def test_quiet_time_starts_at_the_last_failure(
     # The interval that the summary started is still open.
     await clock.advance(SUMMARY_INTERVAL / 2)
     log.add(make_packet(), ValueError('New'))
-    log.close()
-
     assert len(caplog.messages) == 3
     assert caplog.messages[2].endswith("'New'")
+
+    # The old interval would end now, but the new one has replaced it.
+    await clock.advance(SUMMARY_INTERVAL / 2)
+    log.add(make_packet(), ValueError('New'))
+    assert len(caplog.messages) == 3
+    log.close()
 
 
 async def test_other_stream_ids_do_not_add_lines(
