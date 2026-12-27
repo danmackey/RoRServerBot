@@ -886,6 +886,11 @@ class RoRConnection:
 
     @handles(MessageType.STREAM_UNREGISTER)
     async def _on_stream_unregister(self, packet: Packet) -> None:
+        # The server sends the bot's own back. `unregister_stream` has
+        # already removed the stream.
+        if packet.source == self.unique_id:
+            return
+
         user = self.users[packet.source]
         user.delete_stream(packet.stream_id)
 
@@ -1024,6 +1029,8 @@ class RoRConnection:
 
         :param stream: The stream being registered.
         :return: The stream id of the stream.
+        :raises TooManyStreamsError: If the bot already has
+        `MAX_STREAMS_PER_USER` streams. The server isn't told.
         """
         # Another stream can be registered while this one is being sent.
         stream_id = self._stream_id
@@ -1035,13 +1042,18 @@ class RoRConnection:
         if isinstance(stream, ActorStreamRegister):
             stream.timestamp = -1
 
+        payload = stream.pack()
+
+        # This comes before the send, so that the limit can refuse the stream
+        # and counts the ones that are still being sent. A send that fails
+        # ends the connection, which clears the users.
+        self.users[self.unique_id].add_stream(stream)
+
         await self.send(
             MessageType.STREAM_REGISTER,
-            stream.pack(),
+            payload,
             stream_id=stream_id
         )
-
-        self.users[self.unique_id].add_stream(stream)
 
         return stream_id
 
@@ -1049,7 +1061,11 @@ class RoRConnection:
         """Unregisters a stream with the server as the client.
 
         :param stream_id: The stream id of the stream to unregister.
+        :raises StreamNotFoundError: If the bot has no such stream.
         """
+        # The messages stay in order, so a new stream can have its place
+        # before this is sent.
+        self.users[self.unique_id].delete_stream(stream_id)
         await self.send(MessageType.STREAM_UNREGISTER, stream_id=stream_id)
 
     async def reply_to_actor_stream_register(

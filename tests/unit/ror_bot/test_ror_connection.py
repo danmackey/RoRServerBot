@@ -15,6 +15,11 @@ from ror_server_bot.ror_bot.enums import (
 from ror_server_bot.ror_bot.models import ChatStreamRegister, Packet
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 from ror_server_bot.ror_bot.ror_transport import RoRTransport
+from ror_server_bot.ror_bot.user import (
+    MAX_STREAMS_PER_USER,
+    StreamNotFoundError,
+    TooManyStreamsError,
+)
 
 PLAYER_UID = 8
 
@@ -214,6 +219,18 @@ async def test_join_logs_username(
     ) in caplog.messages
 
 
+def make_chat_stream(name: str = 'chat') -> ChatStreamRegister:
+    """Make a registration, which gets its ids when the bot sends it"""
+    return ChatStreamRegister(
+        type=StreamType.CHAT,
+        status=0,
+        origin_source_id=0,
+        origin_stream_id=0,
+        name=name,
+        reg_data='',
+    )
+
+
 async def test_streams_registered_together_get_different_ids(
     connection: RoRConnection,
     monkeypatch: pytest.MonkeyPatch
@@ -225,17 +242,7 @@ async def test_streams_registered_together_get_different_ids(
 
     monkeypatch.setattr(connection._transport, 'send', send)
     connection.users.add(connection._requested_user_info)
-    streams = [
-        ChatStreamRegister(
-            type=StreamType.CHAT,
-            status=0,
-            origin_source_id=0,
-            origin_stream_id=0,
-            name=name,
-            reg_data='',
-        )
-        for name in ('first', 'second')
-    ]
+    streams = [make_chat_stream(name) for name in ('first', 'second')]
 
     async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
         registrations = [
@@ -249,6 +256,62 @@ async def test_streams_registered_together_get_different_ids(
     assert [stream.origin_stream_id for stream in streams] == [10, 11]
     user = connection.users[connection.unique_id]
     assert [user.get_stream(sid).register for sid in (10, 11)] == streams
+
+
+async def test_refused_registration_is_not_sent(
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    can_send = asyncio.Event()
+    sent: list[int] = []
+
+    async def send(packet: Packet) -> None:
+        sent.append(packet.stream_id)
+        await can_send.wait()
+
+    monkeypatch.setattr(connection._transport, 'send', send)
+    connection.users.add(connection._requested_user_info)
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        registrations = [
+            tasks.create_task(connection.register_stream(make_chat_stream()))
+            for _ in range(MAX_STREAMS_PER_USER)
+        ]
+        await asyncio.sleep(0)
+
+        # The others count, although they are still being sent.
+        with pytest.raises(TooManyStreamsError):
+            await connection.register_stream(make_chat_stream())
+        can_send.set()
+
+    sids = [task.result() for task in registrations]
+    assert sent == sids
+    assert connection.users[connection.unique_id].stream_ids == sids
+
+
+async def test_unregistering_frees_the_stream(
+    connection: RoRConnection,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[tuple[int, int]] = []
+
+    async def send(packet: Packet) -> None:
+        sent.append((packet.type, packet.stream_id))
+
+    monkeypatch.setattr(connection._transport, 'send', send)
+    connection.users.add(connection._requested_user_info)
+    kept, removed = [
+        await connection.register_stream(make_chat_stream())
+        for _ in range(2)
+    ]
+    sent.clear()
+
+    await connection.unregister_stream(removed)
+
+    assert connection.users[connection.unique_id].stream_ids == [kept]
+    with pytest.raises(StreamNotFoundError):
+        await connection.unregister_stream(removed)
+    assert sent == [(MessageType.STREAM_UNREGISTER, removed)]
 
 
 async def add_player_with_character(connection: RoRConnection) -> None:
