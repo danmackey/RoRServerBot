@@ -14,7 +14,7 @@ from pydantic import (
     SecretStr,
 )
 
-from ror_server_bot.logging import ConsoleStyle, LogLevel
+from ror_server_bot.log import ConsoleStyle, LogLevel
 
 from .environment import get_client_env_prefix
 

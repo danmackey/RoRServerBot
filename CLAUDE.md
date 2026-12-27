@@ -38,7 +38,7 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 - Imports are sorted by isort, not ruff (`I` is not selected). `order_by_type = false` gives case-insensitive ordering: `from enum import auto, Enum, IntEnum`.
 - Docstrings are Sphinx style (`:param x:`, `:return:`) with the summary on the opening line. Pydantic fields are documented with a string literal under the field.
 - `__all__` in each `__init__.py` is grouped by source module under `# .module` comments, not alphabetised.
-- Log with `%`-style lazy arguments and a bracketed tag (`[CHAT]`, `[CMD]`, `[EMIT]`, `[PCKT]`). A new tag must also be added to the highlight keywords in `ror_server_bot/logging/logger.py`.
+- Log with `%`-style lazy arguments and a bracketed tag (`[CHAT]`, `[CMD]`, `[EMIT]`, `[PCKT]`). A new tag must also be added to the highlight keywords in `ror_server_bot/log/logger.py`.
 
 ## Running the bot
 
