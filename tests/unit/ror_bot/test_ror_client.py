@@ -343,6 +343,7 @@ async def test_player_position(
     ('record start', 'Could not find your current stream'),
     ('record stop', 'Could not find your current stream'),
     ('record start 5', 'Could not find that stream'),
+    ('record start 5 99', 'Could not find that stream'),
 ])
 async def test_no_current_stream(
     client: RoRClient,
@@ -520,7 +521,7 @@ async def test_record(
 
     subcommand = args.split(maxsplit=1)[0]
     assert recorder.mock_calls == [
-        call.start_recording(user.info, sid, None)
+        call.start_recording(UID, sid, None)
         if subcommand == 'start'
         else getattr(call, f'{subcommand}_recording')(UID, sid)
     ]
@@ -585,6 +586,28 @@ async def test_does_not_record_the_bots_vehicle(
     assert isinstance(client.server.send_chat, AsyncMock)
     client.server.send_chat.assert_awaited_once_with(
         "!say 8 I can't record my own vehicles"
+    )
+
+
+async def test_does_not_record_a_character(client: RoRClient) -> None:
+    add_player(client, AuthStatus.MOD)
+    user = client.server.users[UID]
+    user.add_stream(CharacterStreamRegister(
+        type=StreamType.CHARACTER,
+        status=0,
+        origin_source_id=UID,
+        origin_stream_id=5,
+        name='default',
+        reg_data='',
+    ))
+    user.set_current_stream(UID, 5)
+
+    await client._on_chat(ChatEvent(UID, '>record start'))
+
+    assert not client.stream_recorder.recordings
+    assert isinstance(client.server.send_chat, AsyncMock)
+    client.server.send_chat.assert_awaited_once_with(
+        'I can only record vehicles'
     )
 
 
