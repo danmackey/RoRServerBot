@@ -346,9 +346,8 @@ class CharacterDetachStreamData(Message):
 # TODO: Add support for node_data, wheel_data, and animation_key_states
 """
 node_data is a list of 3f (x, y, z) values that represent the position
-of each node in the vehicle. The data is sent as 3h (short) values and
-are compressed by a factor that is unique to each vehicle,
-m_net_node_compression. The node_data includes camera nodes.
+of each node in the vehicle. The first one is sent as 3f, and the others as
+3e (half floats) relative to it. The node_data includes camera nodes.
 """
 
 

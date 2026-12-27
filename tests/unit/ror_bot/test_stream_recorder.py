@@ -32,12 +32,18 @@ from ror_server_bot.ror_bot.models import (
 )
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 from ror_server_bot.ror_bot.stream_recorder import (
+    EmptyRecordingError,
+    InvalidFilenameError,
     PlaybackSession,
     PlaybackStatus,
     Recording,
+    RecordingNotFoundError,
+    RecordingProtocolError,
     RecordingSession,
+    RecordingVersionError,
     StreamRecorder,
     StreamRecordingError,
+    UnreadableRecordingError,
 )
 from ror_server_bot.ror_bot.user import Stream, User
 from ror_server_bot.ror_bot.user_registry import UserRegistry
@@ -271,11 +277,11 @@ async def assert_rejected(
     connection: Mock
 ) -> None:
     """Check that neither way to load a recording accepts the name"""
-    with pytest.raises(StreamRecordingError, match='INVALID_FILENAME'):
+    with pytest.raises(InvalidFilenameError):
         Recording.load(recordings, name)
 
     recorder = StreamRecorder(connection, recordings)
-    with pytest.raises(StreamRecordingError):
+    with pytest.raises(InvalidFilenameError):
         await recorder.play_recording(name)
 
     assert not recorder.playlist
@@ -340,7 +346,7 @@ async def test_rejects_symlink_out_of_folder(
 
 async def test_missing_recording(recordings: Path, connection: Mock) -> None:
     recorder = StreamRecorder(connection, recordings)
-    with pytest.raises(StreamRecordingError, match='NO_RECORDING_FOUND'):
+    with pytest.raises(RecordingNotFoundError):
         await recorder.play_recording('missing.rec')
 
 
@@ -440,19 +446,128 @@ def test_saves_current_format_version(recordings: Path) -> None:
     assert json.loads(path.read_bytes())['version'] == '0.2.0'
 
 
-@pytest.mark.parametrize('version', ['0.0.9', '0.3.0', None, ['0.1.0']])
-def test_rejects_other_format_version(
-    recordings: Path,
-    connection: Mock,
-    version: object
-) -> None:
+@pytest.mark.parametrize('version', ['0.0.9', '0.3.0', '1.0'])
+def test_rejects_other_format_version(recordings: Path, version: str) -> None:
     path = recordings / 'other.rec'
     save_recording(path)
     data = json.loads(path.read_bytes())
-    path.write_text(json.dumps(data | {'version': version}))
+    # Another version can also store the rest in another way.
+    path.write_text(json.dumps({'version': version, 'data': data}))
 
-    with pytest.raises(StreamRecordingError, match='VERSION_MISMATCH'):
+    with pytest.raises(RecordingVersionError) as error:
         Recording.load(recordings, 'other.rec')
+    assert str(error.value) == (
+        f'That recording has format version {version}, but the current one '
+        'is 0.2.0'
+    )
+
+
+@pytest.mark.parametrize('protocol', ['RoRnet_2.44', 'RoRnet_2.46'])
+def test_rejects_other_protocol(recordings: Path, protocol: str) -> None:
+    path = recordings / 'other.rec'
+    path.write_text(json.dumps(RECORDING_0_1_0 | {'protocol': protocol}))
+
+    with pytest.raises(RecordingProtocolError) as error:
+        Recording.load(recordings, 'other.rec')
+    assert str(error.value) == (
+        f'That recording is from {protocol}, but the current version is '
+        'RoRnet_2.45'
+    )
+
+
+def test_frame_layout_belongs_to_format_version() -> None:
+    # If this fails, older recordings need another way to load, and
+    # RECORDING_FORMAT_VERSION and READABLE_VERSIONS have to change too.
+    assert ActorStreamData.STRUCT_FORMAT == '<ifffifffII3f'
+
+
+def test_rejects_empty_recording(recordings: Path) -> None:
+    data = json.loads(json.dumps(RECORDING_0_1_0))
+    data['recording']['frames'] = []
+    (recordings / 'empty.rec').write_text(json.dumps(data))
+
+    with pytest.raises(EmptyRecordingError):
+        Recording.load(recordings, 'empty.rec')
+
+
+def test_folder_is_unreadable(recordings: Path) -> None:
+    (recordings / 'folder.rec').mkdir()
+
+    with pytest.raises(UnreadableRecordingError):
+        Recording.load(recordings, 'folder.rec')
+
+
+UNREADABLE = {
+    'empty file': b'',
+    'binary': b'\x80\x04\x95FAKE',
+    'text': b'FAKE',
+    'nested too deeply': b'[' * 200_000,
+    'long number': b'1' * 5000,
+    'array': b'["version", "FAKE"]',
+    'string': b'"version FAKE"',
+    'null': b'null',
+    **{
+        f'{key}={value!r}': json.dumps(
+            RECORDING_0_1_0 | {key: value}
+        ).encode()
+        for key, value in (
+            ('version', None),
+            ('version', ['0.1.0']),
+            ('version', 'FAKE'),
+            ('version', '0.1.0\n'),
+            ('version', '1' * 40),
+            ('protocol', None),
+            ('protocol', 'FAKE'),
+            ('protocol', 'RoRnet_FAKE'),
+            ('recording', None),
+            ('recording', ['FAKE']),
+            ('recording', {'frames': ''}),
+            ('recording', {'frames': {}}),
+            ('recording', {'frames': {}, 'user': 'FAKE'}),
+            ('recording', {'frames': ['FAKE']}),
+            ('recording', {'frames': [5]}),
+            ('recording', {'frames': ['00']}),
+            ('recording', {'frames': [FRAME.pack().hex()], 'user': 'FAKE'}),
+        )
+    },
+    **{
+        f'no {key}': json.dumps({
+            other: value for other, value in RECORDING_0_1_0.items()
+            if other != key
+        }).encode()
+        for key in RECORDING_0_1_0
+    },
+}
+
+
+def test_rejects_stream_that_cannot_be_sent(recordings: Path) -> None:
+    data = json.loads(json.dumps(RECORDING_0_1_0))
+    data['recording']['stream']['buffer_size'] = 2 ** 31
+    (recordings / 'bad.rec').write_text(json.dumps(data))
+
+    with pytest.raises(UnreadableRecordingError):
+        Recording.load(recordings, 'bad.rec')
+
+
+@pytest.mark.parametrize('contents', UNREADABLE.values(), ids=UNREADABLE)
+async def test_unreadable_recording(
+    recordings: Path,
+    connection: Mock,
+    caplog: pytest.LogCaptureFixture,
+    contents: bytes
+) -> None:
+    (recordings / 'bad.rec').write_bytes(contents)
+    caplog.set_level(logging.DEBUG)
+
+    recorder = StreamRecorder(connection, recordings)
+    with pytest.raises(UnreadableRecordingError) as error:
+        await recorder.play_recording('bad.rec')
+
+    assert error.value.__cause__ is error.value.__context__ is None
+    assert 'Unreadable recording bad.rec' in caplog.text
+    assert 'FAKE' not in f'{error.value!r} {caplog.text}'
+    assert not recorder.playlist
+    connection.register_stream.assert_not_called()
 
 
 @pytest.mark.parametrize('version', ['0.1.0', '0.2.0'])
@@ -511,7 +626,7 @@ async def test_rejects_unreadable_frame(
     path.write_text(json.dumps(data))
 
     recorder = StreamRecorder(connection, recordings)
-    with pytest.raises(StreamRecordingError):
+    with pytest.raises(UnreadableRecordingError):
         await recorder.play_recording('source.rec')
 
     connection.register_stream.assert_not_called()
@@ -562,7 +677,7 @@ def test_stops_recording_of_current_stream(
 ])
 def test_load_error_hides_secrets(
     recordings: Path,
-    connection: Mock,
+    caplog: pytest.LogCaptureFixture,
     old: str,
     new: str
 ) -> None:
@@ -574,28 +689,51 @@ def test_load_error_hides_secrets(
         contents.replace(old, new).encode(errors='surrogateescape')
     )
 
-    with pytest.raises((StreamRecordingError, ValueError)) as error:
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(UnreadableRecordingError) as error:
         Recording.load(recordings, 'old.rec')
 
     text = ''.join(traceback.format_exception(error.value))
-    text += repr(error.value)
+    text += f'{error.value!r} {error.value.__context__!r} {caplog.text}'
     assert 'FAKE' not in text
 
 
-@pytest.mark.parametrize(('name', 'plays'), [
-    ('plain.rec', True),
-    ('./plain.rec', False),
-    ('plain.rec/', False),
-    ('../x.rec', False),
+@pytest.mark.parametrize(('name', 'reply'), [
+    ('plain.rec', None),
+    ('./plain.rec', 'That is not a valid filename'),
+    ('plain.rec/', 'That is not a valid filename'),
+    ('../x.rec', 'That is not a valid filename'),
+    ('missing.rec', 'Could not find that recording'),
+    ('bad.rec', 'That file is unreadable, or not a recording'),
+    (
+        'format.rec',
+        'That recording has format version 0.3.0, but the current one is 0.2.0'
+    ),
+    (
+        'protocol.rec',
+        (
+            'That recording is from RoRnet_2.44, but the current version is '
+            'RoRnet_2.45'
+        ),
+    ),
 ])
 async def test_play_command(
     recordings: Path,
     connection: Mock,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
-    plays: bool
+    reply: str | None
 ) -> None:
     plant_recordings(recordings)
+    for file, contents in (
+        ('bad.rec', 'bad'),
+        ('format.rec', json.dumps(RECORDING_0_1_0 | {'version': '0.3.0'})),
+        (
+            'protocol.rec',
+            json.dumps(RECORDING_0_1_0 | {'protocol': 'RoRnet_2.44'})
+        ),
+    ):
+        (recordings / file).write_text(contents)
     monkeypatch.setattr('asyncio.sleep', AsyncMock())
     client = RoRClient(RoRClientConfig(
         id='test',
@@ -608,10 +746,16 @@ async def test_play_command(
     connection.users[UID].auth_status = AuthStatus.MOD
     client.server = connection
     client.stream_recorder = StreamRecorder(connection, recordings)
+    send_error = AsyncMock()
+    monkeypatch.setattr(client, 'send_error_reply', send_error)
 
     await client._on_chat(ChatEvent(UID, f'>playback play {name}'))
 
-    assert bool(client.stream_recorder.playlist) is plays
+    assert bool(client.stream_recorder.playlist) is (reply is None)
+    if reply is None:
+        send_error.assert_not_awaited()
+    else:
+        send_error.assert_awaited_once_with(UID, reply)
 
 
 async def test_recording_listens_to_events(

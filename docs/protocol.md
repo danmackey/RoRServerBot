@@ -15,6 +15,8 @@ The server passes vehicle state through without reading it, and its header is ou
 
 If a header and the bot disagree, trust the header.
 
+No header describes the node positions at the end of a vehicle's stream data. They're written in `source/main/physics/Actor.cpp` of `rigs-of-rods`. RoRnet 2.44 sends them as `short` values with a scale that depends on the vehicle, and 2.45 sends half floats of the same size.
+
 ## Struct layout
 
 - The C structs use `#pragma pack(1)`, so they have no padding. Python formats need a `<` prefix to match. Without it, `struct` uses native alignment, which can add padding.

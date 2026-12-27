@@ -27,7 +27,7 @@ ERRORS = {
     'arguments': InvalidArgumentsError(),
     'value': ValueError('bad'),
     'command': CommandError('Not now'),
-    'recording': StreamRecordingError('ERROR-NO_RECORDING_FOUND'),
+    'recording': StreamRecordingError('No such recording'),
     'bug': KeyError('oops'),
 }
 
@@ -158,7 +158,7 @@ def _no_delay(monkeypatch: pytest.MonkeyPatch) -> None:
     Case('>fail command', 'Not now', ('fail', ['command'])),
     Case(
         '>fail recording',
-        'ERROR-NO_RECORDING_FOUND',
+        'No such recording',
         ('fail', ['recording'])
     ),
     Case('>fail bug', 'Something went wrong with >fail', ('fail', ['bug'])),

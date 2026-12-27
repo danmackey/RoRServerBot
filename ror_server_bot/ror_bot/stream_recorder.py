@@ -1,7 +1,8 @@
-import contextlib
 import json
 import logging
 import ntpath
+import re
+import struct
 from datetime import datetime
 from enum import auto, Enum
 from pathlib import Path
@@ -17,9 +18,10 @@ from .events import FrameStepEvent, StreamDataEvent
 from .models import ActorStreamData, ActorStreamRegister, UserInfo
 from .ror_connection import RoRConnection
 
-__version__ = '0.2.0'
+RECORDING_FORMAT_VERSION = '0.2.0'
+"""The version of the files that the bot saves."""
 
-READABLE_VERSIONS = ('0.1.0', __version__)
+READABLE_VERSIONS = ('0.1.0', RECORDING_FORMAT_VERSION)
 """The format versions that can be loaded. 0.2.0 renamed two fields of
 `ActorStreamData`, which recordings only store as packed bytes, so files in
 the 0.1.0 format have the same layout.
@@ -32,6 +34,54 @@ logger = logging.getLogger(__name__)
 
 class StreamRecordingError(CommandError):
     """Raised when there is an error with the stream recording."""
+
+
+class InvalidFilenameError(StreamRecordingError):
+    """Raised when the filename of a recording isn't a safe, bare name."""
+
+    def __init__(self) -> None:
+        super().__init__('That is not a valid filename')
+
+
+class RecordingNotFoundError(StreamRecordingError):
+    """Raised when there is no recording to load."""
+
+    def __init__(self, message: str = 'Could not find that recording') -> None:
+        super().__init__(message)
+
+
+class UnreadableRecordingError(StreamRecordingError):
+    """Raised when a file is corrupt, or isn't a recording."""
+
+    def __init__(self) -> None:
+        super().__init__('That file is unreadable, or not a recording')
+
+
+class EmptyRecordingError(StreamRecordingError):
+    """Raised when a recording has no frames to play."""
+
+    def __init__(self) -> None:
+        super().__init__('That recording is empty')
+
+
+class RecordingVersionError(StreamRecordingError):
+    """Raised when a recording has a format version that can't be loaded."""
+
+    def __init__(self, version: str) -> None:
+        super().__init__(
+            f'That recording has format version {version}, but the current '
+            f'one is {RECORDING_FORMAT_VERSION}'
+        )
+
+
+class RecordingProtocolError(StreamRecordingError):
+    """Raised when a recording is from another RoRnet version."""
+
+    def __init__(self, protocol: str) -> None:
+        super().__init__(
+            f'That recording is from {protocol}, but the current version is '
+            f'{RORNET_VERSION}'
+        )
 
 
 def resolve_recording(folder: Path, filename: str) -> Path:
@@ -48,12 +98,12 @@ def resolve_recording(folder: Path, filename: str) -> Path:
         # pathvalidate misses some reserved names, such as CONIN$.
         or ntpath.isreserved(filename)
     ):
-        raise StreamRecordingError('ERROR-INVALID_FILENAME')
+        raise InvalidFilenameError()
 
     # The checks above accept '', '.', '..' and symlinks.
     path = (folder / filename).resolve()
     if path.parent != folder.resolve():
-        raise StreamRecordingError('ERROR-INVALID_FILENAME')
+        raise InvalidFilenameError()
 
     return path
 
@@ -87,7 +137,7 @@ class Recording(BaseModel):
     stream: ActorStreamRegister
     frames: list[ActorStreamData] = Field(default_factory=list, repr=False)
     filename: Path = Field(default_factory=Path)
-    format_version: str = __version__
+    format_version: str = RECORDING_FORMAT_VERSION
     """The version of the file that the recording was loaded from. Saving
     always writes the current one."""
 
@@ -107,49 +157,83 @@ class Recording(BaseModel):
         :param folder: The recordings folder.
         :param filename: The filename of the recording to load.
         :return: The loaded recording.
+        :raises StreamRecordingError: With the reason, if it can't be loaded.
         """
         recording_path = resolve_recording(folder, filename)
 
         logger.info('[REC] Loading recording %s', filename)
 
-        if not recording_path.exists():
-            raise StreamRecordingError('ERROR-NO_RECORDING_FOUND')
+        try:
+            contents = recording_path.read_bytes()
+        except FileNotFoundError as exc:
+            raise RecordingNotFoundError() from exc
+        except OSError as exc:
+            logger.warning('[REC] Could not open recording: %s', exc)
+            raise UnreadableRecordingError() from exc
 
-        with open(recording_path, 'rb') as file:
-            try:
-                contents = file.read().decode()
-            except UnicodeDecodeError:
-                # The original error holds the contents of the file, which
-                # can include a token and a password in older recordings.
-                raise StreamRecordingError(
-                    'ERROR-INVALID_RECORDING'
-                ) from None
+        try:
+            return cls._parse(contents, recording_path.name)
+        except (
+            KeyError,
+            RecursionError,
+            struct.error,
+            TypeError,
+            ValueError,
+        ) as exc:
+            reason = type(exc).__name__
 
-        data = json.loads(contents)
+        # The original error can hold the contents of the file, which can
+        # include a token and a password in older recordings. Raising outside
+        # of the `except` block leaves that error out of the new one.
+        logger.warning('[REC] Unreadable recording %s: %s', filename, reason)
+        raise UnreadableRecordingError()
 
-        if 'version' not in data:
-            raise StreamRecordingError('ERROR-NO_VERSION_FOUND')
-        elif data['version'] not in READABLE_VERSIONS:
-            raise StreamRecordingError('ERROR-VERSION_MISMATCH')
+    @classmethod
+    def _parse(cls, contents: bytes, filename: str) -> Self:
+        """Create a recording from the contents of its file.
 
-        if 'protocol' not in data:
-            raise StreamRecordingError('ERROR-NO_PROTOCOL_FOUND')
-        elif data['protocol'] != RORNET_VERSION:
-            raise StreamRecordingError('ERROR-PROTOCOL_MISMATCH')
+        :param contents: The contents of the file.
+        :param filename: The filename of the recording. The stored one could
+        lead out of the recordings folder.
+        :return: The recording.
+        :raises StreamRecordingError: If its versions aren't supported, or it
+        has no frames.
+        """
+        data = json.loads(contents.decode())
 
-        if 'recording' not in data:
-            raise StreamRecordingError('ERROR-NO_RECORDING_FOUND')
+        # The errors show the versions, so those can't be just anything.
+        version = data['version']
+        if not re.fullmatch(r'[0-9]{1,4}(\.[0-9]{1,4}){1,3}', version):
+            raise ValueError('Invalid format version')
+        if version not in READABLE_VERSIONS:
+            raise RecordingVersionError(version)
+
+        protocol = data['protocol']
+        if not re.fullmatch(r'RoRnet_[0-9]{1,4}\.[0-9]{1,4}', protocol):
+            raise ValueError('Invalid protocol')
+        # The game defines `node_data`, which the bot only passes on, so the
+        # format version says nothing about its encoding.
+        if protocol != RORNET_VERSION:
+            raise RecordingProtocolError(protocol)
 
         recording = data['recording']
+        # Older versions of the bot could save a recording without frames.
+        if recording['frames'] == []:
+            raise EmptyRecordingError()
+
         recording['frames'] = [
             ActorStreamData.from_bytes(bytes.fromhex(frame))
             for frame in recording['frames']
         ]
-        # The stored filename could lead out of the recordings folder.
-        recording['filename'] = recording_path.name
-        recording['format_version'] = data['version']
+        recording['filename'] = filename
+        recording['format_version'] = version
 
-        return cls(**recording)
+        loaded = cls(**recording)
+        if not loaded.frames:
+            raise ValueError('Invalid frames')
+        # Fails if a number doesn't fit, which would only show in the playback.
+        loaded.stream.pack()
+        return loaded
 
     def save(self, folder: Path) -> None:
         """Save the recording to a file, without the user's token and
@@ -171,7 +255,7 @@ class Recording(BaseModel):
         recording['frames'] = [frame.pack().hex() for frame in self.frames]
 
         data = {
-            'version': __version__,
+            'version': RECORDING_FORMAT_VERSION,
             'protocol': RORNET_VERSION,
             'recording': recording
         }
@@ -306,7 +390,7 @@ class PlaybackSession:
                 self._time_delta = 0
 
                 if self._stream_id is None:
-                    raise StreamRecordingError('ERROR-NO_STREAM_ID')
+                    raise StreamRecordingError('That playback has no stream')
 
                 # Sending replaces the time, which the next loop still needs.
                 frame = self.curr_frame.model_copy()
@@ -355,7 +439,7 @@ class PlaybackSession:
     async def stop(self) -> None:
         """Stop playback, and remove the stream from the server."""
         if self._stream_id is None:
-            raise StreamRecordingError('ERROR-NO_STREAM_ID')
+            raise StreamRecordingError('That playback has no stream')
 
         # Sending can fail.
         self.end()
@@ -454,14 +538,16 @@ class StreamRecorder:
             if user_id == uid
         }
         if not sessions:
-            raise StreamRecordingError(f'ERROR-NO_RECORDINGS_FOR_USER-{uid}')
+            raise StreamRecordingError(
+                f'Nothing is being recorded for user {uid}'
+            )
 
         if sid is None:
             return list(sessions.values())
 
         if sid not in sessions:
             raise StreamRecordingError(
-                f'ERROR-NO_RECORDINGS_FOR_STREAM-{sid}'
+                f'Stream {sid} of user {uid} is not being recorded'
             )
 
         return [sessions[sid]]
@@ -520,16 +606,10 @@ class StreamRecorder:
     async def play_recording(self, filename: str | None) -> None:
         if filename is None:
             if self.last_recording is None:
-                raise StreamRecordingError('ERROR-NO_RECORDING_FOUND')
+                raise RecordingNotFoundError('There are no recordings to play')
             filename = self.last_recording
 
-        recording = None
-        with contextlib.suppress(Exception):
-            recording = Recording.load(self._folder, filename)
-
-        if recording is None:
-            raise StreamRecordingError('ERROR-NO_RECORDING_FOUND')
-
+        recording = Recording.load(self._folder, filename)
         playback = PlaybackSession(self.server, recording)
         await playback.play()
         self.playlist.append(playback)
