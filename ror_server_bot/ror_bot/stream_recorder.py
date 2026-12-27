@@ -3,6 +3,7 @@ import logging
 import ntpath
 import re
 import struct
+from collections.abc import Callable
 from datetime import datetime
 from enum import auto, Enum
 from pathlib import Path
@@ -14,7 +15,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ror_server_bot import RORNET_VERSION
 
 from .commands import CommandError
-from .events import FrameStepEvent, StreamDataEvent
+from .events import (
+    FrameStepEvent,
+    ListenerResult,
+    StreamDataEvent,
+    StreamUnregisterEvent,
+    UserLeaveEvent,
+)
 from .models import ActorStreamData, ActorStreamRegister, UserInfo
 from .ror_connection import RoRConnection
 from .user import StreamNotFoundError
@@ -30,6 +37,10 @@ the 0.1.0 format have the same layout.
 
 In both versions, the stream of an older file can also have a position, a
 rotation and an actor type. Nothing needs them, so they're ignored."""
+
+MAX_RECORDING_FRAMES = 18_000
+"""The most frames in a recording. The game sends at most 10 a second, so
+this is at least 30 minutes."""
 
 logger = logging.getLogger(__name__)
 
@@ -269,42 +280,54 @@ class Recording(BaseModel):
 class RecordingSession:
     """Captures the frames of one stream of a user while they arrive."""
 
-    def __init__(self, server: RoRConnection, recording: Recording) -> None:
+    def __init__(
+        self,
+        server: RoRConnection,
+        recording: Recording,
+        on_full: Callable[[], ListenerResult]
+    ) -> None:
         """Create a session. It captures nothing until it's started.
 
         :param server: The connection that receives the stream.
         :param recording: The recording to add the frames to.
+        :param on_full: Called when the recording has `MAX_RECORDING_FRAMES`
+        frames. It has to stop the session.
         """
         self.server = server
         self.recording = recording
+        self._on_full = on_full
         self._status = RecordingStatus.STOPPED
 
     @property
     def is_recording(self) -> bool:
         return self._status is RecordingStatus.RECORDING
 
-    def _on_stream_data(self, event: StreamDataEvent) -> None:
+    def _on_stream_data(self, event: StreamDataEvent) -> ListenerResult:
         """Record a frame if it is from the stream of this session.
 
         :param event: The stream data, and the user and stream it is from.
+        :return: What `on_full` returns, if this was the last frame.
         """
         if event.uid != self.recording.user.unique_id:
-            return  # not our user
+            return None  # not our user
 
         register = event.stream.register
         if not (
             isinstance(register, ActorStreamRegister)
             and isinstance(event.data, ActorStreamData)
         ):
-            return
+            return None
 
         if register.origin_stream_id != self.recording.stream.origin_stream_id:
-            return
+            return None
 
         if not self.is_recording:
-            return
+            return None
 
         self.recording.frames.append(event.data)
+        if len(self.recording.frames) < MAX_RECORDING_FRAMES:
+            return None
+        return self._on_full()
 
     def start(self) -> None:
         """Start recording. This will attach a listener to the RoRConnection
@@ -479,6 +502,9 @@ class StreamRecorder:
         self.recordings: dict[tuple[int, int], RecordingSession] = {}
         """The active recordings, by user id and stream id."""
 
+        server.on(UserLeaveEvent, self._on_user_leave)
+        server.on(StreamUnregisterEvent, self._on_stream_unregister)
+
     @property
     def available_recordings(self) -> list[Path]:
         """Get a list of all available recordings."""
@@ -522,7 +548,11 @@ class StreamRecorder:
             stream=stream,
             filename=filename or Path()
         )
-        session = RecordingSession(self.server, recording)
+        session = RecordingSession(
+            self.server,
+            recording,
+            lambda: self._finish_recordings([key], 'maximum length reached')
+        )
         self.recordings[key] = session
         session.start()
 
@@ -584,21 +614,76 @@ class StreamRecorder:
         self.playlist.clear()
 
         for session in self.recordings.values():
-            recording = session.recording
-            try:
-                session.stop()
-                if not recording.frames:
-                    continue
-                recording.save(self._folder)
-            except Exception:
-                # The bot still has to reconnect.
-                logger.exception(
-                    '[REC] Could not save recording %s',
-                    recording.filename
-                )
-            else:
-                self.last_recording = recording.filename.name
+            self._stop_and_save(session)
         self.recordings.clear()
+
+    def _stop_and_save(self, session: RecordingSession) -> str:
+        """Stop and save a recording that nobody asked to stop. An error is
+        only logged, because there is no command to answer.
+
+        :param session: The session of the recording.
+        :return: What happened to the recording, for a chat message.
+        """
+        recording = session.recording
+        try:
+            session.stop()
+            if not recording.frames:
+                return 'nothing was recorded'
+            recording.save(self._folder)
+        except Exception:
+            logger.exception(
+                '[REC] Could not save recording %s',
+                recording.filename
+            )
+            return 'but it could not be saved'
+
+        self.last_recording = recording.filename.name
+        return f'saved as {self.last_recording}'
+
+    def _finish_recordings(
+        self,
+        keys: list[tuple[int, int]],
+        reason: str
+    ) -> ListenerResult:
+        """Stop and save recordings whose source is gone, or that are full.
+
+        This happens before the return, and not in the coroutine. The stream
+        id could be in use again by the time that it runs, and the end of the
+        connection would cancel it.
+
+        :param keys: The user and stream ids of the recordings.
+        :param reason: Why they stop, for the chat message.
+        :return: A coroutine that announces the results, or None if there
+        are no recordings.
+        """
+        messages = []
+        for key in keys:
+            result = self._stop_and_save(self.recordings.pop(key))
+            uid, sid = key
+            messages.append(
+                f'Stopped recording uid={uid} sid={sid} ({reason}), {result}'
+            )
+        return self._announce(messages) if messages else None
+
+    async def _announce(self, messages: list[str]) -> None:
+        for message in messages:
+            await self.server.send_chat(message)
+
+    def _on_user_leave(self, event: UserLeaveEvent) -> ListenerResult:
+        return self._finish_recordings(
+            [key for key in self.recordings if key[0] == event.uid],
+            'player left'
+        )
+
+    def _on_stream_unregister(
+        self,
+        event: StreamUnregisterEvent
+    ) -> ListenerResult:
+        key = (event.uid, event.stream_id)
+        return self._finish_recordings(
+            [key] if key in self.recordings else [],
+            'vehicle removed'
+        )
 
     def pause_recording(self, uid: int, stream_id: int | None = None) -> None:
         for session in self._find_recordings(uid, stream_id):

@@ -47,6 +47,29 @@ STOPPED = SupervisorState.STOPPED
 
 SID = 12
 
+VEHICLE_REGISTER = Frame(
+    MessageType.STREAM_REGISTER,
+    ActorStreamRegister(
+        type=StreamType.ACTOR,
+        status=ActorStreamStatus.UNKNOWN,
+        origin_source_id=8,
+        origin_stream_id=SID,
+        name='agorao.truck',
+        buffer_size=0,
+        timestamp=0,
+        skin='',
+        section_config='',
+    ).pack(),
+    8,
+    SID
+)
+VEHICLE_DATA = Frame(
+    MessageType.STREAM_DATA,
+    bytes(ActorStreamData.calc_size()),
+    8,
+    SID
+)
+
 
 @pytest.fixture
 async def other_server() -> AsyncIterator[FakeRoRServer]:
@@ -641,29 +664,6 @@ async def test_recorder_forgets_the_old_connection(
 ) -> None:
     monkeypatch.setattr(dispatcher, 'DEFAULT_COOLDOWN_SEC', 0)
 
-    register = Frame(
-        MessageType.STREAM_REGISTER,
-        ActorStreamRegister(
-            type=StreamType.ACTOR,
-            status=ActorStreamStatus.UNKNOWN,
-            origin_source_id=8,
-            origin_stream_id=SID,
-            name='agorao.truck',
-            buffer_size=0,
-            timestamp=0,
-            skin='',
-            section_config='',
-        ).pack(),
-        8,
-        SID
-    )
-    data = Frame(
-        MessageType.STREAM_DATA,
-        bytes(ActorStreamData.calc_size()),
-        8,
-        SID
-    )
-
     async with running(server, recordings_folder=tmp_path) as run:
         connection = run.client.server
         emitter = connection._event_emitter
@@ -672,12 +672,12 @@ async def test_recorder_forgets_the_old_connection(
         await run.wait_for(CONNECTED)
         frame_listeners = len(emitter.listeners(FrameStepEvent.type.value))
         await join(server, AuthStatus.MOD)
-        await server.send(register)
+        await server.send(VEHICLE_REGISTER)
 
         # Each command waits for its reply, so the data comes in between.
         await ask(server, 8, f'>record start {SID}'.encode())
-        await server.send(data)
-        await server.send(data)
+        await server.send(VEHICLE_DATA)
+        await server.send(VEHICLE_DATA)
         await ask(server, 8, f'>record stop {SID}'.encode())
         (played,) = tmp_path.glob('*.rec')
         played.rename(tmp_path / 'played.rec')
@@ -688,7 +688,7 @@ async def test_recorder_forgets_the_old_connection(
             while not recorder.playlist:
                 await asyncio.sleep(0.01)
         await ask(server, 8, f'>record start {SID}'.encode())
-        await server.send(data)
+        await server.send(VEHICLE_DATA)
         await ask(server, 8, b'>ping')
 
         drop(server)
@@ -702,6 +702,38 @@ async def test_recorder_forgets_the_old_connection(
         ) == frame_listeners
         saved = {path.name for path in tmp_path.iterdir()} - {'played.rec'}
         assert saved == {recorder.last_recording}
+
+
+@pytest.mark.parametrize(('goodbye', 'reason'), [
+    (Frame(MessageType.USER_LEAVE, b'bye', 8), b'player left'),
+    (Frame(MessageType.STREAM_UNREGISTER, b'', 8, SID), b'vehicle removed'),
+])
+async def test_saves_recording_when_its_source_goes_away(
+    server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    goodbye: Frame,
+    reason: bytes
+) -> None:
+    monkeypatch.setattr(dispatcher, 'DEFAULT_COOLDOWN_SEC', 0)
+
+    async with running(server, recordings_folder=tmp_path) as run:
+        await run.wait_for(CONNECTED)
+        await join(server, AuthStatus.MOD)
+        await server.send(VEHICLE_REGISTER)
+        await ask(server, 8, f'>record start {SID}'.encode())
+        await server.send(VEHICLE_DATA)
+        await server.send(goodbye)
+        message = (await server.receive(MessageType.CHAT)).payload
+
+        (saved,) = tmp_path.iterdir()
+        assert message == (
+            b'Stopped recording uid=8 sid=12 (%b), saved as %b'
+            % (reason, saved.name.encode())
+        )
+        emitter = run.client.server._event_emitter
+        assert run.client.stream_recorder.recordings == {}
+        assert emitter.listeners(StreamDataEvent.type.value) == []
 
 
 @pytest.fixture
