@@ -402,17 +402,29 @@ class PlaybackSession:
 
     async def _on_frame_step(self, event: FrameStepEvent) -> None:
         """Send the next frame if it is due. Each step runs as a task of its
-        own, so a step can come while an earlier one is still sending."""
+        own, so a step can come while an earlier one is still sending.
+
+        A step sends one frame at most. Frames sent together would have the
+        same time, and the game divides by the time between two frames."""
         if self._status is PlaybackStatus.PLAYING:
             self._time_delta += event.delta
 
             if self._is_sending:
                 return
 
-            exp_delta = (self.curr_frame.time - self.last_frame.time) / 1000
+            # The time comes from the player, so it can go backwards.
+            exp_delta = max(
+                0,
+                self.curr_frame.time - self.last_frame.time
+            ) / 1000
 
             if self._time_delta >= exp_delta:
-                self._time_delta = 0
+                if self._curr_frame_idx == self._last_frame_idx:
+                    # The first frame starts the clock.
+                    self._time_delta = 0
+                else:
+                    # A late frame shortens the wait for the next one.
+                    self._time_delta -= exp_delta
 
                 if self._stream_id is None:
                     raise StreamRecordingError('That playback has no stream')
