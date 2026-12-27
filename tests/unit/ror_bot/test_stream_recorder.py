@@ -390,6 +390,7 @@ def test_loads_previous_format_version(
     (recordings / 'old.rec').write_text(json.dumps(RECORDING_0_1_0))
 
     recording = Recording.load('old.rec')
+    assert recording.format_version == '0.1.0'
     assert recording.user.username == 'user'
     assert recording.stream.name == 'truck.truck'
     assert recording.frames == [FRAME]
@@ -632,10 +633,33 @@ async def test_playback_listens_to_frame_steps(
     )
 
     await playback.stop()
+    connection.unregister_stream.assert_awaited_once_with(SID)
     connection.remove_listener.assert_called_once_with(
         FrameStepEvent,
         playback._on_frame_step
     )
+
+
+async def test_controls_one_playback_by_its_stream(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    connection.register_stream.side_effect = [SID, SID + 1]
+    recorder = StreamRecorder(connection)
+    await recorder.play_recording('source.rec')
+    await recorder.play_recording('source.rec')
+    first, second = recorder.playlist
+
+    recorder.pause_playback(SID + 1)
+    assert first.status is PlaybackStatus.PLAYING
+    assert second.status is PlaybackStatus.PAUSED
+    recorder.resume_playback(SID + 1)
+    assert second.status is PlaybackStatus.PLAYING
+
+    await recorder.stop_playback(SID + 1)
+    connection.unregister_stream.assert_awaited_once_with(SID + 1)
+    assert recorder.playlist == [first]
 
 
 @pytest.mark.usefixtures('recordings')
