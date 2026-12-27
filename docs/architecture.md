@@ -26,6 +26,7 @@ These are outside the goal:
 | `RoRClient` | Chat command handlers and announcements for one server. It can connect again after a drop, and forgets cooldowns, playbacks, and recordings in between |
 | `CommandRegistry` | Finds the `@command(...)` methods of `RoRClient`, with their usage, permission, and argument limits |
 | `CommandDispatcher` | Checks cooldowns, permissions, and arguments, calls the command's handler, and answers errors |
+| `chat.py` | Splits long replies into chat messages that the game can show, and cuts text to a number of bytes |
 | `packet_handlers.py` | Finds the `@handles(MessageType.X)` methods of `RoRConnection`, one for each message type |
 | `UnreadablePacketLog` | Logs the packets that `RoRConnection` can't read, with a limit on how often |
 | `StreamRecorder` | The active recordings by user id and stream id, and the active playbacks |
@@ -33,6 +34,7 @@ These are outside the goal:
 | `RecordingSession` | Captures the frames of one stream of a user from the events of `RoRConnection` |
 | `PlaybackSession` | Registers a stream of the bot, and sends the frames of a recording when they're due |
 | `events.py` | A dataclass for each event that `RoRConnection` emits |
+| `enums.py` | The message types, status flags, and bitmasks of RoRnet, the names of the events, and the chat colors |
 | `ror_bot/models/` | Packets, message structs, and stream data. The models hold only what's in the packet |
 | `User` and `Stream` | A player, and each of their streams: the stream register, with the position, rotation, and actor type that aren't in the packet |
 | `log/` | Sets up the console and the log file, and shows the id of the client on each line. `ClientSupervisor` sets the id with `log_client`, and asyncio passes it on to every task and timer that starts from there |
@@ -60,33 +62,35 @@ The connection layer has its target structure: `RoRTransport`, `RoRConnection`, 
 
 Open decisions are issues with the `type: decision` label.
 
-| Topic | Decision | Reason |
-|---|---|---|
-| Command prefix | `-` by default, configurable per client | The legacy bot uses `-`. The rewrite's first prefix, `>`, is also a common quoting character |
-| Legacy chat commands | Ported, except `-say`, `-give`, and `-r` | Those three only reply that the command is disabled |
-| The server's `!` commands | Not listed by the bot's `help`. A few get a "Wrong prefix" hint if a player uses the bot's prefix | The server lists its own with `!help`, and the commands of server scripts differ from server to server |
-| Config formats | YAML and JSON. XML is dropped, with no converter | The rewrite's XML parser expected a layout that no file used |
-| Legacy recordings | Not supported, with no converter | They're pickle files. Unpickling a file chosen from chat can run arbitrary code |
-| Discord commands | Each works as a slash command and as a legacy `!command`, defined once with `@commands.hybrid_command` | The two forms can't drift apart |
-| Vehicle ban file | A flat JSON list of truck filenames, matched without regard to case, under the `truck_blacklist` config name | It's the shape of the tracked file. A list of objects is only needed to store a reason per entry |
-| Discord threading | One more asyncio task beside the clients | discord.py uses asyncio, so the legacy queues and `run_coroutine_threadsafe` calls aren't needed |
-| `MSG2_NO_RANK` | Fatal, and not retried | The server requires a user token, so another attempt gets the same answer |
-| Messages from the server (source `-1`) | Relayed, but never looked up as a user or run as commands | A pseudo-user would need an exception in every list and count |
-| Command errors | Private replies, sent with the server's `!say` command. Public chat where the bot isn't a moderator or admin | Private replies are quieter on a busy server, and RoRnet private messages don't reach the recipient |
-| Multi-line and long replies | One chat message per line, with at most 100 characters of text. Later messages start with `\| `. Error replies are always one message of at most 255 bytes | The game doesn't wrap long lines, and the marker keeps a player's text from running a server command. A player can't make the bot flood the chat with an error that repeats a long line |
-| Events | pyee, behind a thin typed facade | It's a small step, and the facade makes a later switch cheap |
-| Reconnecting | The bot gives up after `reconnection_tries` failures in a row. `0` means it retries forever. The default is 10, about 20 minutes. A connection that lasts a minute ends the row | It keeps the legacy behavior and covers both cases |
-| Connection objects | A reconnect resets the `RoRConnection` instead of building a new one | Listeners and statistics carry over. The statistics can stay in the `UserRegistry` |
-| Who counts in the statistics | Every visit of a player, but not the bot. A player who stays on the server while the bot reconnects is still on the same visit | The bot would add a user with each reconnect, and lower the averages per player |
-| Exit | On Control+C or `SIGTERM`, the bot leaves every server within about 3 seconds and exits with code 0. If every enabled client stops by itself, the code is 1. If the config can't be loaded, or disables every client, it's 2 | A process manager can tell a request from a failure, and a failure from a config that needs a fix |
-| Rejections | `SERVER_FULL` is retried, after at least a minute. The other rejections stop the client. A kick is retried, because the server sends it like any other disconnect | Only a full server changes by itself |
-| Secrets | Environment variables, then a `.env` file beside the config, then the config file. The names contain the client's id, such as `ROR_BOT_CLIENT_MY_SERVER_PASSWORD` | The config file can be shared without them. An id stays the same when the order of the clients changes |
-| Compressed logs | Dropped | Rotation already limits the size, with `log_file_max_bytes` and `log_file_backup_count` |
-| Recording | Staff can record any player's vehicle or character | It goes beyond the legacy bot, by choice |
-| Playbacks after a reconnect | They stay stopped until staff restart them | Nothing appears on the server without someone asking for it |
-| Discord relay | Set per game server with `discord_relay`: `all` (default) relays every message, and `command` relays only `/msg` and `!msg` | Channels differ in how they're used |
-| Moderating from Discord | A role id in the config, set per game server | Game moderators aren't always Discord moderators |
-| Discord servers | One, set in the config. The id lives in one place, and commands find the game server by channel id | Supporting several later stays a small change |
-| Retiring `!` commands | When the logs show that nobody uses them | The bridge logs which form each command was called with |
-| Upstream | The fork stands alone | It replaces the whole bot |
-| License | GPL-3.0-only for the whole repository | The bot was built on GPLv3 code from `ror-server`, which states version 3 without "or later" |
+The status shows whether the code follows a decision. **Pending** means that the bot doesn't do it yet, and links to the issue that adds it. When a pull request implements a decision, it also updates the status here.
+
+| Topic | Decision | Status | Reason |
+|---|---|---|---|
+| Command prefix | `-` by default, configurable per client | Done | The legacy bot uses `-`. The rewrite's first prefix, `>`, is also a common quoting character |
+| Legacy chat commands | Ported, except `-say`, `-give`, and `-r` | Done | Those three only reply that the command is disabled |
+| The server's `!` commands | Not listed by the bot's `help`. A few get a "Wrong prefix" hint if a player uses the bot's prefix | Done | The server lists its own with `!help`, and the commands of server scripts differ from server to server |
+| Config formats | YAML and JSON. XML is dropped, with no converter | Done | The rewrite's XML parser expected a layout that no file used |
+| Legacy recordings | Not supported, with no converter | Done. A clear error for them is pending: [#69](https://github.com/danmackey/RoRServerBot/issues/69) | They're pickle files. Unpickling a file chosen from chat can run arbitrary code |
+| Discord commands | Each works as a slash command and as a legacy `!command`, defined once with `@commands.hybrid_command` | Pending: [#70](https://github.com/danmackey/RoRServerBot/issues/70) | The two forms can't drift apart |
+| Vehicle ban file | A flat JSON list of truck filenames, matched without regard to case, under the `truck_blacklist` config name | Pending: [#76](https://github.com/danmackey/RoRServerBot/issues/76). The bot reads `truck_blacklist` from the config, but not the file | It's the shape of the tracked file. A list of objects is only needed to store a reason per entry |
+| Discord threading | One more asyncio task beside the clients | Pending: [#70](https://github.com/danmackey/RoRServerBot/issues/70) | discord.py uses asyncio, so the legacy queues and `run_coroutine_threadsafe` calls aren't needed |
+| `MSG2_NO_RANK` | Fatal, and not retried | Done | The server requires a user token, so another attempt gets the same answer |
+| Messages from the server (source `-1`) | Relayed, but never looked up as a user or run as commands | Partly done. The relay to Discord is pending: [#71](https://github.com/danmackey/RoRServerBot/issues/71) | A pseudo-user would need an exception in every list and count |
+| Command errors | Private replies, sent with the server's `!say` command. Public chat where the bot isn't a moderator or admin | Done | Private replies are quieter on a busy server, and RoRnet private messages don't reach the recipient |
+| Multi-line and long replies | One chat message per line, with at most 100 characters of text. Later messages start with `\| `. Error replies are always one message of at most 255 bytes | Done | The game doesn't wrap long lines, and the marker keeps a player's text from running a server command. A player can't make the bot flood the chat with an error that repeats a long line |
+| Events | pyee, behind a thin typed facade | Done | It's a small step, and the facade makes a later switch cheap |
+| Reconnecting | The bot gives up after `reconnection_tries` failures in a row. `0` means it retries forever. The default is 10, about 20 minutes. A connection that lasts a minute ends the row | Done | It keeps the legacy behavior and covers both cases |
+| Connection objects | A reconnect resets the `RoRConnection` instead of building a new one | Done | Listeners and statistics carry over. The statistics can stay in the `UserRegistry` |
+| Who counts in the statistics | Every visit of a player, but not the bot. A player who stays on the server while the bot reconnects is still on the same visit | Done | The bot would add a user with each reconnect, and lower the averages per player |
+| Exit | On Control+C or `SIGTERM`, the bot leaves every server within about 3 seconds and exits with code 0. If every enabled client stops by itself, the code is 1. If the config can't be loaded, or disables every client, it's 2 | Done | A process manager can tell a request from a failure, and a failure from a config that needs a fix |
+| Rejections | `SERVER_FULL` is retried, after at least a minute. The other rejections stop the client. A kick is retried, because the server sends it like any other disconnect | Done | Only a full server changes by itself |
+| Secrets | Environment variables, then a `.env` file beside the config, then the config file. The names contain the client's id, such as `ROR_BOT_CLIENT_MY_SERVER_PASSWORD` | Done | The config file can be shared without them. An id stays the same when the order of the clients changes |
+| Compressed logs | Dropped | Done | Rotation already limits the size, with `log_file_max_bytes` and `log_file_backup_count` |
+| Recording | Staff can record any player's vehicle or character | Partly done. Staff can record any vehicle by its stream and user id. Characters are pending: [#105](https://github.com/danmackey/RoRServerBot/issues/105) | It goes beyond the legacy bot, by choice |
+| Playbacks after a reconnect | They stay stopped until staff restart them | Done | Nothing appears on the server without someone asking for it |
+| Discord relay | Set per game server with `discord_relay`: `all` (default) relays every message, and `command` relays only `/msg` and `!msg` | Pending: [#72](https://github.com/danmackey/RoRServerBot/issues/72). The config has no `discord_relay` yet | Channels differ in how they're used |
+| Moderating from Discord | A role id in the config, set per game server | Pending: [#73](https://github.com/danmackey/RoRServerBot/issues/73) | Game moderators aren't always Discord moderators |
+| Discord servers | One, set in the config. The id lives in one place, and commands find the game server by channel id | Pending: [#70](https://github.com/danmackey/RoRServerBot/issues/70) | Supporting several later stays a small change |
+| Retiring `!` commands | When the logs show that nobody uses them | Pending: [#70](https://github.com/danmackey/RoRServerBot/issues/70) adds the logs | The bridge logs which form each command was called with |
+| Upstream | The fork stands alone | No code needed | It replaces the whole bot |
+| License | GPL-3.0-only for the whole repository | Pending: [#83](https://github.com/danmackey/RoRServerBot/issues/83) | The bot was built on GPLv3 code from `ror-server`, which states version 3 without "or later" |
