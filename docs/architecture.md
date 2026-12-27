@@ -22,6 +22,7 @@ These are outside the goal:
 | `RoRConnection` | Handshake, packet handlers, and events. It opens a new `RoRTransport` for each attempt |
 | `UserRegistry` | The users on the server by uid, as `User` objects, the lookup of the stream that a user is using, and the statistics of every player who joined. When a connection ends, it forgets the users and adds their statistics to the totals |
 | `BotCharacter` | The bot's position, rotation, and heartbeat. The values are stored on the bot's own `Stream`. Each connection gets a new one, at the spawn position from the config |
+| `event_loop.py` | The event loop that the bot runs on. It looks hostnames up in a thread that the exit doesn't wait for |
 | `ClientSupervisor` | Connects the client of one server, and reconnects it with backoff until the server rejects it or too many attempts in a row fail. It reports its state to listeners. An unexpected error stops only its own client |
 | `RoRClient` | Chat command handlers and announcements for one server. It can connect again after a drop, and forgets cooldowns, playbacks, and recordings in between |
 | `CommandRegistry` | Finds the `@command(...)` methods of `RoRClient`, with their usage, permission, and argument limits |

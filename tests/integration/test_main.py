@@ -52,6 +52,22 @@ else:
     STOP_SIGNALS = [signal.SIGINT, signal.SIGTERM]
 
 MODULE = (sys.executable, '-X', 'dev', '-m', 'ror_server_bot')
+# A DNS server that never answers, for every name that ends in `.invalid`.
+BLOCKED_LOOKUP = '''
+import socket, sys, threading
+from ror_server_bot.__main__ import main
+
+getaddrinfo = socket.getaddrinfo
+
+def block(host, *args, **kwargs):
+    if not str(host).endswith('.invalid'):
+        return getaddrinfo(host, *args, **kwargs)
+    print('Lookup started', flush=True)
+    threading.Event().wait()
+
+socket.getaddrinfo = block
+sys.exit(main())
+'''
 COMMAND = shutil.which('ror-server-bot', path=Path(sys.executable).parent)
 
 # These only end a test that hangs. The bot starts in about a second, but that
@@ -379,6 +395,43 @@ async def test_signal_leaves_every_server(
     text = output.decode()
     assert text.count('Disconnecting from') == len(servers)
     for problem in ('Traceback', 'was destroyed', '| ERROR |', 'Warning:'):
+        assert problem not in text
+    assert process.returncode == 0
+
+
+@pytest.mark.parametrize('stop_signal', STOP_SIGNALS)
+async def test_signal_during_a_blocked_lookup(
+    config_server: FakeRoRServer,
+    other_server: FakeRoRServer,
+    tmp_path: Path,
+    stop_signal: signal.Signals
+) -> None:
+    other_server.host = 'blocked.invalid'
+    write_config(tmp_path, config_server, other_server, tries=0)
+
+    async with bot_process(
+        tmp_path,
+        (sys.executable, '-X', 'dev', '-c', BLOCKED_LOOKUP)
+    ) as process:
+        assert process.stdout is not None
+        async for line in process.stdout:
+            if b'Lookup started' in line:
+                break
+        await wait_until_joined(config_server)
+        process.send_signal(stop_signal)
+        # The lookup never ends, so an exit that waits for it fails here.
+        async with asyncio.timeout(EXIT_TIMEOUT):
+            output, _ = await process.communicate()
+        await config_server.receive(MessageType.USER_LEAVE)
+
+    text = output.decode()
+    for problem in (
+        'Traceback',
+        'was destroyed',
+        '| ERROR |',
+        '| WARNING |',
+        'Warning:',
+    ):
         assert problem not in text
     assert process.returncode == 0
 
