@@ -46,6 +46,35 @@ def test_invalid_config_lists_every_problem(
     assert [path.name for path in Path().iterdir()] == ['config.yaml']
 
 
+def test_long_name_and_missing_host(
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    clients: list[dict[str, Any]] = [
+        {'server': {'host': 'localhost'}, 'user': {}},
+        {
+            'server': {'host': 'localhost'},
+            'user': {'name': 'The friendly neighbourhood announcement bot'},
+        },
+        {'server': {}, 'user': {}},
+    ]
+    Path('config.yaml').write_text(json.dumps({'ror_clients': [
+        {'id': f'test-{number}', 'enabled': True, **client}
+        for number, client in enumerate(clients)
+    ]}))
+
+    assert main() == 2
+
+    assert capsys.readouterr().err.splitlines() == [
+        'Could not load config.yaml:',
+        (
+            '  ror_clients.1.user.name: The name must have at most 39 bytes '
+            'in UTF-8, where a character other than an ASCII one takes 2 to 4'
+        ),
+        '  ror_clients.2.server.host: Field required',
+    ]
+    assert [path.name for path in Path().iterdir()] == ['config.yaml']
+
+
 def test_every_client_disabled(capsys: pytest.CaptureFixture[str]) -> None:
     client = {
         'id': 'test',

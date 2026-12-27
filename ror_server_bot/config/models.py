@@ -73,7 +73,7 @@ class ConfigModel(BaseModel):
 
 
 class ServerConfig(ConfigModel):
-    host: str = ''
+    host: str
     """The hostname or IPv4 address of the server."""
 
     port: int = Field(12000, ge=1, le=65535)
@@ -101,11 +101,26 @@ class ServerConfig(ConfigModel):
 
 class UserConfig(ConfigModel):
     name: str = 'RoR Server Bot'
+    """The name that the bot has in the game, with at most 39 bytes in UTF-8.
+    """
+
     token: Secret = SecretStr('')
 
     language: str = 'en_US'
     """The language that the bot tells the server, as a code such as `en_US`.
     """
+
+    @field_validator('name', mode='after')
+    @classmethod
+    def _check_name(cls, v: str) -> str:
+        # The field has 40 bytes in RoRnet. The server replaces the last one
+        # with a null character.
+        if len(v.encode()) > 39:
+            raise ValueError(
+                'The name must have at most 39 bytes in UTF-8, where a '
+                'character other than an ASCII one takes 2 to 4'
+            )
+        return v
 
     @field_validator('language', mode='after')
     @classmethod
