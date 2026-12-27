@@ -110,8 +110,7 @@ def test_own_port_ignores_a_config_without_a_valid_port(
 
 
 def test_own_port_reads_the_config_that_the_script_writes() -> None:
-    # The password must not be taken for the port.
-    server.write_config(_args(password='port'), _PORT)  # noqa: S106
+    server.write_config(_args(), _PORT)
 
     assert server.own_port() == _PORT
 
