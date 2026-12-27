@@ -9,8 +9,8 @@ import pytest
 from rich.logging import RichHandler
 
 import ror_server_bot
-from ror_server_bot.logging import configure_logging
-from ror_server_bot.logging.logger import KEYWORDS, LOG_FILE_NAME
+from ror_server_bot.log import configure_logging
+from ror_server_bot.log.logger import KEYWORDS, LOG_FILE_NAME
 
 
 @pytest.fixture(autouse=True)
