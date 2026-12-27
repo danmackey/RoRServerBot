@@ -1,13 +1,16 @@
 import asyncio
 import contextlib
 import errno
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
+from ror_server_bot.log import log_client
+from ror_server_bot.log.logger import ClientFilter
 from ror_server_bot.ror_bot import (
     ClientSupervisor,
     dispatcher,
@@ -15,6 +18,7 @@ from ror_server_bot.ror_bot import (
     supervisor,
     SupervisorState,
     SupervisorStateEvent,
+    unreadable_packets,
 )
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
@@ -22,7 +26,11 @@ from ror_server_bot.ror_bot.enums import (
     MessageType,
     StreamType,
 )
-from ror_server_bot.ror_bot.events import FrameStepEvent, StreamDataEvent
+from ror_server_bot.ror_bot.events import (
+    ChatEvent,
+    FrameStepEvent,
+    StreamDataEvent,
+)
 from ror_server_bot.ror_bot.models import ActorStreamData, ActorStreamRegister
 from tests.integration.fake_server import FakeRoRServer, Frame
 from tests.integration.helpers import ask, get_errors, make_config, make_player
@@ -33,6 +41,15 @@ RECONNECTING = SupervisorState.RECONNECTING
 STOPPED = SupervisorState.STOPPED
 
 SID = 12
+
+
+@pytest.fixture
+async def other_server() -> AsyncIterator[FakeRoRServer]:
+    """A second fake RoR server that accepts connections"""
+    server = FakeRoRServer()
+    await server.start()
+    yield server
+    await server.stop()
 
 
 @pytest.fixture
@@ -59,8 +76,15 @@ def delays(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, bool]]:
 class Run:
     """A supervisor that runs in a task, and its state changes"""
 
-    def __init__(self, server: FakeRoRServer, tries: int = 2) -> None:
-        self.supervisor = ClientSupervisor(make_config(server, tries))
+    def __init__(
+        self,
+        server: FakeRoRServer,
+        tries: int = 2,
+        client_id: str = 'test'
+    ) -> None:
+        self.supervisor = ClientSupervisor(
+            make_config(server, tries, client_id=client_id)
+        )
         self.client = self.supervisor.client
         self.events: list[SupervisorStateEvent] = []
         self._changed = asyncio.Event()
@@ -91,10 +115,11 @@ class Run:
 @contextlib.asynccontextmanager
 async def running(
     server: FakeRoRServer,
-    tries: int = 2
+    tries: int = 2,
+    client_id: str = 'test'
 ) -> AsyncIterator[Run]:
     """Run a supervisor, and cancel it at the end"""
-    run = Run(server, tries)
+    run = Run(server, tries, client_id)
     run.task = asyncio.create_task(run.supervisor.run())
     try:
         yield run
@@ -623,3 +648,92 @@ async def test_recorder_forgets_the_old_connection(
         ) == frame_listeners
         saved = {path.name for path in tmp_path.iterdir()} - {'played.rec'}
         assert saved == {recorder.last_recording}
+
+
+@pytest.fixture
+def client_filter(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
+    """Let `caplog` see the lines as the handlers of `configure_logging` do"""
+    client_filter = ClientFilter()
+    caplog.handler.addFilter(client_filter)
+    with caplog.at_level(logging.DEBUG, 'ror_server_bot'):
+        yield
+    caplog.handler.removeFilter(client_filter)
+
+
+def get_client_lines(caplog: pytest.LogCaptureFixture) -> dict[str, str]:
+    """Get what the bot logged, by the client that each line shows"""
+    lines: dict[str, str] = {}
+    for record in caplog.records:
+        # `caplog` also has the lines of asyncio.
+        if record.name.startswith('ror_server_bot'):
+            client = record.__dict__['client']
+            lines[client] = f'{lines.get(client, "")}{record.message}\n'
+    return lines
+
+
+async def fail(event: ChatEvent) -> None:
+    """A listener that fails after it has started as a task"""
+    await asyncio.sleep(0)
+    raise RuntimeError(event.message)
+
+
+async def use_every_logger(
+    run: Run,
+    server: FakeRoRServer,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    """Make a client log from its tasks, a timer and a listener, and then
+    reconnect"""
+    client_id = run.client.id
+    await run.wait_for(CONNECTED)
+    # This task isn't one of the client's own.
+    with log_client(client_id):
+        run.client.server.on(ChatEvent, fail)
+    player = make_player(f'player-{client_id}')
+    await server.send(Frame(MessageType.USER_INFO, player.pack(), 8))
+    assert await ask(server, 8, b'>ping') == b'pong'
+
+    unreadable = Frame(MessageType.USER_INFO, b'x', 9)
+    await server.send_bytes(unreadable.pack() * 2)
+    # A timer logs this one.
+    while 'Skipped 1 more' not in get_client_lines(caplog)[client_id]:
+        await asyncio.sleep(0.01)
+
+    drop(server)
+    await run.wait_for(CONNECTED, 2)
+
+
+@pytest.mark.usefixtures('client_filter', 'delays')
+async def test_every_line_shows_its_client(
+    server: FakeRoRServer,
+    other_server: FakeRoRServer,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(unreadable_packets, 'SUMMARY_INTERVAL', 0.2)
+
+    async with (
+        asyncio.timeout(20),
+        running(server, client_id='first') as first,
+        running(other_server, client_id='second') as second,
+        asyncio.TaskGroup() as tg,
+    ):
+        tg.create_task(use_every_logger(first, server, caplog))
+        tg.create_task(use_every_logger(second, other_server, caplog))
+
+    lines = get_client_lines(caplog)
+    assert lines.keys() == {'first', 'second'}
+    for run, other in ((first, second), (second, first)):
+        text = lines[run.client.id]
+        for expected in (
+            f'player-{run.client.id}',
+            f'Connecting to {run.client.server.address}',
+            "cmd='ping'",
+            '[SEND]',
+            '[EVENT]',  # the listener that failed
+            'Reconnecting to',
+            'state=stopped',
+        ):
+            assert expected in text
+        assert f'player-{other.client.id}' not in text
+        assert other.client.server.address not in text

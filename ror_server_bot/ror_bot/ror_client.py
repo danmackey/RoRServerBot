@@ -148,6 +148,9 @@ class RoRClient:
 
         :param client_config: The configuration to use for the client.
         """
+        self.id = client_config.id
+        """The id of the client in the config."""
+
         self.server = RoRConnection(
             username=client_config.user.name,
             user_token=client_config.user.token.get_secret_value(),

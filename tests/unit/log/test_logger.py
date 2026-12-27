@@ -9,7 +9,7 @@ import pytest
 from rich.logging import RichHandler
 
 import ror_server_bot
-from ror_server_bot.log import configure_logging
+from ror_server_bot.log import configure_logging, log_client
 from ror_server_bot.log.logger import KEYWORDS, LOG_FILE_NAME
 
 
@@ -78,10 +78,44 @@ def test_line_format(
 
     line = read_log(tmp_path)
     assert re.fullmatch(
-        r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.042 \| INFO \| bot\.py:7 \| hello\n',
+        r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.042 \| INFO \| - \| bot\.py:7 \| '
+        r'hello\n',
         line
     )
     assert capsys.readouterr().out == line
+
+
+@pytest.mark.parametrize('style', ['basic', 'rich'])
+def test_client_id(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    style: str
+) -> None:
+    configure(tmp_path, console_style=style)
+    logger = logging.getLogger('ror_server_bot.test')
+    with log_client('first'):
+        with log_client('second'):
+            logger.info('inner')
+        logger.info('outer')
+    logger.info('none')
+
+    clients = ['second', 'first', '-']
+    console = capsys.readouterr().out
+    assert re.findall(r'(\S+) \| \S+ \| \w+$', read_log(tmp_path), re.M) == (
+        clients
+    )
+    if style == 'basic':
+        assert console == read_log(tmp_path)
+    else:
+        assert re.findall(r'(\S+) \| (?:inner|outer|none)', console) == clients
+
+
+def test_client_id_is_escaped(tmp_path: Path) -> None:
+    configure(tmp_path)
+    with log_client('\u0418\n1'):
+        logging.getLogger('ror_server_bot.test').info('hello')
+
+    assert r' | \u0418\n1 | ' in read_log(tmp_path)
 
 
 def test_log_file_rotates(tmp_path: Path) -> None:

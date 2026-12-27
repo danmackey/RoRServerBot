@@ -1,7 +1,10 @@
+import contextlib
 import logging
 import logging.config
 import logging.handlers
 import os
+from collections.abc import Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Literal, override
 
@@ -11,7 +14,11 @@ logger = logging.getLogger(__name__)
 
 LOG_FILE_NAME = 'ror_server_bot.log'
 
-LINE_FMT = '{asctime} | {levelname} | {filename}:{lineno} | {message}'
+LINE_FMT = (
+    '{asctime} | {levelname} | {client} | {filename}:{lineno} | {message}'
+)
+MESSAGE_FMT = '{client} | {message}'
+"""The format for the rich console, which adds the rest in its own columns."""
 MSEC_FMT = '%s.%03d'
 
 KEYWORDS = [
@@ -34,6 +41,40 @@ KEYWORDS = [
 
 LogLevel = Literal['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
 ConsoleStyle = Literal['rich', 'basic']
+
+# asyncio copies the context to each task, timer and callback, so everything
+# that a client starts keeps its id.
+_client: ContextVar[str] = ContextVar('client', default='-')
+
+
+@contextlib.contextmanager
+def log_client(client_id: str) -> Iterator[None]:
+    """Show the id of a client on the log lines of this block, and of the
+    tasks and timers that it starts.
+
+    :param client_id: The id of the client in the config.
+    """
+    # Escaped, because a console that can't encode the id would lose every
+    # line of the client.
+    token = _client.set(ascii(client_id)[1:-1])
+    try:
+        yield
+    finally:
+        _client.reset(token)
+
+
+class ClientFilter(logging.Filter):
+    """Adds the client that a line belongs to, as `client`. It's `-` for a
+    line that belongs to none.
+
+    It has to be on the handlers, because a logger doesn't filter the lines
+    of the loggers below it.
+    """
+
+    @override
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.client = _client.get()
+        return True
 
 
 class LogFileHandler(logging.handlers.RotatingFileHandler):
@@ -91,6 +132,7 @@ def _get_console_handler(
             'class': 'rich.logging.RichHandler',
             'level': level,
             'formatter': 'message',
+            'filters': ['client'],
             'omit_repeated_times': False,
             'keywords': KEYWORDS,
         }
@@ -98,6 +140,7 @@ def _get_console_handler(
         'class': 'logging.StreamHandler',
         'level': level,
         'formatter': 'line',
+        'filters': ['client'],
         'stream': 'ext://sys.stdout',
     }
 
@@ -137,6 +180,7 @@ def configure_logging(
             '()': LogFileHandler,
             'level': file_log_level,
             'formatter': 'line',
+            'filters': ['client'],
             # The name stays the same for every start, because the backup
             # count only covers files with the same name.
             'filename': log_dir / LOG_FILE_NAME,
@@ -152,8 +196,9 @@ def configure_logging(
         'version': 1,
         # The modules create their loggers before this runs.
         'disable_existing_loggers': False,
+        'filters': {'client': {'()': ClientFilter}},
         'formatters': {
-            'message': {'format': '{message}', 'style': '{'},
+            'message': {'format': MESSAGE_FMT, 'style': '{'},
             'line': {
                 '()': 'logging.Formatter',
                 'fmt': LINE_FMT,
