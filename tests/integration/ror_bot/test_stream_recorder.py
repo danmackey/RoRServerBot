@@ -70,5 +70,5 @@ async def test_system_clock_does_not_disturb_a_playback(
                     )
 
     assert sent_times == sorted(set(sent_times))
-    assert 0 <= sent_times[0]
+    assert sent_times[0] >= 0
     assert sent_times[-1] < 10_000

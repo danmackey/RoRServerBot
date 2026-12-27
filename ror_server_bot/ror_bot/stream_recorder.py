@@ -290,7 +290,7 @@ class PlaybackSession:
 
     @property
     def last_frame(self) -> ActorStreamData:
-        """The frame that was sent last."""
+        """The frame that the current one is timed against."""
         return self.recording.frames[self._last_frame_idx]
 
     async def _on_frame_step(self, event: FrameStepEvent) -> None:
@@ -423,10 +423,11 @@ class StreamRecorder:
         if key in self.recordings:
             raise StreamRecordingError('ERROR-ALREADY_RECORDING')
 
-        recording = Recording(user=user, stream=stream)
-        if filename is not None:
-            recording.filename = filename
-
+        recording = Recording(
+            user=user,
+            stream=stream,
+            filename=filename or Path()
+        )
         session = RecordingSession(self.server, recording)
         self.recordings[key] = session
         session.start()
