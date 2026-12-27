@@ -1,4 +1,5 @@
 import argparse
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -175,10 +176,21 @@ def test_start_checks_its_own_port_again_after_the_stop(
     assert _called(steps) == ['stop', 'port_is_free']
 
 
-def test_start_writes_the_config_before_it_launches(steps: Mock) -> None:
+def test_start_writes_the_config_between_the_stop_and_the_launch(
+    run_dir: Path,
+    steps: Mock
+) -> None:
+    _write_server_cfg(run_dir, 'port = 12000\n')
+
+    def stop() -> bool:
+        # Writing the config deletes the process id, which `stop` needs.
+        assert server.own_port() == 12000
+        return True
+
     def start_container(port: int) -> None:
         assert server.own_port() == port
 
+    steps.stop.side_effect = stop
     steps.start_container.side_effect = start_container
 
     server.start(_args())
@@ -186,6 +198,36 @@ def test_start_writes_the_config_before_it_launches(steps: Mock) -> None:
     assert _called(steps) == [
         'port_is_free', 'stop', 'port_is_free', 'start_container', 'say_hello',
     ]
+
+
+def test_start_without_a_port_picks_a_free_one(
+    monkeypatch: pytest.MonkeyPatch,
+    steps: Mock
+) -> None:
+    monkeypatch.setattr(server, 'pick_port', lambda: 12999)
+
+    server.start(_args(port=None))
+
+    steps.start_container.assert_called_once_with(12999)
+
+
+@pytest.mark.skipif(
+    sys.platform != 'win32',
+    reason='ROR_SERVER_EXE works only on Windows'
+)
+def test_start_launches_the_executable_instead_of_docker(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    steps: Mock
+) -> None:
+    executable = tmp_path / 'rorserver.exe'
+    executable.touch()
+    monkeypatch.setenv('ROR_SERVER_EXE', str(executable))
+
+    server.start(_args())
+
+    steps.start_executable.assert_called_once_with(str(executable.resolve()))
+    steps.start_container.assert_not_called()
 
 
 def test_start_refuses_a_bad_executable_before_it_stops_the_server(
@@ -200,6 +242,19 @@ def test_start_refuses_a_bad_executable_before_it_stops_the_server(
         server.start(_args())
 
     assert _called(steps) == []
+
+
+def test_start_stops_a_server_that_never_answers(
+    monkeypatch: pytest.MonkeyPatch,
+    steps: Mock
+) -> None:
+    monkeypatch.setattr(server, 'START_TIMEOUT_SEC', -1)
+    steps.say_hello.return_value = None
+
+    with pytest.raises(SystemExit, match='did not answer'):
+        server.start(_args())
+
+    assert _called(steps)[-2:] == ['say_hello', 'stop']
 
 
 def test_start_stops_a_server_with_another_protocol(steps: Mock) -> None:
