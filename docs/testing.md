@@ -87,4 +87,5 @@ To test the Discord bridge, use a separate Discord application and a test server
 
 - Create an application with its own token. Never point a development run at the production Discord server.
 - Turn on the **Message Content Intent** for the application. The bridge needs it to relay channel messages and to read `!command` text.
-- Test formatting and routing with a stub Discord client, and keep live checks to a short list per task.
+- Set `discord_guild_id` to the test server's id, and `discord_channel_id` of each client to a channel in it.
+- Test formatting and routing with a stub Discord client, and keep live checks to a short list per task. In `tests/unit/discord_bridge/test_bridge.py`, the `tester` fixture calls the real commands in both forms without a network, and collects the answers.

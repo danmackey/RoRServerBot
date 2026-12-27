@@ -18,7 +18,7 @@ The `audit` skill and its agents read this file. It holds what is specific to th
 - You may read the two upstream repositories with `gh api repos/RigsOfRods/<repo>/contents/<path>`, or a local clone if the baseline names one. Never write to them or to `tritonas00/RoRServerBot`.
 - Don't start the bot or a server, and don't connect to one.
 - Never open `config.yaml`, `.env`, log files or recordings. They can hold a server's address, tokens and password hashes.
-- The Discord bridge and moderation are planned for later milestones. Their absence isn't a finding.
+- The Discord bridge has only its base so far: the connection, the startup line and `help`. The relay, moderation and other Discord commands are still to come. Their absence isn't a finding.
 - Everything from the network is untrusted: the server's messages, and other players' names, chat, streams and vehicle filenames.
 
 ## Severity

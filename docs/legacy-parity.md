@@ -1,6 +1,6 @@
 # Legacy parity
 
-This table lists what the legacy bot does and where the rewrite stands, as of December 26, 2026. When a task changes a row, update the row in the same pull request.
+This table lists what the legacy bot does and where the rewrite stands, as of December 27, 2026. When a task changes a row, update the row in the same pull request.
 
 [P7-1](https://github.com/danmackey/RoRServerBot/issues/80) checks every row before the legacy scripts are deleted. By then, each row is either ported or dropped by a recorded decision.
 
@@ -22,11 +22,11 @@ This table lists what the legacy bot does and where the rewrite stands, as of De
 | XML config | Dropped on October 12, 2026 | None |
 | RoRnet 2.45 (upstream) | Ported | None |
 | Bundle stream names (upstream) | Ported | None |
-| Discord relay: chat, joins, leaves, vehicle spawns, errors, and network quality | Missing | [P6-1](https://github.com/danmackey/RoRServerBot/issues/70), [P6-2](https://github.com/danmackey/RoRServerBot/issues/71), [P6-3](https://github.com/danmackey/RoRServerBot/issues/72) |
+| Discord relay: chat, joins, leaves, vehicle spawns, errors, and network quality | Missing. The bot connects to Discord and posts a line in each channel when it starts | [P6-2](https://github.com/danmackey/RoRServerBot/issues/71), [P6-3](https://github.com/danmackey/RoRServerBot/issues/72) |
 | `!msg`, `!rawmsg`, `!say`, `!warn`, `!kick`, `!ban`, `!bans`, `!unban` | Missing | [P6-4](https://github.com/danmackey/RoRServerBot/issues/73) |
 | `!list`, `!playerlist`, `!info`, `!stats`, `!fps` | Missing | [P6-5](https://github.com/danmackey/RoRServerBot/issues/74) |
 | `!connect`, `!disconnect`, `!serverlist`, `!shutdown` | Missing | [P6-6](https://github.com/danmackey/RoRServerBot/issues/75) |
-| `!help` | Missing | [P6-1](https://github.com/danmackey/RoRServerBot/issues/70) |
+| `!help` | Ported. It lists the commands that the rewrite has so far | None |
 | `!api` | Missing | [P6-9](https://github.com/danmackey/RoRServerBot/issues/78) |
 | Vehicle bans with automatic kicks: `!banvehicle`, `!unbanvehicle`, `!vehiclebans` | Missing | [P6-7](https://github.com/danmackey/RoRServerBot/issues/76) |
 | Relay of `game.message(...)` from server scripts | Missing | [P6-8](https://github.com/danmackey/RoRServerBot/issues/77) |

@@ -56,7 +56,6 @@ def write_config(
             'enabled': True,
             'server': {'host': '127.0.0.1'} | (server or {}),
             'user': user or {},
-            'discord_channel_id': 0,
         }],
         **fields,
     }))
@@ -135,7 +134,8 @@ def test_secret_priority(
         tmp_path,
         server={'password': in_config},
         user={'token': in_config},
-        discord_client_token=in_config
+        discord_client_token=in_config,
+        discord_guild_id=1
     )
     names = (
         'ROR_BOT_CLIENT_MY_SERVER_PASSWORD',
@@ -185,7 +185,6 @@ def test_each_client_gets_its_own_secrets(
         'enabled': True,
         'server': {'host': '127.0.0.1'},
         'user': {},
-        'discord_channel_id': 0,
     }
     path = write_config(tmp_path, ror_clients=[
         client | {'id': id} for id in ('one', 'one-more', 'other')
@@ -359,7 +358,6 @@ def test_config_is_read_as_utf_8(tmp_path: Path, suffix: str) -> None:
             'enabled': True,
             'server': {'host': '127.0.0.1'},
             'user': {},
-            'discord_channel_id': 0,
             'command_prefix': '§',
         }],
     }
@@ -380,3 +378,29 @@ def test_unsupported_suffix_names_the_supported_ones() -> None:
         match=r"'\.xml'.*\.yaml, \.yml or \.json"
     ):
         parse_file(Path('config.xml'))
+
+
+@pytest.mark.parametrize('in_environment', [False, True])
+def test_discord_token_needs_a_guild(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    in_environment: bool
+) -> None:
+    fields: dict[str, Any] = {}
+    if in_environment:
+        monkeypatch.setenv('ROR_BOT_DISCORD_CLIENT_TOKEN', 'SECRET')
+    else:
+        fields = {'discord_client_token': 'SECRET'}
+
+    with pytest.raises(ValueError, match='discord_guild_id: Set') as info:
+        parse_file(write_config(tmp_path, **fields))
+    assert 'SECRET' not in str(info.value)
+
+    config = parse_file(write_config(tmp_path, discord_guild_id=1, **fields))
+    assert config.discord_guild_id == 1
+
+
+def test_discord_guild_without_a_token(tmp_path: Path) -> None:
+    config = parse_file(write_config(tmp_path, discord_guild_id=1))
+    assert not config.discord_client_token.get_secret_value()

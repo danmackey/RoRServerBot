@@ -19,7 +19,6 @@ def make_config(**fields: object) -> RoRClientConfig:
         enabled=True,
         server=ServerConfig(host='127.0.0.1'),
         user=UserConfig(),
-        discord_channel_id=0,
         **fields,  # type: ignore[arg-type]
     )
 
@@ -163,7 +162,6 @@ def test_validation_error_hides_other_values() -> None:
             'enabled': True,
             'server': {'host': 'user:SECRET@example.com', 'port': 'SECRET'},
             'user': {},
-            'discord_channel_id': 0,
             'announcements': {'color': 'SECRET'},
         }],
     }
@@ -254,7 +252,6 @@ def test_printed_config_shows_no_secret() -> None:
             'enabled': True,
             'server': {'host': 'example.com', 'password': 'SECRET-2'},
             'user': {'token': 'SECRET-3'},
-            'discord_channel_id': 0,
         }],
     })
     client = config.ror_clients[0]
@@ -349,3 +346,28 @@ def test_truck_blacklist_must_be_a_json_file() -> None:
 def test_log_rotation_cannot_be_turned_off(field: str) -> None:
     with pytest.raises(ValidationError, match=field):
         Config.model_validate({'ror_clients': [make_config()], field: 0})
+
+
+def _make_client(client_id: str, *, enabled: bool = True) -> dict[str, object]:
+    return {
+        'id': client_id,
+        'enabled': enabled,
+        'server': {'host': 'example.com'},
+        'user': {},
+        'discord_channel_id': 200,
+    }
+
+
+def test_shared_discord_channel_is_refused() -> None:
+    clients = [_make_client('first'), _make_client('second')]
+    with pytest.raises(
+        ValidationError,
+        match="'first' and 'second' have the same discord_channel_id"
+    ):
+        Config.model_validate({'ror_clients': clients})
+
+
+def test_disabled_client_can_share_a_discord_channel() -> None:
+    clients = [_make_client('first', enabled=False), _make_client('second')]
+    config = Config.model_validate({'ror_clients': clients})
+    assert len(config.ror_clients) == 2

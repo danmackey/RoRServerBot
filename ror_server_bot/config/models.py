@@ -180,8 +180,7 @@ class RoRClientConfig(ConfigModel):
     """The user to connect as."""
 
     discord_channel_id: int | None = None
-    """The discord channel to use to communicate to and from the server. Not
-    used yet."""
+    """The id of the Discord channel that is linked to the server."""
 
     command_prefix: str = '-'
     """The text that a chat line has to start with to be a command. It can't
@@ -266,7 +265,12 @@ class Config(ConfigModel):
     """The number of old log files to keep."""
 
     discord_client_token: Secret = SecretStr('')
-    """The token to use for the discord client."""
+    """The token of the Discord bot. Without one, the bot runs without
+    Discord."""
+
+    discord_guild_id: int | None = None
+    """The id of the Discord server, which has the channels of all clients.
+    `parse_file` requires it if there is a token."""
 
     ror_clients: list[RoRClientConfig] = Field(min_length=1)
 
@@ -295,6 +299,26 @@ class Config(ConfigModel):
                     f'with {prefix}'
                 )
             ids[prefix] = client.id
+        return v
+
+    @field_validator('ror_clients', mode='after')
+    @classmethod
+    def _check_discord_channels(
+        cls,
+        v: list[RoRClientConfig]
+    ) -> list[RoRClientConfig]:
+        # Discord commands find the game server by the channel.
+        ids: dict[int, str] = {}
+        for client in v:
+            channel_id = client.discord_channel_id
+            if not client.enabled or channel_id is None:
+                continue
+            if channel_id in ids:
+                raise ValueError(
+                    f'The clients {ids[channel_id]!r} and {client.id!r} have '
+                    'the same discord_channel_id'
+                )
+            ids[channel_id] = client.id
         return v
 
     @field_validator('ror_clients', mode='after')

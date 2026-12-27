@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from ror_server_bot.log import configure_logging
 
 from .config import parse_file
+from .discord_bridge import DiscordBridge
 from .event_loop import BotEventLoop
 from .ror_bot import ClientSupervisor
 
@@ -66,10 +67,14 @@ def _print_problems(config_path: Path, problems: Iterable[str]) -> None:
     )
 
 
-async def _run(supervisors: Iterable[ClientSupervisor]) -> None:
+async def _run(
+    supervisors: Iterable[ClientSupervisor],
+    bridge: DiscordBridge | None
+) -> None:
     """Run every client until it stops by itself, or a signal asks for it.
 
     :param supervisors: The supervisors of the clients.
+    :param bridge: The Discord bridge, or None to run without Discord.
     """
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
@@ -86,9 +91,18 @@ async def _run(supervisors: Iterable[ClientSupervisor]) -> None:
             lambda *_: loop.call_soon_threadsafe(task.cancel)
         )
 
-    async with asyncio.TaskGroup() as tg:
-        for supervisor in supervisors:
-            tg.create_task(supervisor.run())
+    # The bridge has the outer group, so it outlasts the clients.
+    async with asyncio.TaskGroup() as bridge_group:
+        bridge_task = None
+        if bridge is not None:
+            bridge_task = bridge_group.create_task(bridge.run())
+
+        async with asyncio.TaskGroup() as client_group:
+            for supervisor in supervisors:
+                client_group.create_task(supervisor.run())
+
+        if bridge_task is not None:
+            bridge_task.cancel()
 
 
 def main() -> int:
@@ -126,17 +140,33 @@ def main() -> int:
         return 2
 
     supervisors = []
+    supervisors_by_channel: dict[int, ClientSupervisor] = {}
     for client_config in config.ror_clients:
         if client_config.enabled:
-            supervisors.append(ClientSupervisor(
+            supervisor = ClientSupervisor(
                 client_config,
                 config.recordings_folder
-            ))
+            )
+            supervisors.append(supervisor)
+            if client_config.discord_channel_id is not None:
+                channel_id = client_config.discord_channel_id
+                supervisors_by_channel[channel_id] = supervisor
         else:
             logger.info('Skipping %r, which is disabled', client_config.id)
 
+    bridge = None
+    token = config.discord_client_token.get_secret_value()
+    if token and config.discord_guild_id is not None:
+        bridge = DiscordBridge(
+            token,
+            config.discord_guild_id,
+            supervisors_by_channel
+        )
+    else:
+        logger.info('Running without Discord, because there is no token')
+
     try:
-        asyncio.run(_run(supervisors), loop_factory=BotEventLoop)
+        asyncio.run(_run(supervisors, bridge), loop_factory=BotEventLoop)
     except (KeyboardInterrupt, asyncio.CancelledError):
         return 0
     # Every supervisor gave up or was rejected.
