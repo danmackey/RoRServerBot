@@ -1,15 +1,93 @@
+import argparse
 import asyncio
 import signal
 import sys
+from collections.abc import Iterable
 from pathlib import Path
+
+from pydantic import ValidationError
 
 from ror_server_bot.logging import configure_logging
 
 from .config import parse_file
 from .ror_bot import ClientSupervisor
 
-if __name__ == '__main__':
-    config = parse_file(Path('config.yaml'))
+
+def _parse_args() -> argparse.Namespace:
+    """Parse the command line. Exits with code 2 if it isn't valid."""
+    parser = argparse.ArgumentParser(
+        prog='ror-server-bot',
+        description='Connect to the Rigs of Rods servers in a config file.',
+    )
+    parser.add_argument(
+        '--config',
+        type=Path,
+        default=Path('config.yaml'),
+        metavar='PATH',
+        help='the config file (default: %(default)s in the current directory)',
+    )
+    return parser.parse_args()
+
+
+def _get_problems(error: Exception) -> list[str]:
+    """Describe an error from loading the config, without secrets.
+
+    :param error: The error that `parse_file` raised.
+    :return: Each problem with the config, after the name of its field.
+    """
+    if not isinstance(error, ValidationError):
+        return [str(error)]
+
+    problems = []
+    for problem in error.errors(include_input=False, include_url=False):
+        field = '.'.join(str(part) for part in problem['loc'])
+        message = problem['msg'].removeprefix('Value error, ')
+        problems.append(f'{field}: {message}' if field else message)
+    return problems
+
+
+async def _run(supervisors: Iterable[ClientSupervisor]) -> None:
+    """Run every client until it stops by itself, or a signal asks for it.
+
+    :param supervisors: The supervisors of the clients.
+    """
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    assert task is not None
+
+    # asyncio.run handles only Control+C. The loop's own signal handlers
+    # don't exist on Windows.
+    stop_signals = [signal.SIGTERM]
+    if sys.platform == 'win32':
+        stop_signals.append(signal.SIGBREAK)
+    for stop_signal in stop_signals:
+        signal.signal(
+            stop_signal,
+            lambda *_: loop.call_soon_threadsafe(task.cancel)
+        )
+
+    async with asyncio.TaskGroup() as tg:
+        for supervisor in supervisors:
+            tg.create_task(supervisor.run())
+
+
+def main() -> int:
+    """Run the bot.
+
+    :return: The exit code: 0 after a request to stop, 1 if every client
+    stopped by itself, and 2 if the config can't be loaded.
+    """
+    config_path: Path = _parse_args().config
+    try:
+        config = parse_file(config_path)
+    except (OSError, ValueError) as e:
+        print(
+            f'Could not load {config_path}:',
+            *_get_problems(e),
+            sep='\n  ',
+            file=sys.stderr
+        )
+        return 2
 
     configure_logging(
         console_log_level=config.console_log_level,
@@ -22,30 +100,13 @@ if __name__ == '__main__':
     config.recordings_folder.mkdir(parents=True, exist_ok=True)
 
     supervisors = [ClientSupervisor(cfg) for cfg in config.ror_clients]
-
-    async def main() -> None:
-        loop = asyncio.get_running_loop()
-        task = asyncio.current_task()
-        assert task is not None
-
-        # asyncio.run handles only Control+C. The loop's own signal handlers
-        # don't exist on Windows.
-        stop_signals = [signal.SIGTERM]
-        if sys.platform == 'win32':
-            stop_signals.append(signal.SIGBREAK)
-        for stop_signal in stop_signals:
-            signal.signal(
-                stop_signal,
-                lambda *_: loop.call_soon_threadsafe(task.cancel)
-            )
-
-        async with asyncio.TaskGroup() as tg:
-            for supervisor in supervisors:
-                tg.create_task(supervisor.run())
-
     try:
-        asyncio.run(main())
+        asyncio.run(_run(supervisors))
     except (KeyboardInterrupt, asyncio.CancelledError):
-        sys.exit(0)
+        return 0
     # Every supervisor gave up or was rejected.
-    sys.exit(1)
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

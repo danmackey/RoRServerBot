@@ -4,9 +4,9 @@ version: "3"
 
 tasks:
   run:
-    desc: Run the bot.
+    desc: Run the bot. Arguments after `--` go to the bot.
     # Ctrl+C out of the bot would otherwise be reported as a task failure.
-    cmd: uv run python -m ror_server_bot
+    cmd: uv run ror-server-bot {{.CLI_ARGS}}
     ignore_error: true
 
   shell:
