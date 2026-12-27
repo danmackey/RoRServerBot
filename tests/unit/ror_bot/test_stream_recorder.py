@@ -378,6 +378,23 @@ async def test_missing_recording(recordings: Path, connection: Mock) -> None:
         await recorder.play_recording('missing.rec')
 
 
+async def test_plays_every_recording_that_is_listed(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    for name in 'TRUCK.REC', 'plain.rec', '.rec':
+        save_recording(recordings / name)
+    recorder = StreamRecorder(connection, recordings)
+
+    # Only Windows ignores the case of the extension.
+    listed = {path.name for path in recorder.available_recordings}
+    assert listed - {'TRUCK.REC'} == {'plain.rec', '.rec'}
+    assert ('TRUCK.REC' in listed) is (os.name == 'nt')
+    for name in listed:
+        playback = await recorder.play_recording(name)
+        assert playback.recording.filename == Path(name)
+
+
 async def test_plays_latest_recording_after_restart(
     recordings: Path,
     connection: Mock
@@ -1278,24 +1295,32 @@ async def test_refuses_to_record_to_name(
     assert not emitter.listeners('stream_data')
 
 
-async def test_does_not_overwrite_file_that_appears_while_recording(
+@pytest.mark.parametrize('is_file', [True, False])
+async def test_falls_back_to_default_filename(
     recordings: Path,
     connection: Mock,
-    emitter: AsyncIOEventEmitter
+    emitter: AsyncIOEventEmitter,
+    is_file: bool
 ) -> None:
     recorder = StreamRecorder(connection, recordings)
     start_recordings(recorder, (UID, SID))
     recorder.end_session()
     recorder.start_recording(UID, SID, 'lap')
     emit_frame(connection, emitter, UID, SID)
-    (recordings / 'lap.rec').write_text('other')
+    if is_file:
+        (recordings / 'lap.rec').write_text('other')
+    else:
+        # No file can have this name, as with a path that is too long.
+        session = recorder.recordings[UID, SID]
+        session.recording.filename = Path('missing', 'lap.rec')
 
     name = recorder.stop_recording(UID, SID)
 
     assert name.startswith('0001-10-')
     assert recorder.last_recording == name
     assert Recording.load(recordings, name).frames == [FRAME]
-    assert (recordings / 'lap.rec').read_text() == 'other'
+    if is_file:
+        assert (recordings / 'lap.rec').read_text() == 'other'
 
 
 async def test_splits_announcement_with_long_filename(

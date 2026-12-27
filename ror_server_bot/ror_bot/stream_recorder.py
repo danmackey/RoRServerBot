@@ -45,6 +45,10 @@ this is at least 30 minutes."""
 
 RECORDING_EXTENSION = '.rec'
 
+RECORDING_PATTERN = f'*{RECORDING_EXTENSION}'
+"""Matches the filename of a recording. Case only matters where it does for
+the file system."""
+
 MAX_FILENAME_BYTES = 255
 """The longest filename that Linux file systems allow, in UTF-8."""
 
@@ -129,7 +133,7 @@ def resolve_recording(folder: Path, filename: str) -> Path:
     ):
         raise InvalidFilenameError()
 
-    if not filename.endswith(RECORDING_EXTENSION):
+    if not Path(filename).match(RECORDING_PATTERN):
         filename += RECORDING_EXTENSION
     if len(filename.encode()) > MAX_FILENAME_BYTES:
         raise InvalidFilenameError()
@@ -551,7 +555,7 @@ class StreamRecorder:
 
         try:
             last_recording = max(
-                folder.glob(f'*{RECORDING_EXTENSION}'),
+                folder.glob(RECORDING_PATTERN),
                 key=lambda f: f.stat().st_mtime
             ).name
         except ValueError:
@@ -570,7 +574,7 @@ class StreamRecorder:
     @property
     def available_recordings(self) -> list[Path]:
         """Get a list of all available recordings."""
-        return list(self._folder.glob(f'*{RECORDING_EXTENSION}'))
+        return list(self._folder.glob(RECORDING_PATTERN))
 
     def start_recording(
         self,
@@ -670,16 +674,21 @@ class StreamRecorder:
         return [sessions[sid]]
 
     def _save(self, recording: Recording) -> str:
-        """Save a recording. If its filename was taken in the meantime, such
-        as by the client of another server, it gets the default one.
+        """Save a recording. If that fails, it's tried again with the default
+        filename: another client can have taken the first one, or it can make
+        the path too long for Windows.
 
         :param recording: The recording to save.
         :return: The filename.
         """
         try:
             recording.save(self._folder)
-        except FilenameTakenError:
-            logger.warning('[REC] %s already exists', recording.filename)
+        except (FilenameTakenError, OSError) as exc:
+            logger.warning(
+                '[REC] Could not save as %s: %r',
+                recording.filename,
+                exc
+            )
             recording.reset_filename()
             recording.save(self._folder)
 
