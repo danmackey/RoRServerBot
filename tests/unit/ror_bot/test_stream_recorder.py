@@ -3,6 +3,8 @@ import json
 import logging
 import os
 import struct
+import subprocess
+import sys
 import traceback
 from pathlib import Path
 from unittest.mock import AsyncMock, call, Mock
@@ -11,7 +13,7 @@ import pytest
 from pyee.asyncio import AsyncIOEventEmitter
 
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
-from ror_server_bot.ror_bot import RoRClient, stream_recorder
+from ror_server_bot.ror_bot import RoRClient
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
     AuthStatus,
@@ -155,11 +157,10 @@ REJECTED_NAMES = [
 
 
 @pytest.fixture
-def recordings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def recordings(tmp_path: Path) -> Path:
     """An empty recordings folder"""
     folder = tmp_path / 'recordings'
     folder.mkdir()
-    monkeypatch.setattr(stream_recorder, 'RECORDINGS_PATH', folder)
     return folder
 
 
@@ -211,8 +212,8 @@ def save_recording(path: Path) -> None:
             section_config='',
         ),
         frames=[FRAME],
-        filename=path,
-    ).save()
+        filename=Path(path.name),
+    ).save(path.parent)
 
 
 def save_old_recording(path: Path) -> None:
@@ -244,12 +245,36 @@ def plant_recordings(folder: Path) -> None:
                 save_recording(folder / name)
 
 
-async def assert_rejected(name: str, connection: Mock) -> None:
+def test_import_writes_nothing() -> None:
+    code = """
+import sys
+
+def check(event, args):
+    if event == 'os.mkdir' or event == 'open' and args[2] & WRITE_FLAGS:
+        raise AssertionError((event, *args))
+
+import os
+WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT
+sys.addaudithook(check)
+import ror_server_bot.ror_bot.stream_recorder
+"""
+    # With `-B`, Python doesn't write bytecode.
+    subprocess.run(  # noqa: S603
+        [sys.executable, '-B', '-c', code],
+        check=True
+    )
+
+
+async def assert_rejected(
+    recordings: Path,
+    name: str,
+    connection: Mock
+) -> None:
     """Check that neither way to load a recording accepts the name"""
     with pytest.raises(StreamRecordingError, match='INVALID_FILENAME'):
-        Recording.load(name)
+        Recording.load(recordings, name)
 
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     with pytest.raises(StreamRecordingError):
         await recorder.play_recording(name)
 
@@ -269,7 +294,7 @@ async def test_plays_plain_name(
 ) -> None:
     save_recording(recordings / name)
 
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     await recorder.play_recording(name)
 
     [playback] = recorder.playlist
@@ -285,7 +310,7 @@ async def test_rejects_name(
 ) -> None:
     plant_recordings(recordings)
 
-    await assert_rejected(name, connection)
+    await assert_rejected(recordings, name, connection)
 
 
 async def test_rejects_absolute_path(
@@ -294,8 +319,8 @@ async def test_rejects_absolute_path(
 ) -> None:
     plant_recordings(recordings)
 
-    await assert_rejected(str(recordings.parent / 'x.rec'), connection)
-    await assert_rejected(str(recordings / 'plain.rec'), connection)
+    for path in recordings.parent / 'x.rec', recordings / 'plain.rec':
+        await assert_rejected(recordings, str(path), connection)
 
 
 async def test_rejects_symlink_out_of_folder(
@@ -310,12 +335,13 @@ async def test_rejects_symlink_out_of_folder(
             raise
         pytest.skip('Windows needs a privilege to create symlinks')
 
-    await assert_rejected('link.rec', connection)
+    await assert_rejected(recordings, 'link.rec', connection)
 
 
 async def test_missing_recording(recordings: Path, connection: Mock) -> None:
+    recorder = StreamRecorder(connection, recordings)
     with pytest.raises(StreamRecordingError, match='NO_RECORDING_FOUND'):
-        await StreamRecorder(connection).play_recording('missing.rec')
+        await recorder.play_recording('missing.rec')
 
 
 async def test_plays_latest_recording_after_restart(
@@ -326,7 +352,7 @@ async def test_plays_latest_recording_after_restart(
         save_recording(recordings / name)
         os.utime(recordings / name, (modified, modified))
 
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     await recorder.play_recording(None)
 
     assert recorder.last_recording == 'new.rec'
@@ -338,11 +364,11 @@ async def test_plays_recording_that_just_stopped(
     connection: Mock
 ) -> None:
     save_recording(recordings / 'source.rec')
-    source = Recording.load('source.rec')
+    source = Recording.load(recordings, 'source.rec')
     connection.users[UID].get_stream.return_value = Stream(source.stream)
 
     new_frame = make_actor_data(1)
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     recorder.start_recording(source.user, SID)
     recorder.recordings[UID, SID].recording.frames.append(new_frame)
     name = recorder.stop_recording(UID, SID)
@@ -358,17 +384,17 @@ def test_saved_file_has_no_secrets(
     connection: Mock
 ) -> None:
     save_old_recording(recordings / 'old.rec')
-    source = Recording.load('old.rec')
+    source = Recording.load(recordings, 'old.rec')
     connection.users[UID].get_stream.return_value = Stream(source.stream)
 
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     recorder.start_recording(source.user, SID)
     recorder.recordings[UID, SID].recording.frames.append(FRAME)
     name = recorder.stop_recording(UID, SID)
 
     # An old recording that is saved again
     source.filename = Path('again.rec')
-    source.save()
+    source.save(recordings)
 
     for saved in name, 'again.rec':
         contents = (recordings / saved).read_text()
@@ -378,7 +404,7 @@ def test_saved_file_has_no_secrets(
     assert source.user.user_token == TOKEN
     assert source.user.server_password == PASSWORD
 
-    loaded = Recording.load(name)
+    loaded = Recording.load(recordings, name)
     assert loaded.stream == source.stream
     assert loaded.frames == [FRAME]
 
@@ -388,7 +414,7 @@ async def test_plays_old_recording(recordings: Path, connection: Mock) -> None:
     save_old_recording(path)
     contents = path.read_bytes()
 
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     await recorder.play_recording('old.rec')
 
     assert recorder.playlist[0].recording.frames == [FRAME]
@@ -401,7 +427,7 @@ def test_loads_previous_format_version(
 ) -> None:
     (recordings / 'old.rec').write_text(json.dumps(RECORDING_0_1_0))
 
-    recording = Recording.load('old.rec')
+    recording = Recording.load(recordings, 'old.rec')
     assert recording.format_version == '0.1.0'
     assert recording.user.username == 'user'
     assert recording.stream.name == 'truck.truck'
@@ -426,7 +452,7 @@ def test_rejects_other_format_version(
     path.write_text(json.dumps(data | {'version': version}))
 
     with pytest.raises(StreamRecordingError, match='VERSION_MISMATCH'):
-        Recording.load('other.rec')
+        Recording.load(recordings, 'other.rec')
 
 
 @pytest.mark.parametrize('version', ['0.1.0', '0.2.0'])
@@ -441,7 +467,7 @@ async def test_drops_stream_state_of_older_file(
     data['recording']['frames'] = [frame.pack().hex()]
     path.write_text(json.dumps(data))
 
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     await recorder.play_recording('old.rec')
     [playback] = recorder.playlist
     recording = playback.recording
@@ -449,7 +475,7 @@ async def test_drops_stream_state_of_older_file(
     await playback._on_frame_step(FrameStepEvent(0.1))
     connection.send_actor_stream_data.assert_awaited_once_with(SID, frame)
 
-    recording.save()
+    recording.save(recordings)
     stream = json.loads(path.read_bytes())['recording']['stream']
     assert stream == recording.stream.model_dump(mode='json')
     assert not {'actor_type', 'position', 'rotation'} & stream.keys()
@@ -465,9 +491,9 @@ def test_ignores_stored_filename(recordings: Path) -> None:
         data['recording']['filename'] = stored
         path.write_text(json.dumps(data))
 
-        recording = Recording.load('source.rec')
+        recording = Recording.load(recordings, 'source.rec')
         assert recording.filename == Path('source.rec')
-        recording.save()
+        recording.save(recordings)
 
         assert not outside.exists()
         saved = json.loads(path.read_bytes())['recording']
@@ -484,8 +510,9 @@ async def test_rejects_unreadable_frame(
     data['recording']['frames'].append(b'frame'.hex())
     path.write_text(json.dumps(data))
 
+    recorder = StreamRecorder(connection, recordings)
     with pytest.raises(StreamRecordingError):
-        await StreamRecorder(connection).play_recording('source.rec')
+        await recorder.play_recording('source.rec')
 
     connection.register_stream.assert_not_called()
 
@@ -493,10 +520,10 @@ async def test_rejects_unreadable_frame(
 def test_records_only_actors(recordings: Path, connection: Mock) -> None:
     connection.users[UID].get_stream.return_value = Stream(CHAT_REGISTER)
     save_recording(recordings / 'source.rec')
-    user = Recording.load('source.rec').user
+    user = Recording.load(recordings, 'source.rec').user
 
     with pytest.raises(StreamRecordingError, match='only record actor'):
-        StreamRecorder(connection).start_recording(user, SID)
+        StreamRecorder(connection, recordings).start_recording(user, SID)
 
 
 def test_stops_recording_of_current_stream(
@@ -504,7 +531,7 @@ def test_stops_recording_of_current_stream(
     connection: Mock
 ) -> None:
     save_recording(recordings / 'source.rec')
-    source = Recording.load('source.rec')
+    source = Recording.load(recordings, 'source.rec')
     passenger_uid = UID + 1
     connection.users = UserRegistry()
     connection.users.add(source.user)
@@ -514,7 +541,7 @@ def test_stops_recording_of_current_stream(
     connection.users[UID].add_stream(source.stream)
     connection.users[passenger_uid].set_current_stream(UID, SID)
 
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     recorder.start_recording(source.user, SID)
     recorder.recordings[UID, SID].recording.frames.append(FRAME)
     recorder.stop_recording(passenger_uid)
@@ -548,7 +575,7 @@ def test_load_error_hides_secrets(
     )
 
     with pytest.raises((StreamRecordingError, ValueError)) as error:
-        Recording.load('old.rec')
+        Recording.load(recordings, 'old.rec')
 
     text = ''.join(traceback.format_exception(error.value))
     text += repr(error.value)
@@ -577,18 +604,18 @@ async def test_play_command(
         user=UserConfig(),
         discord_channel_id=0,
         command_prefix='>',
-    ))
+    ), recordings)
     connection.users[UID].auth_status = AuthStatus.MOD
     client.server = connection
-    client.stream_recorder = StreamRecorder(connection)
+    client.stream_recorder = StreamRecorder(connection, recordings)
 
     await client._on_chat(ChatEvent(UID, f'>playback play {name}'))
 
     assert bool(client.stream_recorder.playlist) is plays
 
 
-@pytest.mark.usefixtures('recordings')
 async def test_recording_listens_to_events(
+    recordings: Path,
     caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG, 'ror_server_bot')
@@ -599,8 +626,8 @@ async def test_recording_listens_to_events(
         host='127.0.0.1',
         port=12000,
     )
-    save_recording(Path('source.rec'))
-    recording = Recording.load('source.rec')
+    save_recording(recordings / 'source.rec')
+    recording = Recording.load(recordings, 'source.rec')
     stream = Stream(recording.stream)
     other_stream = Stream(
         recording.stream.model_copy(update={'origin_stream_id': SID + 1})
@@ -630,12 +657,12 @@ async def test_recording_listens_to_events(
     assert 'frames=[' not in caplog.text
 
 
-@pytest.mark.usefixtures('recordings')
 async def test_playback_listens_to_frame_steps(
+    recordings: Path,
     connection: Mock
 ) -> None:
-    save_recording(Path('source.rec'))
-    recording = Recording.load('source.rec')
+    save_recording(recordings / 'source.rec')
+    recording = Recording.load(recordings, 'source.rec')
     playback = PlaybackSession(connection, recording)
 
     await playback.play()
@@ -658,7 +685,7 @@ async def test_controls_one_playback_by_its_stream(
 ) -> None:
     save_recording(recordings / 'source.rec')
     connection.register_stream.side_effect = [SID, SID + 1]
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     await recorder.play_recording('source.rec')
     await recorder.play_recording('source.rec')
     first, second = recorder.playlist
@@ -674,12 +701,12 @@ async def test_controls_one_playback_by_its_stream(
     assert recorder.playlist == [first]
 
 
-@pytest.mark.usefixtures('recordings')
 async def test_playback_sends_frames_when_they_are_due(
+    recordings: Path,
     connection: Mock
 ) -> None:
-    save_recording(Path('source.rec'))
-    recording = Recording.load('source.rec')
+    save_recording(recordings / 'source.rec')
+    recording = Recording.load(recordings, 'source.rec')
     playback = PlaybackSession(connection, recording)
     frames = [make_actor_data(0), make_actor_data(100)]
     recording.frames[:] = frames
@@ -695,10 +722,12 @@ async def test_playback_sends_frames_when_they_are_due(
         ]
 
 
-@pytest.mark.usefixtures('recordings')
-async def test_playback_waits_for_pending_send(connection: Mock) -> None:
-    save_recording(Path('source.rec'))
-    recording = Recording.load('source.rec')
+async def test_playback_waits_for_pending_send(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    recording = Recording.load(recordings, 'source.rec')
     playback = PlaybackSession(connection, recording)
     frames = [make_actor_data(time) for time in (0, 100, 200)]
     recording.frames[:] = frames
@@ -730,10 +759,12 @@ async def test_playback_waits_for_pending_send(connection: Mock) -> None:
         ]
 
 
-@pytest.mark.usefixtures('recordings')
-async def test_playback_goes_on_after_failed_send(connection: Mock) -> None:
-    save_recording(Path('source.rec'))
-    recording = Recording.load('source.rec')
+async def test_playback_goes_on_after_failed_send(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    recording = Recording.load(recordings, 'source.rec')
     playback = PlaybackSession(connection, recording)
     frames = [make_actor_data(time) for time in (0, 100)]
     recording.frames[:] = frames
@@ -749,13 +780,13 @@ async def test_playback_goes_on_after_failed_send(connection: Mock) -> None:
     ]
 
 
-@pytest.mark.usefixtures('recordings')
 async def test_playback_does_not_validate_frames(
+    recordings: Path,
     connection: Mock,
     monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    save_recording(Path('source.rec'))
-    recording = Recording.load('source.rec')
+    save_recording(recordings / 'source.rec')
+    recording = Recording.load(recordings, 'source.rec')
     recording.frames[:] = [make_actor_data(time) for time in (0, 100)]
     playback = PlaybackSession(connection, recording)
     await playback.play()
@@ -774,10 +805,12 @@ async def test_playback_does_not_validate_frames(
     assert not validator.mock_calls
 
 
-@pytest.mark.usefixtures('recordings')
-async def test_playback_leaves_recording_unchanged(connection: Mock) -> None:
-    save_recording(Path('source.rec'))
-    recording = Recording.load('source.rec')
+async def test_playback_leaves_recording_unchanged(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    recording = Recording.load(recordings, 'source.rec')
     recording.frames[:] = [make_actor_data(time) for time in (0, 100, 200)]
     before = recording.model_copy(deep=True)
 
@@ -806,8 +839,8 @@ def test_pauses_every_recording_of_a_user(
     connection: Mock
 ) -> None:
     save_recording(recordings / 'source.rec')
-    source = Recording.load('source.rec')
-    recorder = StreamRecorder(connection)
+    source = Recording.load(recordings, 'source.rec')
+    recorder = StreamRecorder(connection, recordings)
     other_uid = UID + 1
     connection.users[other_uid] = Mock(spec=User)
     keys = [(UID, SID), (UID, SID + 1), (other_uid, SID)]
@@ -842,10 +875,10 @@ async def test_failed_save_does_not_stop_the_end_of_a_session(
     caplog: pytest.LogCaptureFixture
 ) -> None:
     save_recording(recordings / 'source.rec')
-    source = Recording.load('source.rec')
+    source = Recording.load(recordings, 'source.rec')
     connection.users[UID].get_stream.return_value = Stream(source.stream)
 
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     recorder.start_recording(source.user, SID)
     recorder.recordings[UID, SID].recording.frames.append(FRAME)
     monkeypatch.setattr(Recording, 'save', Mock(side_effect=OSError('full')))
@@ -862,8 +895,8 @@ async def test_end_of_a_session_after_a_failed_stop(
     emitter: AsyncIOEventEmitter
 ) -> None:
     save_recording(recordings / 'source.rec')
-    source = Recording.load('source.rec')
-    recorder = StreamRecorder(connection)
+    source = Recording.load(recordings, 'source.rec')
+    recorder = StreamRecorder(connection, recordings)
 
     for sid in (SID, SID + 1):
         register = source.stream.model_copy(update={'origin_stream_id': sid})
@@ -876,7 +909,7 @@ async def test_end_of_a_session_after_a_failed_stop(
     recording.frames.append(FRAME)
     recorder.end_session()
 
-    assert recording.full_path.is_file()
+    assert (recordings / recording.filename).is_file()
     assert recorder.recordings == {}
     assert not emitter.listeners('stream_data')
 
@@ -887,9 +920,9 @@ async def test_stop_without_frames_leaves_nothing_behind(
     emitter: AsyncIOEventEmitter
 ) -> None:
     save_recording(recordings / 'source.rec')
-    source = Recording.load('source.rec')
+    source = Recording.load(recordings, 'source.rec')
     connection.users[UID].get_stream.return_value = Stream(source.stream)
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
 
     recorder.start_recording(source.user, SID)
     assert len(emitter.listeners('stream_data')) == 1
@@ -914,9 +947,9 @@ async def test_refuses_second_recording_of_a_stream(
     emitter: AsyncIOEventEmitter
 ) -> None:
     save_recording(recordings / 'source.rec')
-    source = Recording.load('source.rec')
+    source = Recording.load(recordings, 'source.rec')
     connection.users[UID].get_stream.return_value = Stream(source.stream)
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
 
     recorder.start_recording(source.user, SID)
     session = recorder.recordings[UID, SID]
@@ -936,7 +969,7 @@ async def test_stops_every_playback(
     save_recording(recordings / 'source.rec')
     sids = [SID, SID + 1, SID + 2]
     connection.register_stream.side_effect = sids
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     for _ in sids:
         await recorder.play_recording('source.rec')
     playbacks = recorder.playlist.copy()
@@ -962,7 +995,7 @@ async def test_stops_each_playback_once(
 ) -> None:
     save_recording(recordings / 'source.rec')
     connection.register_stream.side_effect = [SID, SID + 1]
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     for _ in range(2):
         await recorder.play_recording('source.rec')
 
@@ -993,7 +1026,7 @@ async def test_failed_unregister_leaves_no_listener(
 ) -> None:
     save_recording(recordings / 'source.rec')
     connection.unregister_stream.side_effect = ConnectionError
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     await recorder.play_recording('source.rec')
 
     with pytest.raises(ConnectionError):
@@ -1009,7 +1042,7 @@ async def test_end_of_a_session_stops_playbacks(
     emitter: AsyncIOEventEmitter
 ) -> None:
     save_recording(recordings / 'source.rec')
-    recorder = StreamRecorder(connection)
+    recorder = StreamRecorder(connection, recordings)
     await recorder.play_recording('source.rec')
     [playback] = recorder.playlist
 
@@ -1021,10 +1054,12 @@ async def test_end_of_a_session_stops_playbacks(
     connection.unregister_stream.assert_not_called()
 
 
-@pytest.mark.usefixtures('recordings')
-async def test_plays_recording_with_one_frame(connection: Mock) -> None:
-    save_recording(Path('source.rec'))
-    recording = Recording.load('source.rec')
+async def test_plays_recording_with_one_frame(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    recording = Recording.load(recordings, 'source.rec')
     assert recording.frames == [FRAME]
     playback = PlaybackSession(connection, recording)
     await playback.play()

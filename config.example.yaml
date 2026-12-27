@@ -37,8 +37,7 @@
 # doesn't enforce the list.
 truck_blacklist: ror_server_bot/truck_blacklist.json
 
-# Folder for recordings. The bot creates it, but doesn't save recordings
-# there yet.
+# Folder for recordings. The bot creates it.
 recordings_folder: recordings
 
 # Folder for log files. The bot creates it.

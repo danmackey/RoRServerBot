@@ -4,7 +4,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from ror_server_bot.ror_bot import stream_recorder
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
     MessageType,
@@ -45,9 +44,8 @@ async def test_system_clock_does_not_disturb_a_playback(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(stream_recorder, 'RECORDINGS_PATH', tmp_path)
-    make_recording().save()
-    client = make_client(server)
+    make_recording().save(tmp_path)
+    client = make_client(server, tmp_path)
     now = time.time()
     sent_times: list[int] = []
 

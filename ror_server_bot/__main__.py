@@ -107,7 +107,10 @@ def main() -> int:
     supervisors = []
     for client_config in config.ror_clients:
         if client_config.enabled:
-            supervisors.append(ClientSupervisor(client_config))
+            supervisors.append(ClientSupervisor(
+                client_config,
+                config.recordings_folder
+            ))
         else:
             logger.info('Skipping %r, which is disabled', client_config.id)
 

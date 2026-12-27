@@ -1,16 +1,9 @@
 import faulthandler
 from collections.abc import Generator
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from _pytest.faulthandler import fault_handler_stderr_fd_key
-
-# `stream_recorder` creates its recordings folder when it is imported. Import
-# it here first with `mkdir` disabled, so that collection writes nothing.
-# Remove this when #61 moves the folder creation out of the import.
-with patch.object(Path, 'mkdir'):
-    import ror_server_bot.ror_bot.stream_recorder  # noqa: F401
 
 _TESTS_DIR = Path(__file__).parent
 

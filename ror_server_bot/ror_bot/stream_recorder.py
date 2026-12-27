@@ -10,7 +10,7 @@ from typing import Self
 from pathvalidate import sanitize_filename
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ror_server_bot import PROJECT_DIRECTORY, RORNET_VERSION
+from ror_server_bot import RORNET_VERSION
 
 from .commands import CommandError
 from .events import FrameStepEvent, StreamDataEvent
@@ -29,18 +29,16 @@ rotation and an actor type. Nothing needs them, so they're ignored."""
 
 logger = logging.getLogger(__name__)
 
-RECORDINGS_PATH = PROJECT_DIRECTORY / 'recordings'
-RECORDINGS_PATH.mkdir(exist_ok=True)
-
 
 class StreamRecordingError(CommandError):
     """Raised when there is an error with the stream recording."""
 
 
-def resolve_recording(filename: str) -> Path:
+def resolve_recording(folder: Path, filename: str) -> Path:
     """Find the path of a recording. The filename can come from chat, so
     only a bare name that is safe on every platform is accepted.
 
+    :param folder: The recordings folder.
     :param filename: The filename of the recording.
     :return: The path of the recording, which might not exist.
     """
@@ -53,8 +51,8 @@ def resolve_recording(filename: str) -> Path:
         raise StreamRecordingError('ERROR-INVALID_FILENAME')
 
     # The checks above accept '', '.', '..' and symlinks.
-    path = (RECORDINGS_PATH / filename).resolve()
-    if path.parent != RECORDINGS_PATH.resolve():
+    path = (folder / filename).resolve()
+    if path.parent != folder.resolve():
         raise StreamRecordingError('ERROR-INVALID_FILENAME')
 
     return path
@@ -102,18 +100,15 @@ class Recording(BaseModel):
             self.filename = Path(f'{uid:04d}-{sid:02d}-{time}.rec')
         return self
 
-    @property
-    def full_path(self) -> Path:
-        return RECORDINGS_PATH / self.filename
-
     @classmethod
-    def load(cls, filename: str) -> Self:
+    def load(cls, folder: Path, filename: str) -> Self:
         """Load a recording from a file.
 
+        :param folder: The recordings folder.
         :param filename: The filename of the recording to load.
         :return: The loaded recording.
         """
-        recording_path = resolve_recording(filename)
+        recording_path = resolve_recording(folder, filename)
 
         logger.info('[REC] Loading recording %s', filename)
 
@@ -156,9 +151,12 @@ class Recording(BaseModel):
 
         return cls(**recording)
 
-    def save(self) -> None:
+    def save(self, folder: Path) -> None:
         """Save the recording to a file, without the user's token and
-        password."""
+        password.
+
+        :param folder: The recordings folder, which has to exist.
+        """
         if not self.frames:
             raise StreamRecordingError('Nothing was recorded')
 
@@ -178,7 +176,7 @@ class Recording(BaseModel):
             'recording': recording
         }
 
-        with open(self.full_path, 'wb') as file:
+        with open(folder / self.filename, 'wb') as file:
             file.write(json.dumps(data).encode())
 
 
@@ -372,10 +370,17 @@ class PlaybackSession:
 
 
 class StreamRecorder:
-    def __init__(self, server: RoRConnection) -> None:
+    def __init__(self, server: RoRConnection, folder: Path) -> None:
+        """Create a recorder. It doesn't create the folder.
+
+        :param server: The connection to record from and play on.
+        :param folder: The folder of the recordings.
+        """
+        self._folder = folder
+
         try:
             last_recording = max(
-                RECORDINGS_PATH.glob('*.rec'),
+                folder.glob('*.rec'),
                 key=lambda f: f.stat().st_mtime
             ).name
         except ValueError:
@@ -391,7 +396,7 @@ class StreamRecorder:
     @property
     def available_recordings(self) -> list[Path]:
         """Get a list of all available recordings."""
-        return list(RECORDINGS_PATH.glob('*.rec'))
+        return list(self._folder.glob('*.rec'))
 
     def start_recording(
         self,
@@ -474,7 +479,7 @@ class StreamRecorder:
         # Saving can fail, such as when nothing was recorded.
         del self.recordings[uid, sid]
         session.stop()
-        session.recording.save()
+        session.recording.save(self._folder)
 
         self.last_recording = session.recording.filename.name
         return self.last_recording
@@ -493,7 +498,7 @@ class StreamRecorder:
                 session.stop()
                 if not recording.frames:
                     continue
-                recording.save()
+                recording.save(self._folder)
             except Exception:
                 # The bot still has to reconnect.
                 logger.exception(
@@ -520,7 +525,7 @@ class StreamRecorder:
 
         recording = None
         with contextlib.suppress(Exception):
-            recording = Recording.load(filename)
+            recording = Recording.load(self._folder, filename)
 
         if recording is None:
             raise StreamRecordingError('ERROR-NO_RECORDING_FOUND')
