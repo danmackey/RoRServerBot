@@ -118,7 +118,7 @@ class UserConfig(ConfigModel):
         if len(v.encode()) > 39:
             raise ValueError(
                 'The name must have at most 39 bytes in UTF-8, where a '
-                'character other than an ASCII one takes 2 to 4'
+                'character other than an ASCII one takes at least 2'
             )
         return v
 

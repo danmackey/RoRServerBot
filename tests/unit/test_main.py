@@ -68,7 +68,8 @@ def test_long_name_and_missing_host(
         'Could not load config.yaml:',
         (
             '  ror_clients.1.user.name: The name must have at most 39 bytes '
-            'in UTF-8, where a character other than an ASCII one takes 2 to 4'
+            'in UTF-8, where a character other than an ASCII one takes at '
+            'least 2'
         ),
         '  ror_clients.2.server.host: Field required',
     ]
