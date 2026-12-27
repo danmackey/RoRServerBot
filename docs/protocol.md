@@ -79,7 +79,7 @@ A server script can also change a client's rights later, and then send everyone 
 
 The header of a `STREAM_UNREGISTER` names the stream to remove. `RoRnet.h` declares a 4-byte payload, `StreamUnRegister`, but the game sends none and doesn't read one that it receives. The bot ignores it too.
 
-The server sends a `STREAM_UNREGISTER` to every client, its sender included. The bot ignores its own, because it removes the stream from its entry in the user registry when it unregisters it.
+The server passes a `STREAM_UNREGISTER` on to every client that has sent stream data, its sender included. The bot ignores its own, because it removes the stream from its entry in the user registry when it unregisters it.
 
 ## Private messages
 

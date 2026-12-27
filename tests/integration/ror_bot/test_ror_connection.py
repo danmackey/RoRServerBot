@@ -1971,7 +1971,7 @@ async def test_handlers_emit_events(
         Frame(MessageType.GAME_CMD, b'mine', BOT_UID),
         Frame(MessageType.STREAM_REGISTER, b'', BOT_UID, 10),
         Frame(MessageType.STREAM_DATA, b'', BOT_UID, CHARACTER_SID),
-        Frame(MessageType.STREAM_UNREGISTER, b'', BOT_UID, 12),
+        Frame(MessageType.STREAM_UNREGISTER, b'', BOT_UID, CHARACTER_SID),
     )
 ])
 async def test_own_messages_are_ignored(
