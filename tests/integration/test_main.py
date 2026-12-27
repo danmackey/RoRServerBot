@@ -112,6 +112,8 @@ def write_config(
     folder: Path,
     *servers: FakeRoRServer,
     tries: int = 1,
+    disabled: Sequence[FakeRoRServer] = (),
+    user: dict[str, Any] | None = None,
     **fields: Any
 ) -> Path:
     """Write a config for the fake servers, with every path in `folder`
@@ -129,9 +131,9 @@ def write_config(
         'console_style': 'basic',
         'ror_clients': [{
             'id': f'test-{number}',
-            'enabled': True,
+            'enabled': server not in disabled,
             'server': {'host': server.host, 'port': server.port},
-            'user': {},
+            'user': user or {},
             'discord_channel_id': 0,
             'reconnection_interval': 0,
             'reconnection_tries': tries,
@@ -302,6 +304,54 @@ async def test_unreachable_server_does_not_affect_the_other(
         )
         assert await ask(config_server, PLAYER_UID, b'-ping') == b'pong'
         assert process.returncode is None
+
+
+async def test_disabled_client_is_not_started(
+    config_server: FakeRoRServer,
+    other_server: FakeRoRServer,
+    tmp_path: Path
+) -> None:
+    await other_server.start()
+    write_config(
+        tmp_path,
+        other_server,
+        config_server,
+        disabled=[other_server]
+    )
+
+    returncode, output = await run_bot(
+        tmp_path,
+        config_server,
+        Frame(MessageType.USER_LEAVE, b'bye', BOT_UID)
+    )
+
+    assert "Skipping 'test-0', which is disabled" in output
+    assert f'Connecting to {config_server.host}:{config_server.port}' in output
+    assert f'{other_server.host}:{other_server.port}' not in output
+    assert other_server._received[MessageType.HELLO].empty()
+    assert returncode == 1
+
+
+@pytest.mark.parametrize(('user', 'expected'), [
+    pytest.param({}, 'en_US', id='default'),
+    pytest.param({'language': 'de_DE'}, 'de_DE', id='configured'),
+])
+async def test_language_reaches_the_server(
+    config_server: FakeRoRServer,
+    tmp_path: Path,
+    user: dict[str, Any],
+    expected: str
+) -> None:
+    write_config(tmp_path, config_server, user=user)
+    config_server.user_info_reply = Frame(MessageType.NO_RANK)
+
+    await run_bot(tmp_path, config_server)
+
+    sent = UserInfo.from_bytes(
+        (await config_server.receive(MessageType.USER_INFO)).payload
+    )
+    assert sent.language == expected
+    assert (sent.client_name, sent.client_version) == ('bot', '2022.12')
 
 
 @pytest.mark.parametrize('stop_signal', STOP_SIGNALS)
