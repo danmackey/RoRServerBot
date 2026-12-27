@@ -26,6 +26,10 @@ To check reconnecting, run a `ClientSupervisor` with the `running()` helper in `
 
 Enter a `RoRConnection` or `RoRClient` through the `connected()` helper. It fails the test if the block takes longer than 15 seconds, so that a broken handshake or exit can't hang the run.
 
+A test that runs the bot as a process, such as those in `tests/integration/test_main.py`, starts it through `bot_process()`, which has a time limit too. Wait for the bot with `wait_until_joined()` instead of `receive()`, because the start alone can take longer than 5 seconds on a busy machine.
+
+If a test still runs for 5 minutes, including its fixtures, pytest prints every stack and ends the whole run with an error. The limit is `faulthandler_timeout` in `pyproject.toml`.
+
 If a test exposes a known defect, mark it `xfail(strict=True)` and name the task that fixes it. The fix then has to remove the marker.
 
 ## Continuous integration
