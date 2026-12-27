@@ -694,9 +694,9 @@ async def use_every_logger(
     assert await ask(server, 8, b'>ping') == b'pong'
 
     unreadable = Frame(MessageType.USER_INFO, b'x', 9)
-    await server.send_bytes(unreadable.pack() * 2)
-    # A timer logs this one.
-    while 'Skipped 1 more' not in get_client_lines(caplog)[client_id]:
+    # A timer logs how many more there were.
+    while 'more unreadable' not in get_client_lines(caplog)[client_id]:
+        await server.send(unreadable)
         await asyncio.sleep(0.01)
 
     drop(server)
@@ -730,7 +730,7 @@ async def test_every_line_shows_its_client(
             f'Connecting to {run.client.server.address}',
             "cmd='ping'",
             '[SEND]',
-            '[EVENT]',  # the listener that failed
+            "error=RuntimeError('>ping')",  # the listener that failed
             'Reconnecting to',
             'state=stopped',
         ):
