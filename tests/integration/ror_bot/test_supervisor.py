@@ -549,24 +549,40 @@ async def test_bug_stops_only_its_own_client(
     assert isinstance(record.exc_info[1], ExceptionGroup)
 
 
+@pytest.mark.parametrize('is_async', [False, True], ids=['sync', 'async'])
 async def test_listener_error_does_not_stop_the_client(
     server: FakeRoRServer,
-    caplog: pytest.LogCaptureFixture
+    caplog: pytest.LogCaptureFixture,
+    is_async: bool
 ) -> None:
-    run = Run(server)
+    broken = KeyError('broken')
 
-    def fail(event: SupervisorStateEvent) -> None:
+    def fail_to_listen(event: SupervisorStateEvent) -> None:
         if event.state is CONNECTING:
-            raise KeyError('broken')
+            raise broken
 
-    run.supervisor.on_state_change(fail)
-    run.task = asyncio.create_task(run.supervisor.run())
-    await run.wait_for(CONNECTED)
-    run.task.cancel()
-    await asyncio.gather(run.task, return_exceptions=True)
+    async def fail_in_task(event: SupervisorStateEvent) -> None:
+        await asyncio.sleep(0)
+        fail_to_listen(event)
 
-    (error,) = get_errors(caplog)
-    assert 'broken' in error
+    listener = fail_in_task if is_async else fail_to_listen
+    async with running(server) as run:
+        run.supervisor.on_state_change(listener)
+        await run.wait_for(CONNECTED)
+        await join(server)
+        assert await ask(server, 8, b'>ping') == b'pong'
+
+    assert run.states == [CONNECTING, CONNECTED, STOPPED]
+    (record,) = (
+        record for record in caplog.records
+        if record.levelno >= logging.ERROR
+    )
+    assert record.message == (
+        "[EVENT] error=KeyError('broken') event='supervisor_state' "
+        f'listener={listener.__qualname__!r}'
+    )
+    assert record.exc_info is not None
+    assert record.exc_info[1] is broken
 
 
 async def test_stable_connection_ends_a_row_of_failures(
