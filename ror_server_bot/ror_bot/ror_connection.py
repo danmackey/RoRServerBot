@@ -67,6 +67,12 @@ from .user_registry import UserNotFoundError, UserRegistry
 
 logger = logging.getLogger(__name__)
 
+CLIENT_NAME = 'bot'
+"""The name of the client program that the bot tells the server."""
+
+CLIENT_VERSION = '2022.12'
+"""The version of the client program that the bot tells the server."""
+
 LEAVE_TIMEOUT_SEC = 3.0
 """The longest time to wait for the server when the bot leaves."""
 
@@ -157,6 +163,7 @@ class RoRConnection:
         password: str,
         host: str,
         port: int,
+        language: str = 'en_US',
         heartbeat_interval: float = 1.0,
         handshake_timeout: float = 5.0,
         spawn_position: Vector3 | None = None,
@@ -169,6 +176,8 @@ class RoRConnection:
         :param password: The password to the server in plain text.
         :param host: The IP address of the server.
         :param port: The port the server is running on.
+        :param language: The language to connect with, defaults to `en_US`,
+        in the form that the game sends.
         :param heartbeat_interval: The interval, in seconds, to send
         heartbeat packets to the server, defaults to 1.0.
         :param handshake_timeout: The time, in seconds, to wait for each
@@ -217,9 +226,9 @@ class RoRConnection:
             username=username,
             user_token=hash_secret(user_token),
             server_password=self._password,
-            language='en-US',
-            client_name='bot',
-            client_version='2022.12',
+            language=language,
+            client_name=CLIENT_NAME,
+            client_version=CLIENT_VERSION,
             client_guid='',
             session_type='bot',
             session_options='',

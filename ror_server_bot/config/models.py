@@ -102,7 +102,21 @@ class ServerConfig(ConfigModel):
 class UserConfig(ConfigModel):
     name: str = 'RoR Server Bot'
     token: Secret = SecretStr('')
+
     language: str = 'en_US'
+    """The language that the bot tells the server, as a code such as `en_US`.
+    """
+
+    @field_validator('language', mode='after')
+    @classmethod
+    def _check_language(cls, v: str) -> str:
+        # The field has 10 bytes in RoRnet.
+        if not re.fullmatch(r'[\w-]{1,10}', v, re.ASCII):
+            raise ValueError(
+                'Expected a language code such as en_US, with at most 10 '
+                'characters'
+            )
+        return v
 
 
 class Announcements(ConfigModel):
@@ -141,7 +155,7 @@ class RoRClientConfig(ConfigModel):
     id: str
 
     enabled: bool
-    """Whether the client is enabled."""
+    """Whether to start the client."""
 
     server: ServerConfig
     """The server to connect to."""
@@ -149,8 +163,9 @@ class RoRClientConfig(ConfigModel):
     user: UserConfig
     """The user to connect as."""
 
-    discord_channel_id: int
-    """The discord channel to use to communicate to and from the server."""
+    discord_channel_id: int | None = None
+    """The discord channel to use to communicate to and from the server. Not
+    used yet."""
 
     command_prefix: str = '-'
     """The text that a chat line has to start with to be a command. It can't
@@ -264,4 +279,17 @@ class Config(ConfigModel):
                     f'with {prefix}'
                 )
             ids[prefix] = client.id
+        return v
+
+    @field_validator('ror_clients', mode='after')
+    @classmethod
+    def _check_any_enabled(
+        cls,
+        v: list[RoRClientConfig]
+    ) -> list[RoRClientConfig]:
+        if not any(client.enabled for client in v):
+            raise ValueError(
+                'Every client is disabled. Set "enabled: true" for at least '
+                'one'
+            )
         return v

@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import logging
 import signal
 import sys
 from collections.abc import Iterable
@@ -11,6 +12,10 @@ from ror_server_bot.logging import configure_logging
 
 from .config import parse_file
 from .ror_bot import ClientSupervisor
+
+# With `python -m`, `__name__` isn't in the package, whose logger is the one
+# that `configure_logging` sets up.
+logger = logging.getLogger(__package__)
 
 
 def _parse_args() -> argparse.Namespace:
@@ -74,8 +79,8 @@ async def _run(supervisors: Iterable[ClientSupervisor]) -> None:
 def main() -> int:
     """Run the bot.
 
-    :return: The exit code: 0 after a request to stop, 1 if every client
-    stopped by itself, and 2 if the config can't be loaded.
+    :return: The exit code: 0 after a request to stop, 1 if every enabled
+    client stopped by itself, and 2 if the config can't be loaded.
     """
     config_path: Path = _parse_args().config
     try:
@@ -99,7 +104,13 @@ def main() -> int:
     )
     config.recordings_folder.mkdir(parents=True, exist_ok=True)
 
-    supervisors = [ClientSupervisor(cfg) for cfg in config.ror_clients]
+    supervisors = []
+    for client_config in config.ror_clients:
+        if client_config.enabled:
+            supervisors.append(ClientSupervisor(client_config))
+        else:
+            logger.info('Skipping %r, which is disabled', client_config.id)
+
     try:
         asyncio.run(_run(supervisors))
     except (KeyboardInterrupt, asyncio.CancelledError):

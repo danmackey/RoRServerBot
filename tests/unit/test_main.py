@@ -21,7 +21,7 @@ def test_invalid_config_lists_every_problem(
         'id': 'test',
         'enabled': True,
         'server': {'host': 'http://localhost', 'password': 987654},
-        'user': {},
+        'user': {'language': 'English (US)'},
     }
     # JSON is also valid YAML.
     Path('config.yaml').write_text(json.dumps({'ror_clients': [client]}))
@@ -37,9 +37,33 @@ def test_invalid_config_lists_every_problem(
             'address, without a port or "http://"'
         ),
         '  ror_clients.0.server.password: Input should be a valid string',
-        '  ror_clients.0.discord_channel_id: Field required',
+        (
+            '  ror_clients.0.user.language: Expected a language code such as '
+            'en_US, with at most 10 characters'
+        ),
     ]
     # Nothing starts, so nothing is created either.
+    assert [path.name for path in Path().iterdir()] == ['config.yaml']
+
+
+def test_every_client_disabled(capsys: pytest.CaptureFixture[str]) -> None:
+    client = {
+        'id': 'test',
+        'enabled': False,
+        'server': {'host': 'localhost'},
+        'user': {},
+    }
+    Path('config.yaml').write_text(json.dumps({'ror_clients': [client]}))
+
+    assert main() == 2
+
+    assert capsys.readouterr().err.splitlines() == [
+        'Could not load config.yaml:',
+        (
+            '  ror_clients: Every client is disabled. Set "enabled: true" for '
+            'at least one'
+        ),
+    ]
     assert [path.name for path in Path().iterdir()] == ['config.yaml']
 
 
