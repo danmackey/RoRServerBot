@@ -937,8 +937,10 @@ async def test_playback_takes_as_long_as_the_recording(
     send = connection.send_actor_stream_data
     assert send.await_count == 1
 
+    # Each loop after the first one leaves out the first frame.
+    expected = recording.frames + recording.frames[1:]
     elapsed = 0.0
-    while send.await_count < frame_count:
+    while send.await_count < len(expected):
         sent = send.await_count
         await playback._on_frame_step(FrameStepEvent(step))
         elapsed += step
@@ -946,10 +948,30 @@ async def test_playback_takes_as_long_as_the_recording(
             # Never early, and late by less than a step.
             assert 0 <= elapsed - sent * gap + 1e-6 < step + 2e-6
 
-    assert elapsed == pytest.approx((frame_count - 1) * gap, abs=step)
-    assert send.await_args_list == [
-        call(SID, frame) for frame in recording.frames
-    ]
+    assert elapsed == pytest.approx((len(expected) - 1) * gap, abs=step)
+    assert send.await_args_list == [call(SID, frame) for frame in expected]
+
+
+async def test_playback_does_not_count_paused_time(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    recording = Recording.load(recordings, 'source.rec')
+    recording.frames[:] = [make_actor_data(time) for time in (0, 100, 200)]
+    playback = PlaybackSession(connection, recording)
+    await playback.play()
+    send = connection.send_actor_stream_data
+
+    await playback._on_frame_step(FrameStepEvent(0.0625))
+    playback.pause()
+    for _ in range(10):
+        await playback._on_frame_step(FrameStepEvent(0.0625))
+    playback.resume()
+
+    for sent in (1, 2, 2, 3):
+        await playback._on_frame_step(FrameStepEvent(0.0625))
+        assert send.await_count == sent
 
 
 async def test_playback_ignores_time_that_goes_backwards(
