@@ -3,6 +3,7 @@ import contextlib
 import logging
 import struct
 import time
+from datetime import datetime
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -1706,17 +1707,25 @@ async def send_truck(
             return ActorStreamData.from_bytes(frame.payload).time
 
 
+@pytest.mark.parametrize(
+    ('days', 'expected_time'),
+    [
+        pytest.param(20, 1_728_000_000, id='fits'),
+        pytest.param(25, 2_160_000_000 - 2**31, id='restarts'),
+    ]
+)
 async def test_actor_time_restarts_when_the_field_is_full(
     server: FakeRoRServer,
-    connection: RoRConnection
+    connection: RoRConnection,
+    days: int,
+    expected_time: int
 ) -> None:
     async with connected(connection):
         sid = await register_truck(connection)
-        connection._joined_at -= 25 * 24 * 60 * 60
+        connection._joined_at -= days * 24 * 60 * 60
         sent_time = await send_truck(server, connection, sid)
 
-    # 25 days in milliseconds, minus 2**31.
-    assert 0 <= sent_time - 12_516_352 < 5000
+    assert 0 <= sent_time - expected_time < 5000
 
 
 async def test_system_clock_does_not_change_the_actor_time(
@@ -1734,6 +1743,7 @@ async def test_system_clock_does_not_change_the_actor_time(
             monkeypatch.setattr(time, 'time', clock)
             sent_times.append(await send_truck(server, connection, sid))
             await asyncio.sleep(0.05)
+        assert isinstance(connection.connect_time, datetime)
 
     first, second, third = sent_times
     assert 0 <= first < second < third < 5000
