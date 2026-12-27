@@ -30,7 +30,7 @@ These are outside the goal:
 | `chat.py` | Splits long replies into chat messages that the game can show, and cuts text to a number of bytes |
 | `packet_handlers.py` | Finds the `@handles(MessageType.X)` methods of `RoRConnection`, one for each message type |
 | `UnreadablePacketLog` | Logs the packets that `RoRConnection` can't read, with a limit on how often |
-| `StreamRecorder` | The recordings folder, the active recordings by user id and stream id, and the active playbacks |
+| `StreamRecorder` | The recordings folder, the active recordings by user id and stream id, and the active playbacks. It saves a recording and announces the file when the player leaves, the vehicle is removed, or the recording is full |
 | `Recording` | The user, stream register, and frames of a recording, as plain data that it saves and loads |
 | `RecordingSession` | Captures the frames of one stream of a user from the events of `RoRConnection` |
 | `PlaybackSession` | Registers a stream of the bot, and sends the frames of a recording when they're due |
@@ -90,6 +90,7 @@ The status shows whether the code follows a decision. **Pending** means that the
 | Compressed logs | Dropped | Done | Rotation already limits the size, with `log_file_max_bytes` and `log_file_backup_count` |
 | Recording | Staff can record any player's vehicle or character | Partly done. Staff can record any vehicle by its stream and user id. Characters are pending: [#105](https://github.com/danmackey/RoRServerBot/issues/105) | It goes beyond the legacy bot, by choice |
 | Recordings from other versions | A recording plays only if the bot can read its format version, and its RoRnet version is the current one | Done | The game defines the last part of each frame, which the bot only passes on. RoRnet 2.45 [encodes it in another way](protocol.md#sources-of-truth) than 2.44, so an older recording would show a distorted vehicle |
+| Length of a recording | At most 18,000 frames, which is at least 30 minutes. Then the bot stops and saves it | Done | A forgotten recording can't fill the memory. The limit counts frames, because the memory depends on them and their times come from the player |
 | Playbacks after a reconnect | They stay stopped until staff restart them | Done | Nothing appears on the server without someone asking for it |
 | Discord relay | Set per game server with `discord_relay`: `all` (default) relays every message, and `command` relays only `/msg` and `!msg` | Pending: [#72](https://github.com/danmackey/RoRServerBot/issues/72). The config has no `discord_relay` yet | Channels differ in how they're used |
 | Moderating from Discord | A role id in the config, set per game server | Pending: [#73](https://github.com/danmackey/RoRServerBot/issues/73) | Game moderators aren't always Discord moderators |

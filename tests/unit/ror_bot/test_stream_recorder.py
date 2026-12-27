@@ -7,13 +7,14 @@ import subprocess
 import sys
 import traceback
 from pathlib import Path
+from typing import cast
 from unittest.mock import AsyncMock, call, Mock
 
 import pytest
 from pyee.asyncio import AsyncIOEventEmitter
 
 from ror_server_bot.config import RoRClientConfig, ServerConfig, UserConfig
-from ror_server_bot.ror_bot import RoRClient
+from ror_server_bot.ror_bot import RoRClient, stream_recorder
 from ror_server_bot.ror_bot.enums import (
     ActorStreamStatus,
     AuthStatus,
@@ -23,6 +24,8 @@ from ror_server_bot.ror_bot.events import (
     ChatEvent,
     FrameStepEvent,
     StreamDataEvent,
+    StreamUnregisterEvent,
+    UserLeaveEvent,
 )
 from ror_server_bot.ror_bot.models import (
     ActorStreamData,
@@ -829,7 +832,7 @@ async def test_recording_listens_to_events(
     data = make_actor_data(0)
     event = StreamDataEvent(UID, stream, data)
     recording.frames.clear()
-    session = RecordingSession(connection, recording)
+    session = RecordingSession(connection, recording, Mock())
 
     session.start()
     for emitted in (
@@ -1180,7 +1183,10 @@ async def test_end_of_a_session_after_a_failed_stop(
     recording = recorder.recordings[UID, SID + 1].recording
     recording.frames.append(FRAME)
     recorder.end_session()
+    await asyncio.sleep(0)
 
+    # There is no connection to announce it on.
+    connection.send_chat.assert_not_called()
     assert (recordings / recording.filename).is_file()
     assert recorder.recordings == {}
     assert not emitter.listeners('stream_data')
@@ -1342,3 +1348,157 @@ async def test_plays_recording_with_one_frame(
     assert connection.send_actor_stream_data.await_args_list == [
         call(SID, FRAME)
     ] * 3
+
+
+def start_recordings(
+    recorder: StreamRecorder,
+    *keys: tuple[int, int]
+) -> None:
+    """Start recording a vehicle for each user id and stream id"""
+    data = RECORDING_0_1_0['recording']
+    assert isinstance(data, dict)
+    for uid, sid in keys:
+        add_stream(
+            cast(Mock, recorder.server),
+            UserInfo(**data['user'] | {'unique_id': uid}),
+            ActorStreamRegister(**data['stream'] | {
+                'origin_source_id': uid,
+                'origin_stream_id': sid,
+            })
+        )
+        recorder.start_recording(uid, sid)
+
+
+def emit_frame(
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    uid: int,
+    sid: int,
+    time: int = 0
+) -> None:
+    """Let the connection receive a frame of a vehicle"""
+    emitter.emit('stream_data', StreamDataEvent(
+        uid,
+        connection.users[uid].get_stream(sid),
+        make_actor_data(time)
+    ))
+
+
+async def test_saves_recordings_of_a_user_who_leaves(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter
+) -> None:
+    other = (UID + 1, SID)
+    recorder = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID), (UID, SID + 1), other)
+    # A paused recording is saved too.
+    emit_frame(connection, emitter, UID, SID)
+    recorder.pause_recording(UID, SID)
+    emit_frame(connection, emitter, UID, SID + 1)
+    names = [
+        recorder.recordings[UID, sid].recording.filename.name
+        for sid in (SID, SID + 1)
+    ]
+
+    emitter.emit('user_leave', UserLeaveEvent(UID, connection.users[UID]))
+
+    # The files don't wait for the announcement.
+    assert {path.name for path in recordings.iterdir()} == set(names)
+    assert list(recorder.recordings) == [other]
+    assert len(emitter.listeners('stream_data')) == 1
+    assert recorder.last_recording == names[1]
+    for name in names:
+        assert len(Recording.load(recordings, name).frames) == 1
+
+    await emitter.wait_for_complete()
+    assert connection.send_chat.await_args_list == [
+        call(
+            f'Stopped recording uid=1 sid={sid} (player left), '
+            f'saved as {name}'
+        )
+        for sid, name in zip((SID, SID + 1), names, strict=True)
+    ]
+
+
+async def test_saves_recording_of_a_removed_vehicle(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter
+) -> None:
+    others = [(UID, SID + 1), (UID + 1, SID)]
+    recorder = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID), *others)
+    emit_frame(connection, emitter, UID, SID)
+    name = recorder.recordings[UID, SID].recording.filename.name
+
+    emitter.emit('stream_unregister', StreamUnregisterEvent(UID, SID))
+    # Nothing records this one any more.
+    emitter.emit('stream_unregister', StreamUnregisterEvent(UID, SID))
+    await emitter.wait_for_complete()
+
+    assert [path.name for path in recordings.iterdir()] == [name]
+    assert list(recorder.recordings) == others
+    assert len(emitter.listeners('stream_data')) == 2
+    connection.send_chat.assert_awaited_once_with(
+        f'Stopped recording uid=1 sid=10 (vehicle removed), saved as {name}'
+    )
+
+
+async def test_saves_recording_that_is_full(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stream_recorder, 'MAX_RECORDING_FRAMES', 3)
+    recorder = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID))
+    name = recorder.recordings[UID, SID].recording.filename.name
+
+    for time in range(2):
+        emit_frame(connection, emitter, UID, SID, time)
+    assert list(recorder.recordings) == [(UID, SID)]
+    for time in range(2, 5):
+        emit_frame(connection, emitter, UID, SID, time)
+    await emitter.wait_for_complete()
+
+    frames = Recording.load(recordings, name).frames
+    assert [frame.time for frame in frames] == [0, 1, 2]
+    assert recorder.recordings == {}
+    assert not emitter.listeners('stream_data')
+    connection.send_chat.assert_awaited_once_with(
+        'Stopped recording uid=1 sid=10 (limit reached), '
+        f'saved as {name}'
+    )
+
+
+@pytest.mark.parametrize('has_frame', [False, True])
+async def test_user_leaves_without_a_saved_recording(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    caplog: pytest.LogCaptureFixture,
+    has_frame: bool
+) -> None:
+    recorder = StreamRecorder(connection, recordings)
+    # A file can't be saved in a folder that is gone.
+    recordings.rmdir()
+    start_recordings(recorder, (UID, SID))
+    if has_frame:
+        emit_frame(connection, emitter, UID, SID)
+
+    emitter.emit('user_leave', UserLeaveEvent(UID, connection.users[UID]))
+    await emitter.wait_for_complete()
+
+    assert recorder.recordings == {}
+    assert recorder.last_recording is None
+    assert not emitter.listeners('stream_data')
+    assert ('Could not save recording' in caplog.text) is has_frame
+    assert '[EVENT] error' not in caplog.text
+    result = (
+        'but it could not be saved' if has_frame else 'nothing was recorded'
+    )
+    connection.send_chat.assert_awaited_once_with(
+        f'Stopped recording uid=1 sid=10 (player left), {result}'
+    )
