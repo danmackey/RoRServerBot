@@ -200,6 +200,26 @@ def bot_tasks() -> set[asyncio.Task]:
     }
 
 
+def stall_send(
+    monkeypatch: pytest.MonkeyPatch,
+    request_type: MessageType,
+    send_timeout: float = 5
+) -> None:
+    """Send a request, but let the wait for the write buffer never end"""
+    send = RoRTransport.send
+
+    async def drain() -> None:
+        await asyncio.sleep(60)
+
+    async def send_stalled(self: RoRTransport, packet: Packet) -> None:
+        if packet.type == request_type:
+            self._send_timeout = send_timeout
+            monkeypatch.setattr(self._writer, 'drain', drain)
+        await send(self, packet)
+
+    monkeypatch.setattr(RoRTransport, 'send', send_stalled)
+
+
 @pytest.fixture
 def connection(server: FakeRoRServer) -> RoRConnection:
     """A connection to the fake server that has not been opened"""
@@ -396,6 +416,72 @@ async def test_rejection_right_after_reply_reaches_caller(
     assert get_errors(caplog) == [
         f'Rejected by {connection.address}: RoR Client is banned'
     ]
+
+
+@pytest.mark.parametrize(('attribute', 'request_type'), [
+    ('hello_reply', MessageType.HELLO),
+    ('user_info_reply', MessageType.USER_INFO),
+])
+async def test_rejection_during_stalled_send_reaches_caller(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    *,
+    attribute: str,
+    request_type: MessageType,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture
+) -> None:
+    stall_send(monkeypatch, request_type)
+    setattr(server, attribute, Frame(MessageType.BANNED))
+
+    # Shorter than the time limits of the handshake and the send.
+    async with asyncio.timeout(2):
+        with pytest.raises(
+            ConnectionRejectedError,
+            match='RoR Client is banned'
+        ):
+            await connection.__aenter__()
+
+    task = asyncio.current_task()
+    assert task is not None
+    # The caller isn't left with a cancellation.
+    assert task.cancelling() == 0
+    assert not bot_tasks()
+    assert not connection.is_connected
+    assert get_errors(caplog) == [
+        f'Rejected by {connection.address}: RoR Client is banned'
+    ]
+
+
+@pytest.mark.parametrize(('attribute', 'request_type'), [
+    ('hello_reply', MessageType.HELLO),
+    ('user_info_reply', MessageType.USER_INFO),
+])
+@pytest.mark.parametrize(('handshake_timeout', 'send_timeout', 'reason'), [
+    pytest.param(0.2, 5, 'did not reply to', id='handshake-limit'),
+    pytest.param(5, 0.2, 'did not read a message', id='send-limit'),
+])
+async def test_stalled_send_is_not_a_rejection(
+    server: FakeRoRServer,
+    connection: RoRConnection,
+    *,
+    attribute: str,
+    request_type: MessageType,
+    handshake_timeout: float,
+    send_timeout: float,
+    reason: str,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stall_send(monkeypatch, request_type, send_timeout)
+    setattr(server, attribute, None)
+    connection._handshake_timeout = handshake_timeout
+
+    async with asyncio.timeout(2):
+        with pytest.raises(ConnectionError, match=reason) as exc_info:
+            await connection.__aenter__()
+
+    assert not isinstance(exc_info.value, ConnectionRejectedError)
+    assert not connection.is_connected
 
 
 async def test_rejection_after_handshake_ends_connection(
