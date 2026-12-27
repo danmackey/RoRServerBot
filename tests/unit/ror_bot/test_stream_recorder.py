@@ -820,7 +820,7 @@ async def test_play_command(
     client = RoRClient(RoRClientConfig(
         id='test',
         enabled=True,
-        server=ServerConfig.model_construct(host='127.0.0.1', port=12000),
+        server=ServerConfig(host='127.0.0.1', port=12000),
         user=UserConfig(),
         discord_channel_id=0,
         command_prefix='>',
