@@ -42,9 +42,12 @@ KEYWORDS = [
 LogLevel = Literal['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
 ConsoleStyle = Literal['rich', 'basic']
 
+NO_CLIENT = '-'
+"""What a line shows if it belongs to no client."""
+
 # asyncio copies the context to each task, timer and callback, so everything
 # that a client starts keeps its id.
-_client: ContextVar[str] = ContextVar('client', default='-')
+_client: ContextVar[str] = ContextVar('client', default=NO_CLIENT)
 
 
 @contextlib.contextmanager
@@ -64,8 +67,8 @@ def log_client(client_id: str) -> Iterator[None]:
 
 
 class ClientFilter(logging.Filter):
-    """Adds the client that a line belongs to, as `client`. It's `-` for a
-    line that belongs to none.
+    """Adds the client that a line belongs to, as `client`, or
+    `NO_CLIENT`.
 
     It has to be on the handlers, because a logger doesn't filter the lines
     of the loggers below it.
@@ -112,7 +115,10 @@ class LogFileHandler(logging.handlers.RotatingFileHandler):
             if not self._has_warned:
                 # Set it first, because this warning comes back to here.
                 self._has_warned = True
-                logger.warning('Could not rotate the log file: %r', exc)
+                # The clients share the file, so it isn't about the one whose
+                # line comes next.
+                with log_client(NO_CLIENT):
+                    logger.warning('Could not rotate the log file: %r', exc)
         else:
             self._has_warned = False
 

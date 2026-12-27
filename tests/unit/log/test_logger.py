@@ -166,13 +166,15 @@ def test_failed_rotation_loses_nothing(
 
     with monkeypatch.context() as patch:
         patch.setattr(os, 'rename', refuse_locked)
-        for number in range(20):
-            logger.info('line %d', number)
+        with log_client('first'):
+            for number in range(20):
+                logger.info('line %d', number)
     text = read_log(tmp_path)
     assert re.findall(r'line (\d+)', text) == [
         str(number) for number in range(20)
     ]
-    assert text.count('Could not rotate the log file') == 1
+    # The warning isn't about the client whose line came next.
+    assert re.findall(r'(\S+) \| \S+ \| Could not rotate the', text) == ['-']
     assert [file.read_text() for file in old_files] == [
         file.name for file in old_files
     ]
