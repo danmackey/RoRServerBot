@@ -34,6 +34,7 @@ These are outside the goal:
 | `RecordingSession` | Captures the frames of one stream of a user from the events of `RoRConnection` |
 | `PlaybackSession` | Registers a stream of the bot, and sends the frames of a recording when they're due |
 | `events.py` | A dataclass for each event that `RoRConnection` emits |
+| `listener.py` | Calls a listener of `RoRConnection` or `ClientSupervisor`, and logs its error with the names of the event and the listener |
 | `enums.py` | The message types, status flags, and bitmasks of RoRnet, the names of the events, and the chat colors |
 | `ror_bot/models/` | Packets, message structs, and stream data. The models hold only what's in the packet |
 | `User` and `Stream` | A player, and each of their streams: the stream register, with the position, rotation, and actor type that aren't in the packet |
