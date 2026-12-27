@@ -11,6 +11,7 @@ from enum import auto, StrEnum
 from pyee.asyncio import AsyncIOEventEmitter
 
 from ror_server_bot.config import RoRClientConfig
+from ror_server_bot.log import log_client
 
 from .events import ListenerResult
 from .ror_client import RoRClient
@@ -107,9 +108,11 @@ class ClientSupervisor:
 
         :param client_config: The configuration of the client.
         """
-        self.client = RoRClient(client_config)
-        """The client. It stays the same for every connection, and so do the
-        listeners on its `server`."""
+        # The client logs the listeners that it adds.
+        with log_client(client_config.id):
+            self.client = RoRClient(client_config)
+            """The client. It stays the same for every connection, and so do
+            the listeners on its `server`."""
 
         self._interval = client_config.reconnection_interval
         self._max_failures = client_config.reconnection_tries
@@ -141,17 +144,18 @@ class ClientSupervisor:
         It also returns after an unexpected error, which it logs, so that the
         clients of other servers keep running.
         """
-        reason: str | None = None
-        try:
-            reason = await self._run()
-        except Exception as exc:
-            reason = repr(exc)
-            logger.exception(
-                'The client of %s stopped after an unexpected error',
-                self.client.server.address
-            )
-        finally:
-            self._set_state(SupervisorState.STOPPED, reason)
+        with log_client(self.client.id):
+            reason: str | None = None
+            try:
+                reason = await self._run()
+            except Exception as exc:
+                reason = repr(exc)
+                logger.exception(
+                    'The client of %s stopped after an unexpected error',
+                    self.client.server.address
+                )
+            finally:
+                self._set_state(SupervisorState.STOPPED, reason)
 
     async def _run(self) -> str:
         """Connect again and again.

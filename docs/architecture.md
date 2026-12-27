@@ -35,6 +35,7 @@ These are outside the goal:
 | `events.py` | A dataclass for each event that `RoRConnection` emits |
 | `ror_bot/models/` | Packets, message structs, and stream data. The models hold only what's in the packet |
 | `User` and `Stream` | A player, and each of their streams: the stream register, with the position, rotation, and actor type that aren't in the packet |
+| `log/` | Sets up the console and the log file, and shows the id of the client on each line. `ClientSupervisor` sets the id with `log_client`, and asyncio passes it on to every task and timer that starts from there |
 | `config/` | Config models, file parsers, and the secrets from the environment. Loading a config only reads. `__main__.py` and `configure_logging` create the folders |
 
 `RoRConnection` publishes the events in `ror_bot/events.py`. Each one is a frozen dataclass, such as `ChatEvent`, and a listener takes that object as its only argument. The `on`, `once`, and `remove_listener` methods are a typed facade over a pyee `AsyncIOEventEmitter`, so mypy rejects a listener for the wrong event. `RoRClient` and `StreamRecorder` subscribe to it. This separation is the main design decision of the rewrite: the recorder and the Discord bridge can each listen to a connection without changing it.

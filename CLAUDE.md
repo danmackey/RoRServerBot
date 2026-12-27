@@ -39,6 +39,7 @@ Tooling is uv + go-task. Tasks are namespaced (`.taskfiles/check.yml`, `.taskfil
 - Docstrings are Sphinx style (`:param x:`, `:return:`) with the summary on the opening line. Pydantic fields are documented with a string literal under the field.
 - `__all__` in each `__init__.py` is grouped by source module under `# .module` comments, not alphabetised.
 - Log with `%`-style lazy arguments and a bracketed tag (`[CHAT]`, `[CMD]`, `[EMIT]`, `[PCKT]`). A new tag must also be added to the highlight keywords in `ror_server_bot/log/logger.py`.
+- Each log line shows the id of its client, so don't add the id to a message. The id comes from the context that `ClientSupervisor` sets. A task that a client doesn't start, such as one of the Discord bridge, wraps its work for a client in `with log_client(client.id):`.
 
 ## Running the bot
 

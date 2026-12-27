@@ -24,11 +24,12 @@ def make_config(
     server: FakeRoRServer,
     tries: int = 2,
     prefix: str = '>',
+    client_id: str = 'test',
     **fields: Any
 ) -> RoRClientConfig:
     """A config for the fake server"""
     return RoRClientConfig(
-        id='test',
+        id=client_id,
         enabled=True,
         # Skips validation, which rejects ephemeral ports until #54.
         server=ServerConfig.model_construct(
