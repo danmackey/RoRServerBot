@@ -52,9 +52,12 @@ STAFF_HELP_LIST = (
 )
 COUNTDOWN_RANGE = 'The countdown must be 1 to 10 seconds'
 HELP_HINT = 'Use >help <command> for more info'
-RECORD_USAGE = 'Usage: >record <start|stop|pause|resume> [sid] [uid]'
+RECORD_USAGE = (
+    'Usage: >record <start|stop|pause|resume> [sid] [uid] [filename]'
+)
 PLAYBACK_USAGE = (
-    'Usage: >playback <play [filename]|stop [sid]|pause [sid]|resume [sid]>'
+    'Usage: >playback <play [filename] [loop]|stop [sid]|pause [sid]|resume '
+    '[sid]>'
 )
 POSITION = 'Your position is: (1.00, 2.00, 3.00)'
 PONG = (
@@ -203,12 +206,31 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
     ('>record stop 12', 'MOD', 'Nothing is being recorded for user 8'),
     ('>record stop x', 'MOD', RECORD_USAGE),
     ('>record stop 12 x', 'MOD', RECORD_USAGE),
+    ('>record stop 12 8 x', 'MOD', RECORD_USAGE),
+    ('>record stop 12 8 9', 'MOD', RECORD_USAGE),
+    ('>record pause 12', 'MOD', 'Nothing is being recorded for user 8'),
+    ('>record resume 12', 'MOD', 'Nothing is being recorded for user 8'),
     ('>record start 99', 'MOD', 'Could not find that stream'),
+    ('>record start 99 lap', 'MOD', 'Could not find that stream'),
+    ('>record start 12 8 9', 'MOD', RECORD_USAGE),
+    ('>record start x lap', 'MOD', RECORD_USAGE),
+    ('>record start lap', 'MOD', 'Could not find your current stream'),
     ('>playback play', 'NONE', NO_PERMISSION),
     ('>playback play', 'ADMIN', 'There are no recordings to play'),
     ('>playback x', 'MOD', PLAYBACK_USAGE),
     ('>playback start', 'MOD', PLAYBACK_USAGE),
+    ('>playback play loop', 'ADMIN', 'There are no recordings to play'),
+    ('>playback play a.rec', 'MOD', 'Could not find that recording'),
+    ('>playback play a.rec x', 'MOD', PLAYBACK_USAGE),
+    ('>playback play loop a.rec', 'MOD', PLAYBACK_USAGE),
     ('>playback stop x', 'MOD', PLAYBACK_USAGE),
+    ('>playback stop 5 6', 'MOD', PLAYBACK_USAGE),
+    ('>playback stop', 'MOD', 'Nothing is playing'),
+    ('>playback pause', 'MOD', 'Nothing is playing'),
+    ('>playback resume', 'MOD', 'Nothing is playing'),
+    ('>playback stop 5', 'MOD', 'There is no playback with stream ID 5'),
+    ('>playback pause 5', 'MOD', 'There is no playback with stream ID 5'),
+    ('>playback resume 5', 'MOD', 'There is no playback with stream ID 5'),
     ('>recordings', 'NONE', NO_PERMISSION),
     ('>recordings', 'MOD', 'No recordings available'),
     ('>recordings x', 'MOD', 'Usage: >recordings'),
@@ -497,38 +519,72 @@ async def test_countdown_right_after_cancel(client: RoRClient) -> None:
         second.cancel()
 
 
-@pytest.mark.parametrize(('args', 'sid', 'action'), [
-    ('start', 12, 'Started'),
-    ('start 5', 5, 'Started'),
-    ('stop', 12, 'Stopped'),
-    ('pause 5', 5, 'Paused'),
-    ('resume', 12, 'Resumed'),
-])
+@pytest.mark.parametrize(('args', 'expected', 'reply'), [
+    (
+        'start',
+        call.start_recording(8, 12, None),
+        'Started recording uid=8 sid=12'
+    ),
+    (
+        'start 5',
+        call.start_recording(8, 5, None),
+        'Started recording uid=8 sid=5'
+    ),
+    (
+        'start 5 9',
+        call.start_recording(9, 5, None),
+        'Started recording uid=9 sid=5'
+    ),
+    (
+        'start lap',
+        call.start_recording(8, 12, 'lap'),
+        'Started recording uid=8 sid=12'
+    ),
+    (
+        'start 5 1_0',
+        call.start_recording(8, 5, '1_0'),
+        'Started recording uid=8 sid=5'
+    ),
+    (
+        'start 5 9 7.rec',
+        call.start_recording(9, 5, '7.rec'),
+        'Started recording uid=9 sid=5'
+    ),
+    (
+        'stop',
+        call.stop_recording(8, 12),
+        'Stopped recording uid=8 sid=12, saved as lap.rec'
+    ),
+    (
+        'pause 5',
+        call.pause_recording(8, 5),
+        'Paused recording uid=8 sid=5'
+    ),
+    (
+        'resume',
+        call.resume_recording(8, 12),
+        'Resumed recording uid=8 sid=12'
+    ),
+], ids=str)
 async def test_record(
     client: RoRClient,
     monkeypatch: pytest.MonkeyPatch,
     args: str,
-    sid: int,
-    action: str
+    expected: object,
+    reply: str
 ) -> None:
     add_player(client, AuthStatus.MOD)
     user = client.server.users[UID]
     user.set_current_stream(UID, 12)
     recorder = Mock(spec=client.stream_recorder)
+    recorder.stop_recording.return_value = 'lap.rec'
     monkeypatch.setattr(client, 'stream_recorder', recorder)
 
     await client._on_chat(ChatEvent(UID, f'>record {args}'))
 
-    subcommand = args.split(maxsplit=1)[0]
-    assert recorder.mock_calls == [
-        call.start_recording(UID, sid, None)
-        if subcommand == 'start'
-        else getattr(call, f'{subcommand}_recording')(UID, sid)
-    ]
+    assert recorder.mock_calls == [expected]
     assert isinstance(client.server.send_chat, AsyncMock)
-    client.server.send_chat.assert_awaited_once_with(
-        f'{action} recording uid=8 sid={sid}'
-    )
+    client.server.send_chat.assert_awaited_once_with(reply)
 
 
 def add_passenger(client: RoRClient) -> None:
@@ -653,31 +709,88 @@ async def test_passenger_records_the_drivers_vehicle(
     assert not client.stream_recorder.recordings
 
 
-@pytest.mark.parametrize(('args', 'expected'), [
-    ('play', call.play_recording(None)),
-    ('play a.rec', call.play_recording('a.rec')),
-    ('stop', call.stop_playback(None)),
-    ('stop 5', call.stop_playback(5)),
-    ('pause', call.pause_playback(None)),
-    ('pause 5', call.pause_playback(5)),
-    ('resume', call.resume_playback(None)),
-    ('resume 5', call.resume_playback(5)),
+@pytest.mark.parametrize(('args', 'expected', 'reply'), [
+    (
+        'play',
+        call.play_recording(None, loop=False),
+        'Started playback sid=5 of a.rec'
+    ),
+    (
+        'play a',
+        call.play_recording('a', loop=False),
+        'Started playback sid=5 of a.rec'
+    ),
+    (
+        'play loop',
+        call.play_recording(None, loop=True),
+        'Started playback sid=5 of a.rec in a loop'
+    ),
+    (
+        'play a.rec loop',
+        call.play_recording('a.rec', loop=True),
+        'Started playback sid=5 of a.rec in a loop'
+    ),
+    ('stop', call.stop_playback(None), 'Stopped playback sid=5, 6'),
+    ('stop 5', call.stop_playback(5), 'Stopped playback sid=5'),
+    ('pause', call.pause_playback(None), 'Paused playback sid=5, 6'),
+    ('pause 5', call.pause_playback(5), 'Paused playback sid=5'),
+    ('resume', call.resume_playback(None), 'Resumed playback sid=5, 6'),
+    ('resume 5', call.resume_playback(5), 'Resumed playback sid=5'),
 ], ids=str)
 async def test_playback(
     client: RoRClient,
     monkeypatch: pytest.MonkeyPatch,
     args: str,
-    expected: object
+    expected: object,
+    reply: str
 ) -> None:
     add_player(client, AuthStatus.MOD)
     recorder = Mock(spec=client.stream_recorder)
+    playbacks = [Mock(stream_id=5), Mock(stream_id=6)]
+    playbacks[0].recording.filename = Path('a.rec')
+    recorder.play_recording.return_value = playbacks[0]
+    for method in 'stop', 'pause', 'resume':
+        getattr(recorder, f'{method}_playback').side_effect = (
+            lambda sid: playbacks if sid is None else playbacks[:1]
+        )
     monkeypatch.setattr(client, 'stream_recorder', recorder)
 
     await client._on_chat(ChatEvent(UID, f'>playback {args}'))
 
     assert recorder.mock_calls == [expected]
     assert isinstance(client.server.send_chat, AsyncMock)
-    client.server.send_chat.assert_not_awaited()
+    client.server.send_chat.assert_awaited_once_with(reply)
+
+
+async def test_records_the_vehicle_of_another_player(
+    client: RoRClient,
+    tmp_path: Path
+) -> None:
+    add_passenger(client)
+    client.server.users[UID].set_current_stream(UID, 12)
+
+    await client._on_chat(ChatEvent(UID, f'>record start 12 {DRIVER_UID} lap'))
+
+    [(key, session)] = client.stream_recorder.recordings.items()
+    assert key == (DRIVER_UID, 12)
+    session.recording.frames.append(
+        ActorStreamData.from_bytes(bytes(ActorStreamData.calc_size()))
+    )
+    await client._on_chat(ChatEvent(UID, f'>record stop 12 {DRIVER_UID}'))
+    assert [path.name for path in tmp_path.iterdir()] == ['lap.rec']
+
+    await client._on_chat(ChatEvent(UID, '>record start lap'))
+    await client._on_chat(ChatEvent(UID, '>record start ../lap'))
+    assert isinstance(client.server.send_chat, AsyncMock)
+    replies = [
+        args.args[0] for args in client.server.send_chat.await_args_list
+    ]
+    assert replies == [
+        'Started recording uid=9 sid=12',
+        'Stopped recording uid=9 sid=12, saved as lap.rec',
+        'There already is a recording with that name',
+        'That is not a valid filename',
+    ]
 
 
 async def test_passenger_stops_recording_after_getting_out(
@@ -687,6 +800,7 @@ async def test_passenger_stops_recording_after_getting_out(
     add_player(client, AuthStatus.MOD)
     client.server.users[UID].set_current_stream(UID, 11)
     recorder = Mock(spec=client.stream_recorder)
+    recorder.stop_recording.return_value = 'a.rec'
     monkeypatch.setattr(client, 'stream_recorder', recorder)
 
     await client._on_chat(ChatEvent(UID, '>record stop 12 9'))
