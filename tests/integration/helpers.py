@@ -35,11 +35,7 @@ def make_config(
     return RoRClientConfig(
         id=client_id,
         enabled=True,
-        # Skips validation, which rejects ephemeral ports until #54.
-        server=ServerConfig.model_construct(
-            host=server.host,
-            port=server.port,
-        ),
+        server=ServerConfig(host=server.host, port=server.port),
         user=UserConfig(),
         discord_channel_id=0,
         command_prefix=prefix,
