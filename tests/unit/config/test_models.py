@@ -150,6 +150,11 @@ def test_host_is_refused(host: str, reason: str) -> None:
         ServerConfig(host=host)
 
 
+def test_host_is_required() -> None:
+    with pytest.raises(ValidationError, match='host\n  Field required'):
+        ServerConfig.model_validate({'port': 12000})
+
+
 def test_validation_error_hides_other_values() -> None:
     config = {
         'truck_blacklist': 'SECRET.txt',
@@ -173,13 +178,35 @@ def test_validation_error_hides_other_values() -> None:
 
 @pytest.mark.parametrize('port', [1, 11999, 13000, 65535])
 def test_port_is_accepted(port: int) -> None:
-    assert ServerConfig(port=port).port == port
+    assert ServerConfig(host='127.0.0.1', port=port).port == port
 
 
 @pytest.mark.parametrize('port', [-1, 0, 65536])
 def test_port_is_refused(port: int) -> None:
     with pytest.raises(ValidationError, match='port'):
-        ServerConfig(port=port)
+        ServerConfig(host='127.0.0.1', port=port)
+
+
+@pytest.mark.parametrize('name', [
+    'a' * 39,
+    '\u00e9' * 19 + 'a',
+    '\U0001f697' * 9 + 'abc',
+])
+def test_name_is_accepted(name: str) -> None:
+    assert len(name.encode()) == 39
+    assert UserConfig(name=name).name == name
+
+
+@pytest.mark.parametrize('name', [
+    'a' * 40,
+    '\u00e9' * 20,
+    '\U0001f697' * 10,
+])
+def test_name_is_refused(name: str) -> None:
+    assert len(name.encode()) == 40
+    with pytest.raises(ValidationError, match='at most 39 bytes') as exc_info:
+        UserConfig(name=name)
+    assert name not in str(exc_info.value)
 
 
 @pytest.mark.parametrize('language', ['en_US', 'de-DE', 'de', 'a' * 9])
@@ -210,7 +237,10 @@ def test_discord_channel_id_is_optional() -> None:
 
 
 def test_secrets_without_a_value_are_empty() -> None:
-    server = ServerConfig.model_validate({'password': None})
+    server = ServerConfig.model_validate({
+        'host': '127.0.0.1',
+        'password': None,
+    })
     user = UserConfig.model_validate({'token': None})
     assert server.password.get_secret_value() == ''
     assert user.token.get_secret_value() == ''
