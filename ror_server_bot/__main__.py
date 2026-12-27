@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from ror_server_bot.logging import configure_logging
+from ror_server_bot.log import configure_logging
 
 from .config import parse_file
 from .ror_bot import ClientSupervisor
