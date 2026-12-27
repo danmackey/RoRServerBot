@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from types import TracebackType
-from typing import overload, Self
+from typing import NoReturn, overload, Self
 
 from pyee.asyncio import AsyncIOEventEmitter
 
@@ -471,11 +471,12 @@ class RoRConnection:
     ) -> None:
         """Send a handshake packet and wait until its reply is handled.
 
+        A rejection ends the reader loop, which cancels this. The caller gets
+        the rejection from `_abandon_attempt`.
+
         :param message_type: The type of the packet to send.
         :param payload: The payload of the packet to send.
         :param reply_type: The type of the reply that accepts the client.
-        :raises ConnectionRejectedError: If the server rejects the
-        client.
         :raises ConnectionError: If the server doesn't reply in time.
         """
         reply: asyncio.Future[None] = asyncio.Future()
@@ -514,27 +515,19 @@ class RoRConnection:
         self,
         reason: str,
         error_type: type[ConnectionRejectedError] = ConnectionRejectedError
-    ) -> None:
-        """Log that the server rejected the client, and fail the handshake.
+    ) -> NoReturn:
+        """Log that the server rejected the client, and end the reader loop.
+        If a handshake is waiting, it ends too, even while it still sends.
 
         :param reason: The reason for the rejection.
         :param error_type: The class of the error.
-        :raises ConnectionRejectedError: If no handshake is waiting for a
-        reply.
+        :raises ConnectionRejectedError: Always.
         """
         # Not every caller gets to see the error, such as one that is being
         # cancelled.
         logger.error('Rejected by %s: %s', self.address, reason)
 
-        error = error_type(reason)
-        pending = [
-            reply for reply in self._pending_replies.values()
-            if not reply.done()
-        ]
-        if not pending:
-            raise error
-        for reply in pending:
-            reply.set_exception(error)
+        raise error_type(reason)
 
     async def _register_streams(self) -> None:
         chat_stream_reg = ChatStreamRegister(
