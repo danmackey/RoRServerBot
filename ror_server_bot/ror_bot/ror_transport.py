@@ -55,12 +55,7 @@ class RoRTransport:
         async with self._writer_lock:
             logger.debug('[SEND] %s', packet)
 
-            data = packet.pack()
-
-            if not packet.has_secrets:
-                logger.debug('[SEND] %s', data)
-
-            self._writer.write(data)
+            self._writer.write(packet.pack())
             try:
                 async with asyncio.timeout(self._send_timeout) as timeout:
                     await self._writer.drain()
@@ -112,8 +107,7 @@ class RoRTransport:
 
             packet = Packet(message_type, source, stream_id, payload)
 
-            if not packet.has_secrets:
-                logger.debug('[RECV] %s', payload)
+            logger.debug('[RECV] %s', packet)
 
             await handler(packet)
 

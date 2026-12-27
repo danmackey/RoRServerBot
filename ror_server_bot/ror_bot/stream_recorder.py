@@ -11,7 +11,6 @@ from pathvalidate import sanitize_filename
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ror_server_bot import PROJECT_DIRECTORY, RORNET_VERSION
-from ror_server_bot.logging import pformat
 
 from .commands import CommandError
 from .events import FrameStepEvent, StreamDataEvent
@@ -90,7 +89,7 @@ class Recording(BaseModel):
     server: RoRConnection
     user: UserInfo
     stream: ActorStreamRegister
-    frames: list[bytes] = Field(default_factory=list)
+    frames: list[bytes] = Field(default_factory=list, repr=False)
     filename: Path = Field(default_factory=Path)
 
     _playback: PlaybackStatus = PlaybackStatus.NONE
@@ -183,9 +182,6 @@ class Recording(BaseModel):
         ]
 
         return cls(server=server, **recording)
-
-    def __str__(self) -> str:
-        return pformat(self)
 
     def _on_stream_data(self, event: StreamDataEvent) -> None:
         """Record a stream. This is a callback for the RoRConnection. It is
@@ -294,7 +290,7 @@ class Recording(BaseModel):
         logger.info('[REC] Stopping recording %s', self.filename)
         self._recording = RecordingStatus.STOPPED
 
-        logger.debug('[REC] Data %s', self)
+        logger.debug('[REC] Data frames=%d %s', len(self.frames), self)
 
         self.server.remove_listener(StreamDataEvent, self._on_stream_data)
 
@@ -333,9 +329,6 @@ class UserRecordings(dict[int, Recording]):
     def __init__(self, uid: int) -> None:
         self.uid = uid
         super().__init__()
-
-    def __str__(self) -> str:
-        return pformat(self)
 
     def start_recording(
         self,
@@ -434,9 +427,6 @@ class StreamRecorder:
         self.playlist: list[Recording] = []
         self.recordings: dict[int, UserRecordings] = {}
         """A dictionary of active recordings for each user."""
-
-    def __str__(self) -> str:
-        return pformat(self)
 
     @property
     def available_recordings(self) -> list[Path]:

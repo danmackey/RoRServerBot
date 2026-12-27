@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import struct
+from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
@@ -307,8 +308,11 @@ async def test_other_payloads_are_logged(
     await transport.send(packet)
     await read_until_closed(transport, reader)
 
-    assert f'[SEND] {packet.pack()!r}' in caplog.messages
-    assert "[RECV] b'hello'" in caplog.messages
+    assert "payload=b'hello'" in str(packet)
+    assert f'[SEND] {packet}' in caplog.messages
+    # The type of a received packet is a plain number.
+    received = replace(packet, type=int(packet.type))
+    assert f'[RECV] {received}' in caplog.messages
 
 
 async def test_close(transport: RoRTransport, writer: Mock) -> None:
