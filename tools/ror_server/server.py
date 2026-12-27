@@ -21,7 +21,7 @@ from pathlib import Path
 
 HOST = '127.0.0.1'
 PORTS = range(12000, 13000)
-"""The ports that the bot's config accepts."""
+"""The ports that this script uses. The bot's config accepts any port."""
 
 PROTOCOL = b'RoRnet_2.45'
 MSG_HELLO = 1025
