@@ -10,7 +10,7 @@ This table lists what the legacy bot does and where the rewrite stands, as of De
 | User and stream tracking | Ported | None |
 | Announcements | Ported, with a configurable color | None |
 | Distance statistics | Ported, but nothing displays them | [P6-5](https://github.com/danmackey/RoRServerBot/issues/74) |
-| Stream recording and playback | Ported with JSON files. A playback always loops, as in the legacy bot. Custom filenames and the replies to `playback` are missing | [P5-7](https://github.com/danmackey/RoRServerBot/issues/67) |
+| Stream recording and playback | Ported with JSON files, custom filenames, and a reply to every command. A playback plays once, or repeats with `loop`. The legacy bot always repeated it | None |
 | Legacy `.rec` recordings | Dropped on October 12, 2026 | [P5-9](https://github.com/danmackey/RoRServerBot/issues/69) |
 | `ping`, `brb`, `afk`, `back`, `gtg`, `version`, `countdown`, `countdown2`, `police`, `ems`, `fire`, `rip`, `kickme`, `fps`, `pong`, `getpos`, `record`, `playback`, `help`, and wrong-prefix hints | Ported, with a configurable prefix. The text after `police`, `ems`, `fire`, and `rip` is limited to 80 characters | None |
 | The server's `!` commands in the `help` reply | Dropped. The server lists them with `!help` | None |

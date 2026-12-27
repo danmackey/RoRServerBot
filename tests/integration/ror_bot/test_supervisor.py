@@ -697,12 +697,8 @@ async def test_recorder_forgets_the_old_connection(
         await ask(server, 8, f'>record stop {SID}'.encode())
         (played,) = tmp_path.glob('*.rec')
         played.rename(tmp_path / 'played.rec')
-        await server.send(Frame(
-            MessageType.CHAT, b'>playback play played.rec', 8
-        ))
-        async with asyncio.timeout(5):
-            while not recorder.playlist:
-                await asyncio.sleep(0.01)
+        await ask(server, 8, b'>playback play played.rec loop')
+        assert len(recorder.playlist) == 1
         await ask(server, 8, f'>record start {SID}'.encode())
         await server.send(VEHICLE_DATA)
         await ask(server, 8, b'>ping')

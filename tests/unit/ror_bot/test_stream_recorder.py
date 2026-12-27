@@ -38,6 +38,7 @@ from ror_server_bot.ror_bot.models import (
 from ror_server_bot.ror_bot.ror_connection import RoRConnection
 from ror_server_bot.ror_bot.stream_recorder import (
     EmptyRecordingError,
+    FilenameTakenError,
     InvalidFilenameError,
     PlaybackSession,
     PlaybackStatus,
@@ -165,6 +166,9 @@ REJECTED_NAMES = [
     '',
     '.',
     '..',
+    # Longer than a filename on Linux can be
+    'x' * 252,
+    'é' * 126 + '.rec',
 ]
 
 
@@ -266,7 +270,12 @@ def plant_recordings(folder: Path) -> None:
     if os.name == 'posix':
         # Most of the names that Windows treats specially are ordinary here.
         for name in REJECTED_NAMES:
-            if name.isprintable() and '/' not in name and name.strip('.'):
+            if (
+                name.isprintable()
+                and '/' not in name
+                and name.strip('.')
+                and len(name.encode()) <= 255
+            ):
                 save_recording(folder / name)
 
 
@@ -609,6 +618,7 @@ async def test_drops_stream_state_of_older_file(
     await playback._on_frame_step(FrameStepEvent(0.1))
     connection.send_actor_stream_data.assert_awaited_once_with(SID, frame)
 
+    path.unlink()
     recording.save(recordings)
     stream = json.loads(path.read_bytes())['recording']['stream']
     assert stream == recording.stream.model_dump(mode='json')
@@ -627,6 +637,7 @@ def test_ignores_stored_filename(recordings: Path) -> None:
 
         recording = Recording.load(recordings, 'source.rec')
         assert recording.filename == Path('source.rec')
+        path.unlink()
         recording.save(recordings)
 
         assert not outside.exists()
@@ -753,6 +764,7 @@ def test_load_error_hides_secrets(
 
 @pytest.mark.parametrize(('name', 'reply'), [
     ('plain.rec', None),
+    ('plain', None),
     ('./plain.rec', 'That is not a valid filename'),
     ('plain.rec/', 'That is not a valid filename'),
     ('../x.rec', 'That is not a valid filename'),
@@ -1219,6 +1231,94 @@ async def test_stop_without_frames_leaves_nothing_behind(
     assert not emitter.listeners('stream_data')
 
 
+@pytest.mark.parametrize('name', ['lap', 'lap.rec'])
+async def test_records_to_custom_filename(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    name: str
+) -> None:
+    recorder = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID), (UID, SID + 1))
+    recorder.end_session()
+
+    recorder.start_recording(UID, SID, name)
+    # A name that only differs in case is the same file on Windows.
+    with pytest.raises(FilenameTakenError):
+        recorder.start_recording(UID, SID + 1, 'LAP')
+    emit_frame(connection, emitter, UID, SID)
+    assert recorder.stop_recording(UID, SID) == 'lap.rec'
+    saved = (recordings / 'lap.rec').read_bytes()
+
+    with pytest.raises(FilenameTakenError):
+        recorder.start_recording(UID, SID, name)
+    assert recorder.recordings == {}
+    assert not emitter.listeners('stream_data')
+    assert (recordings / 'lap.rec').read_bytes() == saved
+
+    playback = await recorder.play_recording('lap')
+    assert playback.recording.filename == Path('lap.rec')
+
+
+@pytest.mark.parametrize('name', REJECTED_NAMES, ids=ascii)
+async def test_refuses_to_record_to_name(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    name: str
+) -> None:
+    recorder = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID))
+    recorder.end_session()
+
+    with pytest.raises(InvalidFilenameError):
+        recorder.start_recording(UID, SID, name)
+
+    assert recorder.recordings == {}
+    assert not emitter.listeners('stream_data')
+
+
+async def test_does_not_overwrite_file_that_appears_while_recording(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter
+) -> None:
+    recorder = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID))
+    recorder.end_session()
+    recorder.start_recording(UID, SID, 'lap')
+    emit_frame(connection, emitter, UID, SID)
+    (recordings / 'lap.rec').write_text('other')
+
+    name = recorder.stop_recording(UID, SID)
+
+    assert name.startswith('0001-10-')
+    assert recorder.last_recording == name
+    assert Recording.load(recordings, name).frames == [FRAME]
+    assert (recordings / 'lap.rec').read_text() == 'other'
+
+
+async def test_splits_announcement_with_long_filename(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter
+) -> None:
+    name = 'x' * 80 + '.rec'
+    recorder = StreamRecorder(connection, recordings)
+    start_recordings(recorder, (UID, SID))
+    recorder.end_session()
+    recorder.start_recording(UID, SID, name)
+    emit_frame(connection, emitter, UID, SID)
+
+    emitter.emit('user_leave', UserLeaveEvent(UID, connection.users[UID]))
+    await emitter.wait_for_complete()
+
+    assert connection.send_chat.await_args_list == [
+        call('Stopped recording uid=1 sid=10 (player left), saved as'),
+        call(f'| {name}'),
+    ]
+
+
 async def test_refuses_second_recording_of_a_stream(
     recordings: Path,
     connection: Mock,
@@ -1237,6 +1337,82 @@ async def test_refuses_second_recording_of_a_stream(
     assert recorder.recordings == {(UID, SID): session}
     assert session.is_recording
     assert len(emitter.listeners('stream_data')) == 1
+
+
+@pytest.mark.parametrize('loop', [False, True])
+@pytest.mark.parametrize('frame_count', [1, 3])
+async def test_plays_once_or_in_a_loop(
+    recordings: Path,
+    connection: Mock,
+    emitter: AsyncIOEventEmitter,
+    frame_count: int,
+    loop: bool
+) -> None:
+    save_recording(recordings / 'source.rec')
+    recorder = StreamRecorder(connection, recordings)
+    playback = await recorder.play_recording('source.rec', loop=loop)
+    playback.recording.frames[:] = [
+        make_actor_data(time * 50) for time in range(frame_count)
+    ]
+    sent = connection.send_actor_stream_data
+
+    async def step() -> None:
+        emitter.emit('frame_step', FrameStepEvent(0.0625))
+        await emitter.wait_for_complete()
+
+    for _ in range(frame_count):
+        await step()
+    assert sent.await_count == frame_count
+    connection.unregister_stream.assert_not_awaited()
+
+    for _ in range(3):
+        await step()
+    if loop:
+        assert sent.await_count == frame_count + 3
+        assert recorder.playlist == [playback]
+        connection.unregister_stream.assert_not_awaited()
+    else:
+        assert sent.await_count == frame_count
+        assert recorder.playlist == []
+        assert playback.status is PlaybackStatus.STOPPED
+        assert not emitter.listeners('frame_step')
+        connection.unregister_stream.assert_awaited_once_with(SID)
+
+
+async def test_playback_ends_after_failed_send(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    connection.send_actor_stream_data.side_effect = ConnectionError
+    recorder = StreamRecorder(connection, recordings)
+    playback = await recorder.play_recording('source.rec')
+
+    with pytest.raises(ConnectionError):
+        await playback._on_frame_step(FrameStepEvent(0.05))
+    await playback._on_frame_step(FrameStepEvent(0.05))
+
+    assert recorder.playlist == []
+    connection.unregister_stream.assert_awaited_once_with(SID)
+
+
+async def test_refuses_to_control_unknown_playback(
+    recordings: Path,
+    connection: Mock
+) -> None:
+    save_recording(recordings / 'source.rec')
+    recorder = StreamRecorder(connection, recordings)
+    playback = await recorder.play_recording('source.rec')
+
+    with pytest.raises(StreamRecordingError):
+        recorder.pause_playback(SID + 1)
+    with pytest.raises(StreamRecordingError):
+        recorder.resume_playback(SID + 1)
+    with pytest.raises(StreamRecordingError):
+        await recorder.stop_playback(SID + 1)
+
+    assert recorder.playlist == [playback]
+    assert playback.status is PlaybackStatus.PLAYING
 
 
 async def test_stops_every_playback(

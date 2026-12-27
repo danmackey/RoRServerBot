@@ -3,7 +3,7 @@ import logging
 import ntpath
 import re
 import struct
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from enum import auto, Enum
 from pathlib import Path
@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ror_server_bot import RORNET_VERSION
 
+from .chat import split_chat_message
 from .commands import CommandError
 from .events import (
     FrameStepEvent,
@@ -42,6 +43,11 @@ MAX_RECORDING_FRAMES = 18_000
 """The most frames in a recording. The game sends at most 10 a second, so
 this is at least 30 minutes."""
 
+RECORDING_EXTENSION = '.rec'
+
+MAX_FILENAME_BYTES = 255
+"""The longest filename that Linux file systems allow, in UTF-8."""
+
 logger = logging.getLogger(__name__)
 
 
@@ -54,6 +60,13 @@ class InvalidFilenameError(StreamRecordingError):
 
     def __init__(self) -> None:
         super().__init__('That is not a valid filename')
+
+
+class FilenameTakenError(StreamRecordingError):
+    """Raised when a new recording would replace another one."""
+
+    def __init__(self) -> None:
+        super().__init__('There already is a recording with that name')
 
 
 class RecordingNotFoundError(StreamRecordingError):
@@ -102,7 +115,8 @@ def resolve_recording(folder: Path, filename: str) -> Path:
     only a bare name that is safe on every platform is accepted.
 
     :param folder: The recordings folder.
-    :param filename: The filename of the recording.
+    :param filename: The filename of the recording. The extension is added
+    if it's missing.
     :return: The path of the recording, which might not exist.
     """
     if (
@@ -110,10 +124,17 @@ def resolve_recording(folder: Path, filename: str) -> Path:
         or sanitize_filename(filename, platform='universal') != filename
         # pathvalidate misses some reserved names, such as CONIN$.
         or ntpath.isreserved(filename)
+        # The checks above accept these.
+        or filename in ('', '.', '..')
     ):
         raise InvalidFilenameError()
 
-    # The checks above accept '', '.', '..' and symlinks.
+    if not filename.endswith(RECORDING_EXTENSION):
+        filename += RECORDING_EXTENSION
+    if len(filename.encode()) > MAX_FILENAME_BYTES:
+        raise InvalidFilenameError()
+
+    # A symlink can lead out of the folder.
     path = (folder / filename).resolve()
     if path.parent != folder.resolve():
         raise InvalidFilenameError()
@@ -157,11 +178,17 @@ class Recording(BaseModel):
     @model_validator(mode='after')
     def _default_filename(self) -> Self:
         if self.filename == Path():
-            time = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
-            uid = self.user.unique_id
-            sid = self.stream.origin_stream_id
-            self.filename = Path(f'{uid:04d}-{sid:02d}-{time}.rec')
+            self.reset_filename()
         return self
+
+    def reset_filename(self) -> None:
+        """Change the filename to one with the ids and the current time."""
+        time = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
+        uid = self.user.unique_id
+        sid = self.stream.origin_stream_id
+        self.filename = Path(
+            f'{uid:04d}-{sid:02d}-{time}{RECORDING_EXTENSION}'
+        )
 
     @classmethod
     def load(cls, folder: Path, filename: str) -> Self:
@@ -253,6 +280,7 @@ class Recording(BaseModel):
         password.
 
         :param folder: The recordings folder, which has to exist.
+        :raises FilenameTakenError: If the file already exists.
         """
         if not self.frames:
             raise StreamRecordingError('Nothing was recorded')
@@ -273,8 +301,12 @@ class Recording(BaseModel):
             'recording': recording
         }
 
-        with open(folder / self.filename, 'wb') as file:
-            file.write(json.dumps(data).encode())
+        contents = json.dumps(data).encode()
+        try:
+            with open(folder / self.filename, 'xb') as file:
+                file.write(contents)
+        except FileExistsError as exc:
+            raise FilenameTakenError() from exc
 
 
 class RecordingSession:
@@ -366,14 +398,22 @@ class RecordingSession:
 class PlaybackSession:
     """Plays a recording as a stream of the bot."""
 
-    def __init__(self, server: RoRConnection, recording: Recording) -> None:
+    def __init__(
+        self,
+        server: RoRConnection,
+        recording: Recording,
+        on_end: Callable[['PlaybackSession'], Awaitable[None]] | None = None
+    ) -> None:
         """Create a session. It sends nothing until it's played.
 
         :param server: The connection to play the recording on.
         :param recording: The recording to play. It isn't changed.
+        :param on_end: Called on the first step after the last frame. It has
+        to stop the session. Without it, the recording repeats.
         """
         self.server = server
         self.recording = recording
+        self._on_end = on_end
         self._status = PlaybackStatus.STOPPED
         self._stream_id: int | None = None
         self._time_delta = 0.0
@@ -412,6 +452,13 @@ class PlaybackSession:
             if self._is_sending:
                 return
 
+            if (
+                self._on_end is not None
+                and self._curr_frame_idx >= len(self.recording.frames)
+            ):
+                await self._on_end(self)
+                return
+
             # The time comes from the player, so it can go backwards.
             exp_delta = max(
                 0,
@@ -436,7 +483,10 @@ class PlaybackSession:
                 self._last_frame_idx = self._curr_frame_idx
                 self._curr_frame_idx += 1
                 frame_count = len(self.recording.frames)
-                if self._curr_frame_idx >= frame_count:
+                if (
+                    self._on_end is None
+                    and self._curr_frame_idx >= frame_count
+                ):
                     # A single frame repeats on every step.
                     self._curr_frame_idx = min(1, frame_count - 1)
                     self._last_frame_idx = 0
@@ -501,7 +551,7 @@ class StreamRecorder:
 
         try:
             last_recording = max(
-                folder.glob('*.rec'),
+                folder.glob(f'*{RECORDING_EXTENSION}'),
                 key=lambda f: f.stat().st_mtime
             ).name
         except ValueError:
@@ -520,13 +570,13 @@ class StreamRecorder:
     @property
     def available_recordings(self) -> list[Path]:
         """Get a list of all available recordings."""
-        return list(self._folder.glob('*.rec'))
+        return list(self._folder.glob(f'*{RECORDING_EXTENSION}'))
 
     def start_recording(
         self,
         uid: int,
         stream_id: int,
-        filename: Path | None = None,
+        filename: str | None = None,
     ) -> None:
         """Start recording a stream of any player.
 
@@ -535,7 +585,7 @@ class StreamRecorder:
         :param filename: The filename of the recording, or None for one with
         the ids and the time.
         :raises StreamRecordingError: If the stream can't be recorded, or
-        already is.
+        already is, or if the filename isn't valid or is taken.
         """
         # The server doesn't send the bot its own stream data.
         if uid == self.server.unique_id:
@@ -558,7 +608,9 @@ class StreamRecorder:
         recording = Recording(
             user=user.info,
             stream=stream,
-            filename=filename or Path()
+            filename=(
+                Path() if filename is None else self._claim_filename(filename)
+            )
         )
         session = RecordingSession(
             self.server,
@@ -567,6 +619,24 @@ class StreamRecorder:
         )
         self.recordings[key] = session
         session.start()
+
+    def _claim_filename(self, filename: str) -> Path:
+        """Check the filename of a new recording.
+
+        :param filename: The filename, with or without the extension.
+        :return: The filename with the extension.
+        :raises StreamRecordingError: If it isn't valid, or a file or an
+        active recording has it.
+        """
+        path = resolve_recording(self._folder, filename)
+        # On Windows, names that only differ in case are the same file.
+        active = {
+            str(session.recording.filename).casefold()
+            for session in self.recordings.values()
+        }
+        if path.exists() or path.name.casefold() in active:
+            raise FilenameTakenError()
+        return Path(path.name)
 
     def _find_recordings(
         self,
@@ -599,6 +669,23 @@ class StreamRecorder:
 
         return [sessions[sid]]
 
+    def _save(self, recording: Recording) -> str:
+        """Save a recording. If its filename was taken in the meantime, such
+        as by the client of another server, it gets the default one.
+
+        :param recording: The recording to save.
+        :return: The filename.
+        """
+        try:
+            recording.save(self._folder)
+        except FilenameTakenError:
+            logger.warning('[REC] %s already exists', recording.filename)
+            recording.reset_filename()
+            recording.save(self._folder)
+
+        self.last_recording = recording.filename.name
+        return self.last_recording
+
     def stop_recording(self, uid: int, sid: int | None = None) -> str:
         if sid is None:
             users = self.server.users
@@ -612,10 +699,7 @@ class StreamRecorder:
         # Saving can fail, such as when nothing was recorded.
         del self.recordings[uid, sid]
         session.stop()
-        session.recording.save(self._folder)
-
-        self.last_recording = session.recording.filename.name
-        return self.last_recording
+        return self._save(session.recording)
 
     def end_session(self) -> None:
         """Stop every playback, and stop and save every recording, after the
@@ -641,16 +725,13 @@ class StreamRecorder:
             session.stop()
             if not recording.frames:
                 return 'nothing was recorded'
-            recording.save(self._folder)
+            return f'saved as {self._save(recording)}'
         except Exception:
             logger.exception(
                 '[REC] Could not save recording %s',
                 recording.filename
             )
             return 'but it could not be saved'
-
-        self.last_recording = recording.filename.name
-        return f'saved as {self.last_recording}'
 
     def _finish_recordings(
         self,
@@ -679,7 +760,9 @@ class StreamRecorder:
 
     async def _announce(self, messages: list[str]) -> None:
         for message in messages:
-            await self.server.send_chat(message)
+            # A long filename may not fit in one chat message.
+            for part in split_chat_message(message):
+                await self.server.send_chat(part)
 
     def _on_user_leave(self, event: UserLeaveEvent) -> ListenerResult:
         return self._finish_recordings(
@@ -705,34 +788,101 @@ class StreamRecorder:
         for session in self._find_recordings(uid, stream_id):
             session.resume()
 
-    async def play_recording(self, filename: str | None) -> None:
+    async def play_recording(
+        self,
+        filename: str | None,
+        *,
+        loop: bool = False
+    ) -> PlaybackSession:
+        """Play a recording as a new stream of the bot.
+
+        :param filename: The filename of the recording, or None for the
+        latest one.
+        :param loop: Whether to repeat it until it's stopped. Otherwise, the
+        stream is removed after the last frame.
+        :return: The playback.
+        :raises StreamRecordingError: With the reason, if it can't be played.
+        """
         if filename is None:
             if self.last_recording is None:
                 raise RecordingNotFoundError('There are no recordings to play')
             filename = self.last_recording
 
         recording = Recording.load(self._folder, filename)
-        playback = PlaybackSession(self.server, recording)
+        playback = PlaybackSession(
+            self.server,
+            recording,
+            None if loop else self._stop_session
+        )
         await playback.play()
         self.playlist.append(playback)
+        return playback
 
-    def pause_playback(self, stream_id: int | None = None) -> None:
-        for playback in self.playlist:
-            if stream_id is None or playback.stream_id == stream_id:
-                playback.pause()
+    def _find_playbacks(self, stream_id: int | None) -> list[PlaybackSession]:
+        """Find active playbacks.
 
-    def resume_playback(self, stream_id: int | None = None) -> None:
-        for playback in self.playlist:
-            if stream_id is None or playback.stream_id == stream_id:
-                playback.resume()
-
-    async def stop_playback(self, stream_id: int | None = None) -> None:
-        stopping = [
+        :param stream_id: The stream of the playback, or None for all of
+        them.
+        :return: The playbacks, at least one.
+        """
+        playbacks = [
             playback for playback in self.playlist
             if stream_id is None or playback.stream_id == stream_id
         ]
-        for playback in stopping:
-            # Another stop, or the end of the connection, can come first.
-            if playback in self.playlist:
-                self.playlist.remove(playback)
-                await playback.stop()
+        if not playbacks:
+            raise StreamRecordingError(
+                'Nothing is playing' if stream_id is None
+                else f'There is no playback with stream ID {stream_id}'
+            )
+        return playbacks
+
+    def pause_playback(
+        self,
+        stream_id: int | None = None
+    ) -> list[PlaybackSession]:
+        """Pause one playback, or all of them.
+
+        :param stream_id: The stream of the playback, or None for all.
+        :return: The paused playbacks.
+        :raises StreamRecordingError: If there is no such playback.
+        """
+        playbacks = self._find_playbacks(stream_id)
+        for playback in playbacks:
+            playback.pause()
+        return playbacks
+
+    def resume_playback(
+        self,
+        stream_id: int | None = None
+    ) -> list[PlaybackSession]:
+        """Resume one playback, or all of them.
+
+        :param stream_id: The stream of the playback, or None for all.
+        :return: The resumed playbacks.
+        :raises StreamRecordingError: If there is no such playback.
+        """
+        playbacks = self._find_playbacks(stream_id)
+        for playback in playbacks:
+            playback.resume()
+        return playbacks
+
+    async def stop_playback(
+        self,
+        stream_id: int | None = None
+    ) -> list[PlaybackSession]:
+        """Stop one playback, or all of them.
+
+        :param stream_id: The stream of the playback, or None for all.
+        :return: The stopped playbacks.
+        :raises StreamRecordingError: If there is no such playback.
+        """
+        playbacks = self._find_playbacks(stream_id)
+        for playback in playbacks:
+            await self._stop_session(playback)
+        return playbacks
+
+    async def _stop_session(self, playback: PlaybackSession) -> None:
+        # Another stop, or the end of the connection, can come first.
+        if playback in self.playlist:
+            self.playlist.remove(playback)
+            await playback.stop()

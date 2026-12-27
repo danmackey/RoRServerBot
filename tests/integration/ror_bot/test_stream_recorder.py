@@ -50,8 +50,10 @@ async def test_system_clock_does_not_disturb_a_playback(
     sent_times: list[int] = []
 
     async with connected(client):
-        await client.stream_recorder.play_recording('truck.rec')
-        [playback] = client.stream_recorder.playlist
+        playback = await client.stream_recorder.play_recording(
+            'truck.rec',
+            loop=True
+        )
 
         for clock_change in 0, -3600, 3600:
             clock = Mock(return_value=now + clock_change)
@@ -70,3 +72,24 @@ async def test_system_clock_does_not_disturb_a_playback(
     assert sent_times == sorted(set(sent_times))
     assert sent_times[0] >= 0
     assert sent_times[-1] < 10_000
+
+
+async def test_removes_vehicle_after_playing_once(
+    server: FakeRoRServer,
+    tmp_path: Path
+) -> None:
+    make_recording().save(tmp_path)
+    client = make_client(server, tmp_path)
+
+    async with connected(client):
+        playback = await client.stream_recorder.play_recording('truck')
+
+        frame = await server.receive(MessageType.STREAM_UNREGISTER)
+        assert frame.stream_id == playback.stream_id
+        assert client.stream_recorder.playlist == []
+
+    sent = 0
+    while not server._received[MessageType.STREAM_DATA_DISCARDABLE].empty():
+        frame = await server.receive(MessageType.STREAM_DATA_DISCARDABLE)
+        sent += frame.stream_id == playback.stream_id
+    assert sent == len(playback.recording.frames)

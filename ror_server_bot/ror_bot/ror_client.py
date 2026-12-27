@@ -22,7 +22,7 @@ from .enums import AuthStatus, Color, StreamType
 from .events import ChatEvent, FrameStepEvent, UserLeaveEvent
 from .models import Vector3
 from .ror_connection import RoRConnection
-from .stream_recorder import StreamRecorder
+from .stream_recorder import PlaybackSession, StreamRecorder
 from .user import StreamNotFoundError
 
 logger = logging.getLogger(__name__)
@@ -94,6 +94,15 @@ class RecordingCommand(StrEnum):
     PAUSE = auto()
     RESUME = auto()
     PLAY = auto()
+
+
+def _is_id(arg: str) -> bool:
+    """Check if an argument is a user id or a stream id, and not a name."""
+    return arg.isascii() and arg.isdigit()
+
+
+def _join_stream_ids(playbacks: list[PlaybackSession]) -> str:
+    return ', '.join(str(playback.stream_id) for playback in playbacks)
 
 
 class AnnouncementsHandler:
@@ -495,26 +504,36 @@ class RoRClient:
 
     @command(
         'record',
-        usage='<start|stop|pause|resume> [sid] [uid]',
+        usage='<start|stop|pause|resume> [sid] [uid] [filename]',
         description=(
             'Manages stream recordings. If a stream ID is not provided, the '
             'current stream will be used. The user ID is for a stream of '
-            'another user.'
+            'another user. The filename is only for start, and must not be '
+            'a number.'
         ),
         requires=STAFF,
         min_args=1,
-        max_args=3,
+        max_args=4,
     )
     async def _record(self, ctx: CommandContext) -> None:
         subcommand = RecordingCommand(ctx.args[0])
         if subcommand is RecordingCommand.PLAY:
             raise InvalidArgumentsError()
 
-        if len(ctx.args) > 1:
-            sid = int(ctx.args[1])
-            uid = (
-                int(ctx.args[2]) if len(ctx.args) > 2 else ctx.user.unique_id
-            )
+        ids = ctx.args[1:]
+        filename = None
+        if (
+            subcommand is RecordingCommand.START
+            and ids
+            and not _is_id(ids[-1])
+        ):
+            filename = ids.pop()
+        if len(ids) > 2:
+            raise InvalidArgumentsError()
+
+        if ids:
+            sid = int(ids[0])
+            uid = int(ids[1]) if len(ids) > 1 else ctx.user.unique_id
         elif ctx.user.current_stream is not None:
             # The vehicle can belong to another user.
             uid = ctx.user.current_stream.unique_id
@@ -524,12 +543,13 @@ class RoRClient:
 
         match subcommand:
             case RecordingCommand.START:
-                filename = None  # TODO: set the filename
                 self.stream_recorder.start_recording(uid, sid, filename)
                 await ctx.reply(f'Started recording uid={uid} sid={sid}')
             case RecordingCommand.STOP:
-                self.stream_recorder.stop_recording(uid, sid)
-                await ctx.reply(f'Stopped recording uid={uid} sid={sid}')
+                saved = self.stream_recorder.stop_recording(uid, sid)
+                await ctx.reply(
+                    f'Stopped recording uid={uid} sid={sid}, saved as {saved}'
+                )
             case RecordingCommand.PAUSE:
                 self.stream_recorder.pause_recording(uid, sid)
                 await ctx.reply(f'Paused recording uid={uid} sid={sid}')
@@ -539,30 +559,68 @@ class RoRClient:
 
     @command(
         'playback',
-        usage='<play [filename]|stop [sid]|pause [sid]|resume [sid]>',
-        description='Controls playback of a recording.',
+        usage=(
+            '<play [filename] [loop]|stop [sid]|pause [sid]|resume [sid]>'
+        ),
+        description=(
+            'Controls playback of recordings. Without a filename, the latest '
+            'recording plays. It plays once, or repeats with loop. Without a '
+            'stream ID, the others apply to every playback.'
+        ),
         requires=STAFF,
         min_args=1,
-        max_args=2,
+        max_args=3,
     )
     async def _playback(self, ctx: CommandContext) -> None:
         subcommand = RecordingCommand(ctx.args[0])
-        target = ctx.args[1] if len(ctx.args) == 2 else None
+        args = ctx.args[1:]
 
-        def sid() -> int | None:
-            return None if target is None else int(target)
+        if subcommand is RecordingCommand.PLAY:
+            loop = args[-1:] == ['loop']
+            if loop:
+                args.pop()
+            if len(args) > 1:
+                raise InvalidArgumentsError()
+            await self._play(ctx, args[0] if args else None, loop)
+            return
+
+        if len(args) > 1:
+            raise InvalidArgumentsError()
+        sid = int(args[0]) if args else None
 
         match subcommand:
-            case RecordingCommand.PLAY:
-                await self.stream_recorder.play_recording(target)
             case RecordingCommand.STOP:
-                await self.stream_recorder.stop_playback(sid())
+                playbacks = await self.stream_recorder.stop_playback(sid)
+                await ctx.reply(
+                    f'Stopped playback sid={_join_stream_ids(playbacks)}'
+                )
             case RecordingCommand.PAUSE:
-                self.stream_recorder.pause_playback(sid())
+                playbacks = self.stream_recorder.pause_playback(sid)
+                await ctx.reply(
+                    f'Paused playback sid={_join_stream_ids(playbacks)}'
+                )
             case RecordingCommand.RESUME:
-                self.stream_recorder.resume_playback(sid())
+                playbacks = self.stream_recorder.resume_playback(sid)
+                await ctx.reply(
+                    f'Resumed playback sid={_join_stream_ids(playbacks)}'
+                )
             case _:
                 raise InvalidArgumentsError()
+
+    async def _play(
+        self,
+        ctx: CommandContext,
+        filename: str | None,
+        loop: bool
+    ) -> None:
+        playback = await self.stream_recorder.play_recording(
+            filename,
+            loop=loop
+        )
+        await ctx.reply(
+            f'Started playback sid={playback.stream_id} of '
+            f'{playback.recording.filename}{' in a loop' if loop else ''}'
+        )
 
     @command(
         'recordings',
