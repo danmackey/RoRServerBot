@@ -200,12 +200,12 @@ def add_player(client: RoRClient, auth: AuthStatus) -> str:
     ('>record', 'MOD', RECORD_USAGE),
     ('>record x', 'MOD', RECORD_USAGE),
     ('>record play', 'MOD', RECORD_USAGE),
-    ('>record stop 12', 'MOD', 'ERROR-NO_RECORDINGS_FOR_USER-8'),
+    ('>record stop 12', 'MOD', 'Nothing is being recorded for user 8'),
     ('>record stop x', 'MOD', RECORD_USAGE),
     ('>record stop 12 x', 'MOD', RECORD_USAGE),
     ('>record start 99', 'MOD', 'Could not find that stream'),
     ('>playback play', 'NONE', NO_PERMISSION),
-    ('>playback play', 'ADMIN', 'ERROR-NO_RECORDING_FOUND'),
+    ('>playback play', 'ADMIN', 'There are no recordings to play'),
     ('>playback x', 'MOD', PLAYBACK_USAGE),
     ('>playback start', 'MOD', PLAYBACK_USAGE),
     ('>playback stop x', 'MOD', PLAYBACK_USAGE),
@@ -638,7 +638,8 @@ async def test_passenger_records_the_drivers_vehicle(
     for subcommand in 'stop', 'pause', 'resume':
         await client._on_chat(ChatEvent(UID, f'>record {subcommand} 13'))
         client.server.send_chat.assert_awaited_with(
-            f'ERROR-NO_RECORDINGS_FOR_{'STREAM-13' if is_own else 'USER-8'}'
+            'Stream 13 of user 8 is not being recorded' if is_own
+            else 'Nothing is being recorded for user 8'
         )
 
     for subcommand, is_recording in ('pause', False), ('resume', True):
